@@ -7,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use nw_formats::asset_catalog::{ASSET_CATALOG_PAK, NewAsset};
+use nw_formats::optimized_catalog::{OPTIMIZED_CATALOG_ENTRY, add_optimized_assets};
 use nw_formats::pak::{PakArchive, PakEntry};
 use nw_oodle::KrakenDecompressor;
 use serde::{Deserialize, Serialize};
@@ -61,6 +63,9 @@ pub enum FileOutcome {
         reason: String,
     },
 }
+
+/// The [`FileReport::pak`] of a file carried in the bundle ([`crate::NewFile`]).
+pub const NEW_FILE_SOURCE: &str = "(bundle)";
 
 /// One file of the manifest and its outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,6 +216,8 @@ pub fn apply(assets_dir: &Path, manifest: &Manifest) -> Result<Report, ApplyErro
     let mut written = Vec::new();
     let mut reports = Vec::new();
     let mut sources = Vec::new();
+    // Paths the game's paks do not have: the catalog must list them, or the game cannot load them.
+    let mut new_assets = Vec::new();
     for (pak, files) in by_pak {
         let path = assets_dir.join(pak);
         let opened = PakArchive::open(&path).and_then(|mut archive| {
@@ -236,18 +243,71 @@ pub fn apply(assets_dir: &Path, manifest: &Manifest) -> Result<Report, ApplyErro
         for file in files {
             match patch_one(&mut archive, &index, file) {
                 Ok(data) => {
+                    if file.copy_to.is_some() {
+                        new_assets.push(NewAsset {
+                            path: file.output_path().to_owned(),
+                            size: data.len() as u64,
+                            like: Some(file.entry.clone()),
+                        });
+                    }
                     written.push(StoredEntry {
-                        path: file.entry.clone(),
+                        path: file.output_path().to_owned(),
                         data,
                     });
                     reports.push(FileReport {
                         pak: file.pak.clone(),
-                        entry: file.entry.clone(),
+                        entry: file.output_path().to_owned(),
                         outcome: FileOutcome::Applied,
                     });
                 }
                 Err(reason) => reports.push(skipped(file, reason)),
             }
+        }
+    }
+    // Our own files: checked by `Manifest::validate` when the bundle was opened.
+    for file in &manifest.new_files {
+        let report = |outcome| FileReport {
+            pak: NEW_FILE_SOURCE.to_owned(),
+            entry: file.path.clone(),
+            outcome,
+        };
+        match file.bytes() {
+            Ok(data) => {
+                new_assets.push(NewAsset {
+                    path: file.path.clone(),
+                    size: data.len() as u64,
+                    like: None,
+                });
+                written.push(StoredEntry {
+                    path: file.path.clone(),
+                    data,
+                });
+                reports.push(report(FileOutcome::Applied));
+            }
+            Err(reason) => reports.push(report(FileOutcome::Skipped { reason })),
+        }
+    }
+    if !new_assets.is_empty() {
+        let report = |outcome| FileReport {
+            pak: ASSET_CATALOG_PAK.to_owned(),
+            entry: OPTIMIZED_CATALOG_ENTRY.to_owned(),
+            outcome,
+        };
+        match extended_catalog(assets_dir, &new_assets) {
+            Ok(Some(data)) => {
+                written.push(StoredEntry {
+                    path: OPTIMIZED_CATALOG_ENTRY.to_owned(),
+                    data,
+                });
+                reports.push(report(FileOutcome::Applied));
+            }
+            Ok(None) => {}
+            Err(reason) => reports.push(report(FileOutcome::Skipped {
+                reason: format!("new paths not registered, the game will not load them: {reason}"),
+            })),
+        }
+        if let Some(stamp) = stamp(assets_dir, ASSET_CATALOG_PAK) {
+            sources.push(stamp);
         }
     }
     let pak_path = assets_dir.join(PATCH_PAK_NAME);
@@ -291,7 +351,7 @@ pub fn revert(assets_dir: &Path) -> Result<bool, ApplyError> {
 fn skipped(file: &FilePatch, reason: String) -> FileReport {
     FileReport {
         pak: file.pak.clone(),
-        entry: file.entry.clone(),
+        entry: file.output_path().to_owned(),
         outcome: FileOutcome::Skipped { reason },
     }
 }
@@ -370,6 +430,23 @@ pub(crate) fn apply_edits(mut bytes: Vec<u8>, edits: &[Edit]) -> Result<Vec<u8>,
     Ok(bytes)
 }
 
+/// The game's optimized asset catalog (the one it resolves paths through) with `assets` added;
+/// `None` when it lists them all already.
+fn extended_catalog(assets_dir: &Path, assets: &[NewAsset]) -> Result<Option<Vec<u8>>, String> {
+    let mut archive = PakArchive::open(&assets_dir.join(ASSET_CATALOG_PAK))
+        .map_err(|error| format!("cannot read {ASSET_CATALOG_PAK}: {error}"))?;
+    let entries = archive.entries().map_err(|error| error.to_string())?;
+    let entry = entries
+        .iter()
+        .find(|entry| entry.path == OPTIMIZED_CATALOG_ENTRY)
+        .ok_or_else(|| format!("{ASSET_CATALOG_PAK} has no {OPTIMIZED_CATALOG_ENTRY}"))?;
+    let catalog = archive
+        .read(entry, &KrakenDecompressor)
+        .map_err(|error| error.to_string())?;
+    let extended = add_optimized_assets(&catalog, assets).map_err(|error| error.to_string())?;
+    Ok((!extended.added.is_empty()).then_some(extended.bytes))
+}
+
 fn remove_if_present(path: &Path) -> Result<(), ApplyError> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -435,7 +512,29 @@ mod tests {
         ])
         .expect("pak");
         fs::write(dir.path().join(PAK), &pak).expect("write");
+        let catalog = nw_formats::optimized_catalog::optimized_catalog_of(
+            &[
+                (LOC_ENTRY, 0, 0, LOC.len() as u64),
+                (CANVAS_ENTRY, 1, 2, 4096),
+                (LUA_ENTRY, 2, 1, 1596),
+            ],
+            &["xml", "dynamicuicanvas", "luac"],
+        )
+        .expect("catalog");
+        let engine = write_stored_zip(&[StoredEntry {
+            path: OPTIMIZED_CATALOG_ENTRY.into(),
+            data: catalog,
+        }])
+        .expect("pak");
+        fs::write(dir.path().join(ASSET_CATALOG_PAK), engine).expect("write");
         (dir, pak)
+    }
+
+    /// The asset the override pak's catalog lists at `path`: (type, sub id, size).
+    fn registered(written: &BTreeMap<String, Vec<u8>>, path: &str) -> Option<(u32, u32, u64)> {
+        nw_formats::optimized_catalog::find_optimized_asset(&written[OPTIMIZED_CATALOG_ENTRY], path)
+            .expect("catalog")
+            .map(|asset| (asset.type_index, asset.key.1, asset.size))
     }
 
     fn element(id: u64, name: &str) -> ElementRef {
@@ -452,7 +551,208 @@ mod tests {
             sha256: sha256_hex(data),
             size: data.len() as u64,
             edits,
+            copy_to: None,
         }
+    }
+
+    #[test]
+    fn a_copy_is_a_new_entry_and_the_source_stays_as_shipped() {
+        let (dir, _) = install();
+        let mut copy = file(
+            CANVAS_ENTRY,
+            &canvas::tests::sample(),
+            vec![Edit::CanvasEnabled {
+                element: element(23, "ButtonNewsletter"),
+                enabled: false,
+            }],
+        );
+        copy.copy_to = Some("lyshineui/undying/test.dynamicuicanvas".into());
+        let plain_copy = FilePatch {
+            edits: Vec::new(),
+            copy_to: Some("localization/en-us/undying.loc.xml".into()),
+            ..file(LOC_ENTRY, LOC.as_bytes(), Vec::new())
+        };
+        let manifest = Manifest {
+            serial: 1,
+            title: "copies".into(),
+            client_build: "test".into(),
+            files: vec![copy, plain_copy],
+            new_files: Vec::new(),
+        };
+        manifest.validate().expect("valid");
+        let report = apply(dir.path(), &manifest).expect("applied");
+        assert!(
+            report
+                .files
+                .iter()
+                .all(|f| f.outcome == FileOutcome::Applied),
+            "{report:?}"
+        );
+        let written = read_override(dir.path());
+        assert_eq!(
+            written.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                OPTIMIZED_CATALOG_ENTRY,
+                "localization/en-us/undying.loc.xml",
+                "lyshineui/undying/test.dynamicuicanvas"
+            ],
+            "only the new paths and the catalog; the sources are not overridden"
+        );
+        assert_eq!(
+            written["localization/en-us/undying.loc.xml"],
+            LOC.as_bytes()
+        );
+        let canvas = &written["lyshineui/undying/test.dynamicuicanvas"];
+        let elements = Canvas::parse(canvas).expect("canvas").elements();
+        assert!(
+            !elements
+                .iter()
+                .any(|e| e.name == "ButtonNewsletter" && e.enabled)
+        );
+        // Each copy is registered as its source's kind, with its own size.
+        assert_eq!(
+            registered(&written, "lyshineui/undying/test.dynamicuicanvas"),
+            Some((1, 2, canvas.len() as u64))
+        );
+        assert_eq!(
+            registered(&written, "localization/en-us/undying.loc.xml"),
+            Some((0, 0, LOC.len() as u64))
+        );
+        assert_eq!(registered(&written, CANVAS_ENTRY), Some((1, 2, 4096)));
+        assert_eq!(
+            report.files.last().map(|f| f.pak.as_str()),
+            Some(ASSET_CATALOG_PAK)
+        );
+    }
+
+    #[test]
+    fn without_the_catalog_new_paths_are_written_and_reported_unregistered() {
+        let (dir, _) = install();
+        fs::remove_file(dir.path().join(ASSET_CATALOG_PAK)).expect("remove");
+        let script = lua::tests::sample_script();
+        let manifest = Manifest {
+            serial: 1,
+            title: "ours".into(),
+            client_build: "test".into(),
+            files: Vec::new(),
+            new_files: vec![crate::NewFile::new(
+                "lyshineui/undying/presets.luac",
+                &script,
+            )],
+        };
+        let report = apply(dir.path(), &manifest).expect("applied");
+        assert_eq!(report.files[0].outcome, FileOutcome::Applied);
+        assert!(
+            matches!(&report.files[1].outcome, FileOutcome::Skipped { reason } if reason.starts_with("new paths not registered")),
+            "{report:?}"
+        );
+        let written = read_override(dir.path());
+        assert!(!written.contains_key(OPTIMIZED_CATALOG_ENTRY));
+        // A bundle never writes the catalog itself.
+        let own_catalog = Manifest {
+            files: vec![FilePatch {
+                copy_to: Some(OPTIMIZED_CATALOG_ENTRY.into()),
+                ..file(LUA_ENTRY, &script, Vec::new())
+            }],
+            ..manifest
+        };
+        assert!(own_catalog.validate().is_err());
+    }
+
+    #[test]
+    fn new_files_of_ours_are_written_and_checked() {
+        let (dir, _) = install();
+        let script = lua::tests::sample_script();
+        let manifest = Manifest {
+            serial: 1,
+            title: "ours".into(),
+            client_build: "test".into(),
+            files: Vec::new(),
+            new_files: vec![
+                crate::NewFile::new("lyshineui/undying/presets.luac", &script),
+                crate::NewFile::new("localization/en-us/undying.loc.xml", LOC.as_bytes()),
+            ],
+        };
+        manifest.validate().expect("valid");
+        let report = apply(dir.path(), &manifest).expect("applied");
+        assert!(
+            report
+                .files
+                .iter()
+                .all(|f| f.outcome == FileOutcome::Applied)
+        );
+        assert_eq!(report.files[0].pak, NEW_FILE_SOURCE);
+        let written = read_override(dir.path());
+        assert_eq!(written["lyshineui/undying/presets.luac"], script);
+        // Registered as the catalog's scripts are, so RequireScript finds it.
+        assert_eq!(
+            registered(&written, "lyshineui/undying/presets.luac"),
+            Some((2, 1, script.len() as u64))
+        );
+        let refused = |file: crate::NewFile| {
+            Manifest {
+                new_files: vec![file],
+                ..manifest.clone()
+            }
+            .validate()
+            .is_err()
+        };
+        assert!(refused(crate::NewFile::new("a/b.luac", b"not a script")));
+        assert!(refused(crate::NewFile::new("a/b.dll", b"MZ")), "file type");
+        assert!(refused(crate::NewFile::new("../b.luac", &script)), "path");
+        let mut tampered = crate::NewFile::new("a/b.luac", &script);
+        tampered.sha256 = "0".repeat(64);
+        assert!(refused(tampered), "hash");
+        let twice = Manifest {
+            files: vec![FilePatch {
+                copy_to: Some("lyshineui/undying/presets.luac".into()),
+                ..file(LUA_ENTRY, &script, Vec::new())
+            }],
+            ..manifest.clone()
+        };
+        assert!(
+            twice.validate().is_err(),
+            "a copy and a new file on one path"
+        );
+    }
+
+    #[test]
+    fn copies_must_keep_the_file_type_and_a_new_path() {
+        let base = || file(LOC_ENTRY, LOC.as_bytes(), Vec::new());
+        let manifest = |file: FilePatch| Manifest {
+            serial: 1,
+            title: "t".into(),
+            client_build: "test".into(),
+            files: vec![file],
+            new_files: Vec::new(),
+        };
+        assert!(manifest(base()).validate().is_err(), "no edits and no copy");
+        for bad in [
+            "localization/en-us/undying.luac",
+            LOC_ENTRY,
+            "../undying.loc.xml",
+            "/abs.loc.xml",
+        ] {
+            let file = FilePatch {
+                copy_to: Some(bad.into()),
+                ..base()
+            };
+            assert!(manifest(file).validate().is_err(), "{bad}");
+        }
+        let both = Manifest {
+            files: vec![
+                FilePatch {
+                    copy_to: Some("a/x.loc.xml".into()),
+                    ..base()
+                },
+                FilePatch {
+                    copy_to: Some("A/X.loc.xml".into()),
+                    ..base()
+                },
+            ],
+            ..manifest(base())
+        };
+        assert!(both.validate().is_err(), "the same new path twice");
     }
 
     fn manifest(serial: u64) -> Manifest {
@@ -503,6 +803,7 @@ mod tests {
                     }],
                 ),
             ],
+            new_files: Vec::new(),
         }
     }
 

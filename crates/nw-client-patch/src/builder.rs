@@ -14,7 +14,7 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::Deserialize;
 
 use crate::apply::apply_edits;
-use crate::bundle::{Edit, ElementRef, FilePatch, Manifest, PUBLIC_KEY_LEN};
+use crate::bundle::{Edit, ElementRef, FilePatch, Manifest, NewFile, PUBLIC_KEY_LEN};
 use crate::canvas::Canvas;
 use crate::{loc, lua, sha256_hex};
 
@@ -31,6 +31,24 @@ pub struct Description {
     /// The files to change (`[[file]]`).
     #[serde(default, rename = "file")]
     pub files: Vec<FileDescription>,
+    /// Our own files (`[[new_file]]`).
+    #[serde(default, rename = "new_file")]
+    pub new_files: Vec<NewFileDescription>,
+}
+
+/// One file of our own: a Lua source compiled when the bundle is sealed, or a file as it is.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewFileDescription {
+    /// The entry path in the override pak, for example `lyshineui/undying/presets.luac`
+    /// (`RequireScript("LyShineUI.Undying.Presets")`).
+    pub path: String,
+    /// A `.lua` source, relative to the description; compiled for the client.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// A file taken as it is, relative to the description.
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 /// One file of a description.
@@ -41,9 +59,12 @@ pub struct FileDescription {
     pub pak: String,
     /// The entry inside it.
     pub entry: String,
-    /// The edits (`[[file.edit]]`), in order.
-    #[serde(rename = "edit")]
+    /// The edits (`[[file.edit]]`), in order; none for a plain copy.
+    #[serde(default, rename = "edit")]
     pub edits: Vec<EditDescription>,
+    /// A new file: the edited entry is written under this path, the entry stays as shipped.
+    #[serde(default)]
+    pub copy_to: Option<String>,
 }
 
 /// One edit of a description. Elements are written as a name (`ButtonFeedback`), an id
@@ -154,6 +175,16 @@ pub fn build(
     description: &Description,
     assets_dir: &Path,
 ) -> Result<(Manifest, Vec<String>), BuildError> {
+    build_in(description, assets_dir, Path::new("."))
+}
+
+/// [`build`], with the `source` and `file` paths of `[[new_file]]` read relative to `base_dir`
+/// (the description's folder).
+pub fn build_in(
+    description: &Description,
+    assets_dir: &Path,
+    base_dir: &Path,
+) -> Result<(Manifest, Vec<String>), BuildError> {
     let mut files = Vec::new();
     let mut notes = Vec::new();
     for file in &description.files {
@@ -171,22 +202,92 @@ pub fn build(
             notes.push(format!("{}: {}", file.entry, describe(&resolved)));
             edits.push(resolved);
         }
+        if let Some(copy_to) = &file.copy_to {
+            notes.push(format!("{}: written as the new file {copy_to}", file.entry));
+        }
         files.push(FilePatch {
             pak: file.pak.clone(),
             entry: file.entry.clone(),
             sha256: sha256_hex(&original),
             size: original.len() as u64,
             edits,
+            copy_to: file.copy_to.clone(),
         });
+    }
+    let mut new_files = Vec::new();
+    for file in &description.new_files {
+        let bytes = new_file_bytes(file, base_dir)?;
+        notes.push(format!(
+            "{}: new file of ours, {} bytes",
+            file.path,
+            bytes.len()
+        ));
+        new_files.push(NewFile::new(&file.path, &bytes));
     }
     let manifest = Manifest {
         serial: description.serial,
         title: description.title.clone(),
         client_build: description.client_build.clone(),
         files,
+        new_files,
     };
     manifest.validate()?;
     Ok((manifest, notes))
+}
+
+/// The Lua compiler `seal` runs for a `source`: [`LUAC_ENV`], else `luac5.1`. It must be the
+/// stock Lua 5.1 compiler of a 64-bit little-endian build, whose output has the client's header.
+pub const LUAC_ENV: &str = "UNDYING_LUAC";
+const DEFAULT_LUAC: &str = "luac5.1";
+/// The two bytes before the Lua header in every script of the client (Observed in build
+/// 25810808, `04 00`).
+pub const CLIENT_SCRIPT_PREFIX: [u8; 2] = [0x04, 0x00];
+
+fn new_file_bytes(file: &NewFileDescription, base_dir: &Path) -> Result<Vec<u8>, BuildError> {
+    let fail = |reason: String| BuildError::Source(format!("new file {}: {reason}", file.path));
+    match (&file.source, &file.file) {
+        (Some(source), None) => {
+            if !file.path.to_ascii_lowercase().ends_with(".luac") {
+                return Err(fail("a `source` must become a .luac".into()));
+            }
+            let compiled = compile_lua(&base_dir.join(source)).map_err(fail)?;
+            let mut bytes = CLIENT_SCRIPT_PREFIX.to_vec();
+            bytes.extend_from_slice(&compiled);
+            lua::parse(&bytes).map_err(|e| fail(format!("compiled script: {e}")))?;
+            Ok(bytes)
+        }
+        (None, Some(path)) => {
+            let path = base_dir.join(path);
+            std::fs::read(&path).map_err(|e| fail(format!("{}: {e}", path.display())))
+        }
+        _ => Err(fail("give exactly one of `source` and `file`".into())),
+    }
+}
+
+/// Compiles one Lua source with the Lua 5.1 compiler ([`LUAC_ENV`]); keeps debug information,
+/// so the game's error messages name our lines.
+fn compile_lua(source: &Path) -> Result<Vec<u8>, String> {
+    let luac = std::env::var(LUAC_ENV).unwrap_or_else(|_| DEFAULT_LUAC.to_owned());
+    let out = std::env::temp_dir().join(format!(
+        "undying-client-patch-{}-{}.luac",
+        std::process::id(),
+        sha256_hex(source.to_string_lossy().as_bytes())
+    ));
+    let result = std::process::Command::new(&luac)
+        .arg("-o")
+        .arg(&out)
+        .arg(source)
+        .output()
+        .map_err(|e| format!("cannot run `{luac}` (set {LUAC_ENV}): {e}"));
+    let compiled = result.and_then(|output| {
+        if output.status.success() {
+            std::fs::read(&out).map_err(|e| e.to_string())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+        }
+    });
+    let _ignored = std::fs::remove_file(&out);
+    compiled
 }
 
 fn resolve(edit: &EditDescription, bytes: &[u8]) -> Result<Edit, String> {
