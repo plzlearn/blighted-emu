@@ -130,6 +130,7 @@ mod invites;
 mod item_calls;
 mod kill_rewards;
 pub(crate) mod land_claims;
+mod presets;
 mod level_assets;
 mod level_boards;
 mod level_doors;
@@ -1371,6 +1372,7 @@ impl Player {
             away_ns: 0,
             held_weapon_option: self.gear.as_ref().map(Gear::active),
             community_goals: self.community_goals.clone(),
+            mastery_presets: self.masteries.carried_presets(),
         }
     }
 
@@ -6425,7 +6427,8 @@ impl SimWorld {
                     .with_slots(
                         &arrival.progression.ability_slots,
                         &self.content.progression,
-                    ),
+                    )
+                    .with_presets(&arrival.progression.mastery_presets),
                     attributes: points::Attributes::of(
                         &arrival.progression.attributes,
                         arrival.attribute_version,

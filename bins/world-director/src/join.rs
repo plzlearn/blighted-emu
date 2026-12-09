@@ -755,6 +755,11 @@ fn player_progression(saved: SavedProgression, now_ns: u64) -> PlayerProgression
                 unavailable_missions: goal.unavailable_missions,
             })
             .collect(),
+        mastery_presets: nw_bus::PlayerMasteryPresets {
+            active: saved.mastery_presets.active,
+            points: saved.mastery_presets.points,
+            slots: saved.mastery_presets.slots,
+        },
     }
 }
 
@@ -1323,6 +1328,16 @@ mod tests {
                 mission_seed: 2_261_767_683,
                 unavailable_missions: vec![0xc37e_fe60],
             }],
+            mastery_presets: nw_db::SavedMasteryPresets {
+                active: vec![("GreatSwordAbilityTable".to_owned(), 1)],
+                points: vec![(
+                    "GreatSwordAbilityTable".to_owned(),
+                    0,
+                    "Ability_Greatsword_Combo".to_owned(),
+                    1,
+                )],
+                slots: Vec::new(),
+            },
         };
         assert_eq!(
             player_progression(saved, SAVED_NS + AWAY_NS),
@@ -1460,6 +1475,16 @@ mod tests {
                     mission_seed: 2_261_767_683,
                     unavailable_missions: vec![0xc37e_fe60],
                 }],
+                mastery_presets: nw_bus::PlayerMasteryPresets {
+                    active: vec![("GreatSwordAbilityTable".to_owned(), 1)],
+                    points: vec![(
+                        "GreatSwordAbilityTable".to_owned(),
+                        0,
+                        "Ability_Greatsword_Combo".to_owned(),
+                        1,
+                    )],
+                    slots: Vec::new(),
+                },
             }
         );
     }

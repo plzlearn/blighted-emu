@@ -41,7 +41,7 @@ pub use message::{
     LootLimitCount, MAX_BATCH_BYTES, MAX_BUS_MESSAGE_BYTES, MAX_GHOST_BYTES, MISSION_BOARD_ID_LEN,
     MOB_ENTITY_BASE, MOUNT_DYE_LEN, MissionTake, MobGhost, MountMotion, OutputBatch, OwnStream,
     OwnedHome, PlacedCamp, PlayerAbilityCooldown, PlayerActivityCard, PlayerConsumableCooldown,
-    PlayerFaction, PlayerGhost, PlayerInventory, PlayerMounts, PlayerMusic, PlayerProgression,
+    PlayerFaction, PlayerGhost, PlayerInventory, PlayerMasteryPresets, PlayerMounts, PlayerMusic, PlayerProgression,
     PlayerQuests, PlayerSeason, PlayerShopPurchase, PlayerStatusEffect, PlayerTravel, Point,
     QuestCredit, QuestCreditEvent, QuestEvent, QuestFishingStep, QuestRun, QuestTask,
     RecipeCooldownCount, Release, ReleaseReply, ResumeOf, RunnerMotion, SavedLoadout, SimHeartbeat,

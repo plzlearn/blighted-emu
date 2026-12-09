@@ -1082,6 +1082,10 @@ impl SimWorld {
             );
         }
         let (number, game_master) = (player.number, player.game_master);
+        // ProjectNP: `!preset` for every player (the mastery window's preset tabs send it).
+        if fits && let Some(ask) = super::presets::read_preset(&line) {
+            return Some(self.preset_line(sender, connection, ask));
+        }
         if !game_master {
             // The line stays chat; a command that reads is flagged.
             if let Some(Ok(_)) = read(&line) {

@@ -29,6 +29,9 @@ use crate::log_out_state::{
     SavedLogOutState, character_log_out_state, save_character_log_out_state,
 };
 use crate::loot_tracker::{SavedTrackedLoot, character_loot_tracker, save_character_loot_tracker};
+use crate::mastery_presets::{
+    SavedMasteryPresets, character_mastery_presets, save_character_mastery_presets,
+};
 use crate::meta_achievements::{SavedMeta, SavedSlot, character_meta, save_character_meta};
 use crate::mounts::{SavedMounts, character_mounts, save_character_mounts};
 use crate::music::{SavedMusic, character_music, save_character_music};
@@ -124,6 +127,8 @@ pub struct SavedProgression {
     pub rested: SavedRested,
     /// The town board state of each territory, in the order they came (world migration 0090).
     pub community_goals: Vec<SavedCommunityGoal>,
+    /// Undying: the weapon mastery presets (world migration 0056).
+    pub mastery_presets: SavedMasteryPresets,
 }
 
 type ProgressionRow = (bool, i64, i64, Vec<i32>);
@@ -217,6 +222,7 @@ pub async fn character_progression(
     let rested = character_rested(world, character_id).await?;
     let loot_tracker = character_loot_tracker(world, character_id).await?;
     let community_goals = character_community_goals(world, character_id).await?;
+    let mastery_presets = character_mastery_presets(world, character_id).await?;
     Ok(Some(SavedProgression {
         experience: from_column(experience, "experience")?,
         coins: from_column(coins, "coins")?,
@@ -280,6 +286,7 @@ pub async fn character_progression(
         log_out_state,
         rested,
         community_goals,
+        mastery_presets,
     }))
 }
 
@@ -471,6 +478,8 @@ pub(crate) async fn save_progression_in(
     save_character_rested(transaction, character_id, &progression.rested).await?;
     save_character_loot_tracker(transaction, character_id, &progression.loot_tracker).await?;
     save_character_community_goals(transaction, character_id, &progression.community_goals).await?;
+    save_character_mastery_presets(transaction, character_id, &progression.mastery_presets)
+        .await?;
     Ok(SaveOutcome::Saved)
 }
 
@@ -672,6 +681,22 @@ mod infra_tests {
                     unavailable_missions: vec![0xece0_b45c],
                 },
             ],
+            // Undying: the greatsword tree on tab 1, its tab 0 kept with one point and slot.
+            mastery_presets: SavedMasteryPresets {
+                active: vec![("GreatSwordAbilityTable".to_owned(), 1)],
+                points: vec![(
+                    "GreatSwordAbilityTable".to_owned(),
+                    0,
+                    "Ability_Greatsword_Combo".to_owned(),
+                    1,
+                )],
+                slots: vec![(
+                    "GreatSwordAbilityTable".to_owned(),
+                    0,
+                    0,
+                    "Ability_Greatsword_Combo".to_owned(),
+                )],
+            },
         }
     }
 
