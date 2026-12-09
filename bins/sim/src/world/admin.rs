@@ -91,6 +91,15 @@ impl SimWorld {
                     },
                 }
             }
+            AdminAction::FinishQuest { entity, objective } => {
+                match self.finish_quest(*entity, objective, now_ms) {
+                    Ok(()) => AdminReply::Done,
+                    Err(QuestRefusal::NoPlayer) => AdminReply::NotMine,
+                    Err(refusal) => AdminReply::Failed {
+                        reason: refusal.to_string(),
+                    },
+                }
+            }
             AdminAction::SpawnMobs {
                 vitals,
                 level,

@@ -459,6 +459,10 @@ pub fn load_level(config: &SimConfig, content_dir: &Path) -> Result<LoadedLevel,
     content.slice_solids = SliceSolids::of(&deferred_level, &collision);
     content.trading_post = config.trading_post.clone();
     content.store = store_table(&bundle.tables, &bundle.text);
+    // Undying: `!find` looks items up by their English names.
+    content.item_finder =
+        nw_content::item_finder::ItemFinder::from_tables(&bundle.tables, &bundle.text);
+    tracing::info!(items = content.item_finder.len(), "item finder");
     content.shop = load_shop(&config.edge_config)?;
     for entitlement in content.shop.mount_prices.keys() {
         if content.store.mount_of(entitlement).is_none() {

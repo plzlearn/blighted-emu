@@ -1366,6 +1366,8 @@ pub struct PlayerContent {
     pub drop_rolls: DropRolls,
     /// The `Name` text key of each item (the charm notification's `itemname`).
     pub item_names: ItemNames,
+    /// Undying: every item by English name and id (`!find`); set from the bundle's text.
+    pub item_finder: nw_content::item_finder::ItemFinder,
     /// The cost of each gear score upgrade level (3008).
     pub gear_score_upgrades: GearScoreUpgrades,
     /// The items the trading post takes, with their trading fields.
@@ -2197,6 +2199,7 @@ impl PlayerContent {
             dyes: DyeCatalog::from_tables(tables),
             drop_rolls: DropRolls::from_tables(tables),
             item_names: ItemNames::from_tables(tables),
+            item_finder: nw_content::item_finder::ItemFinder::default(),
             gear_score_upgrades: GearScoreUpgrades::from_tables(tables),
             trading: TradingCatalog::from_tables(tables),
             trading_post: TradingPostConfig::default(),

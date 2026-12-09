@@ -4440,6 +4440,61 @@ impl SimWorld {
         Ok(())
     }
 
+    /// Undying: finishes quest `objective` of player `number` as if it was played and turned in
+    /// (GM `!questdone`, a test shortcut). A quest that does not run starts first, refused as
+    /// [`Self::start_quest`] refuses it (a done one that is not repeatable is
+    /// [`QuestRefusal::Done`]). The achievements its unlock steps set for good are set, each one
+    /// an event of the player's quests again; then the journal shows it completed and it ends as
+    /// at its turn-in ([`Self::complete_quest`]): its rewards, its achievement, its success event
+    /// and its next objective. What its steps do on the way is not done: their items and game
+    /// events, and their temporary unlocks.
+    pub(crate) fn finish_quest(
+        &mut self,
+        number: u64,
+        objective: &str,
+        now_ms: u64,
+    ) -> Result<(), QuestRefusal> {
+        let entity = self
+            .player_by_number(number)
+            .ok_or(QuestRefusal::NoPlayer)?;
+        let def = self
+            .content
+            .quests
+            .quest(objective)
+            .ok_or(QuestRefusal::NoQuest)?;
+        let runs = |world: &Self| {
+            world
+                .quests_of_player(number)
+                .iter()
+                .any(|quest| quest.def.id.eq_ignore_ascii_case(&def.id))
+        };
+        if !runs(self) {
+            self.start_quest(number, &def.id, now_ms)?;
+        }
+        let unlocks: Vec<Effect> = def
+            .tree
+            .permanent_unlocks()
+            .map(|achievement| Effect::Achievement(achievement.to_owned()))
+            .collect();
+        self.quest_effects(number, unlocks, now_ms);
+        tracing::info!(player = number, objective = %def.id, "quest finished by a GM");
+        // A quest that ended at its start or at the unlocks is done already.
+        let Some(tasks) = self
+            .quests_of_player(number)
+            .iter()
+            .find(|quest| quest.def.id.eq_ignore_ascii_case(&def.id))
+            .map(|quest| quest.run.progress())
+        else {
+            return Ok(());
+        };
+        if let Some(mut player) = self.world.get_mut::<Player>(entity) {
+            Self::journal_of(&mut player).update(&def.id, tasks, true);
+        }
+        self.complete_quest(number, &def.id);
+        self.update_quest_tracker(number);
+        Ok(())
+    }
+
     /// Feeds game event `event` to the quests of player `number`.
     fn quest_event(&mut self, number: u64, event: Event<'_>, now_ms: u64) {
         self.quest_event_where(number, None, event, now_ms);
@@ -16847,6 +16902,100 @@ mod tests {
             world.start_quest(1, RESET_QUEST, NOW + QUEST_TIMER_MS),
             Ok(())
         );
+    }
+
+    /// Undying: a GM finish (`!questdone`) ends a quest at once, running or not taken yet: the
+    /// unlock step that waits behind a timer sets its achievement, and the quest joins the done
+    /// list with its own achievement and its reward; a done quest and an unknown one are refused.
+    #[test]
+    fn a_finished_quest_is_done_with_its_unlocks_and_reward() {
+        use crate::objectives::{TaskBook, TaskRow};
+        use crate::player_content::{ObjectiveRow, QuestBook};
+        use nw_content::achievements::AchievementIndexes;
+        const FINISH_QUEST: &str = "Q_Finish";
+        const DONE_MARK: &str = "Q_Finish_Done";
+        const STEP_MARK: &str = "Q_Finish_Step";
+        const FIRST_BIT: u32 = 100;
+        let mut world = quest_world();
+        let content = Arc::make_mut(&mut world.content);
+        content.achievements = AchievementIndexes::build(
+            (FIRST_BIT..)
+                .zip([DONE_MARK, STEP_MARK])
+                .map(|(bit, id)| (id.to_owned(), bit)),
+        );
+        let task = |id: &str, kind: &str| TaskRow {
+            task_id: id.to_owned(),
+            kind: kind.to_owned(),
+            ..TaskRow::default()
+        };
+        content.quests = QuestBook::build(
+            [ObjectiveRow {
+                id: FINISH_QUEST.to_owned(),
+                root: "f_root".to_owned(),
+                achievement: Some(DONE_MARK.to_owned()),
+                ..ObjectiveRow::default()
+            }],
+            TaskBook::new(vec![
+                TaskRow {
+                    sub_tasks: vec!["f_wait".to_owned(), "f_unlock".to_owned()],
+                    ..task("f_root", "ConsecutiveTaskContainer")
+                },
+                TaskRow {
+                    duration: Some(QUEST_SECONDS),
+                    ..task("f_wait", "TaskTimer")
+                },
+                TaskRow {
+                    item_name: Some(STEP_MARK.to_owned()),
+                    ..task("f_unlock", "TaskUnlockAchievement")
+                },
+            ]),
+        );
+        world.achievement_rules = AchievementRules::of(
+            &world.content.achievements,
+            &world.content.archetype_unlocks,
+        );
+        let entity = world.player_by_number(1).expect("player");
+        let has = |world: &SimWorld, achievement: &str| {
+            world.world.get::<Player>(entity).is_some_and(|player| {
+                player
+                    .flow
+                    .has_achievement(&world.achievement_rules, achievement)
+            })
+        };
+        let done = |world: &SimWorld| {
+            world
+                .world
+                .get::<Player>(entity)
+                .map(|player| player.done_quests.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            world.finish_quest(1, "NoSuchQuest", NOW),
+            Err(QuestRefusal::NoQuest)
+        );
+        world.start_quest(1, FINISH_QUEST, NOW).expect("start");
+        assert!(!has(&world, STEP_MARK), "the unlock waits behind the timer");
+        assert_eq!(world.finish_quest(1, FINISH_QUEST, NOW), Ok(()));
+        assert!(has(&world, STEP_MARK) && has(&world, DONE_MARK));
+        assert_eq!(done(&world), [FINISH_QUEST]);
+        assert!(world.quests_of_player(1).is_empty());
+        let saved = world.positions()[0]
+            .quests
+            .clone()
+            .expect("the finish is saved");
+        assert_eq!(saved.done, [FINISH_QUEST]);
+        assert_eq!(
+            world.finish_quest(1, FINISH_QUEST, NOW),
+            Err(QuestRefusal::Done)
+        );
+        assert_eq!(world.reset_quest(1, FINISH_QUEST), Ok(()));
+        assert_eq!(
+            world.finish_quest(1, FINISH_QUEST, NOW),
+            Ok(()),
+            "one not taken starts and ends"
+        );
+        assert_eq!(done(&world), [FINISH_QUEST]);
+        assert!(has(&world, STEP_MARK) && has(&world, DONE_MARK));
     }
 
     #[test]
