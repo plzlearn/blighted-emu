@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use nw_formats::asset_catalog::{ASSET_CATALOG_PAK, NewAsset};
-use nw_formats::optimized_catalog::{OPTIMIZED_CATALOG_ENTRY, add_optimized_assets};
+use nw_formats::optimized_catalog::{
+    OPTIMIZED_CATALOG_ENTRY, add_optimized_assets, resize_optimized_assets,
+};
 use nw_formats::pak::{PakArchive, PakEntry};
 use nw_oodle::KrakenDecompressor;
 use serde::{Deserialize, Serialize};
@@ -218,6 +220,9 @@ pub fn apply(assets_dir: &Path, manifest: &Manifest) -> Result<Report, ApplyErro
     let mut sources = Vec::new();
     // Paths the game's paks do not have: the catalog must list them, or the game cannot load them.
     let mut new_assets = Vec::new();
+    // Edited files and their written sizes: the catalog must give each file's size, or the game
+    // reads a grown file cut short (presets serials 19 to 25: the script did not load).
+    let mut resized: Vec<(String, u64)> = Vec::new();
     for (pak, files) in by_pak {
         let path = assets_dir.join(pak);
         let opened = PakArchive::open(&path).and_then(|mut archive| {
@@ -249,6 +254,9 @@ pub fn apply(assets_dir: &Path, manifest: &Manifest) -> Result<Report, ApplyErro
                             size: data.len() as u64,
                             like: Some(file.entry.clone()),
                         });
+                    } else {
+                        // The catalog changes only where its size is not the written file's.
+                        resized.push((file.entry.clone(), data.len() as u64));
                     }
                     written.push(StoredEntry {
                         path: file.output_path().to_owned(),
@@ -287,13 +295,13 @@ pub fn apply(assets_dir: &Path, manifest: &Manifest) -> Result<Report, ApplyErro
             Err(reason) => reports.push(report(FileOutcome::Skipped { reason })),
         }
     }
-    if !new_assets.is_empty() {
+    if !new_assets.is_empty() || !resized.is_empty() {
         let report = |outcome| FileReport {
             pak: ASSET_CATALOG_PAK.to_owned(),
             entry: OPTIMIZED_CATALOG_ENTRY.to_owned(),
             outcome,
         };
-        match extended_catalog(assets_dir, &new_assets) {
+        match extended_catalog(assets_dir, &new_assets, &resized) {
             Ok(Some(data)) => {
                 written.push(StoredEntry {
                     path: OPTIMIZED_CATALOG_ENTRY.to_owned(),
@@ -303,7 +311,9 @@ pub fn apply(assets_dir: &Path, manifest: &Manifest) -> Result<Report, ApplyErro
             }
             Ok(None) => {}
             Err(reason) => reports.push(report(FileOutcome::Skipped {
-                reason: format!("new paths not registered, the game will not load them: {reason}"),
+                reason: format!(
+                    "new paths or sizes not registered, the game will not load them: {reason}"
+                ),
             })),
         }
         if let Some(stamp) = stamp(assets_dir, ASSET_CATALOG_PAK) {
@@ -430,9 +440,13 @@ pub(crate) fn apply_edits(mut bytes: Vec<u8>, edits: &[Edit]) -> Result<Vec<u8>,
     Ok(bytes)
 }
 
-/// The game's optimized asset catalog (the one it resolves paths through) with `assets` added;
-/// `None` when it lists them all already.
-fn extended_catalog(assets_dir: &Path, assets: &[NewAsset]) -> Result<Option<Vec<u8>>, String> {
+/// The game's optimized asset catalog (the one it resolves paths through) with `assets` added
+/// and the edited files of `resized` at their new sizes; `None` when it needs no change.
+fn extended_catalog(
+    assets_dir: &Path,
+    assets: &[NewAsset],
+    resized: &[(String, u64)],
+) -> Result<Option<Vec<u8>>, String> {
     let mut archive = PakArchive::open(&assets_dir.join(ASSET_CATALOG_PAK))
         .map_err(|error| format!("cannot read {ASSET_CATALOG_PAK}: {error}"))?;
     let entries = archive.entries().map_err(|error| error.to_string())?;
@@ -444,7 +458,13 @@ fn extended_catalog(assets_dir: &Path, assets: &[NewAsset]) -> Result<Option<Vec
         .read(entry, &KrakenDecompressor)
         .map_err(|error| error.to_string())?;
     let extended = add_optimized_assets(&catalog, assets).map_err(|error| error.to_string())?;
-    Ok((!extended.added.is_empty()).then_some(extended.bytes))
+    let sizes: Vec<(&str, u64)> = resized
+        .iter()
+        .map(|(path, size)| (path.as_str(), *size))
+        .collect();
+    let (bytes, changed) =
+        resize_optimized_assets(&extended.bytes, &sizes).map_err(|error| error.to_string())?;
+    Ok((!extended.added.is_empty() || !changed.is_empty()).then_some(bytes))
 }
 
 fn remove_if_present(path: &Path) -> Result<(), ApplyError> {
@@ -643,7 +663,7 @@ mod tests {
         let report = apply(dir.path(), &manifest).expect("applied");
         assert_eq!(report.files[0].outcome, FileOutcome::Applied);
         assert!(
-            matches!(&report.files[1].outcome, FileOutcome::Skipped { reason } if reason.starts_with("new paths not registered")),
+            matches!(&report.files[1].outcome, FileOutcome::Skipped { reason } if reason.starts_with("new paths or sizes not registered")),
             "{report:?}"
         );
         let written = read_override(dir.path());
@@ -842,7 +862,18 @@ mod tests {
         );
         assert_eq!(fs::read(dir.path().join(PAK)).expect("read"), game_pak);
         let entries = read_override(dir.path());
-        assert_eq!(entries.len(), 3, "only the changed entries");
+        assert_eq!(
+            entries.len(),
+            4,
+            "only the changed entries, and the catalog with their new sizes"
+        );
+        for path in [LOC_ENTRY, CANVAS_ENTRY, LUA_ENTRY] {
+            assert_eq!(
+                registered(&entries, path).map(|(_, _, size)| size),
+                Some(entries[path].len() as u64),
+                "{path}: the catalog gives the edited file's size"
+            );
+        }
         assert_eq!(
             loc::text_of(&entries[LOC_ENTRY], "ui_escapemenu_submit_feedback").expect("text"),
             "Layers"
