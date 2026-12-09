@@ -156,6 +156,39 @@ else
 fi
 kill -TERM -- "-$stack_pid" 2>/dev/null || true
 
+# A [website] on this computer with a local-data/news-site folder: the stack serves the folder
+# there (a fake python3 records its arguments) and stops it with the rest.
+readonly NEWS_PORT=18090
+fake_bin="$work_dir/bin"
+mkdir -p "$fake_bin" "$fake_root/local-data/news-site"
+printf '#!/usr/bin/env bash\necho "$*" > "%s/pids/python3.args"\necho $$ > "%s/pids/python3"\nexec sleep %s\n' \
+  "$fake_root" "$fake_root" "$FAKE_SLEEP_S" >"$fake_bin/python3"
+chmod +x "$fake_bin/python3"
+printf 'domain = "%s"\n\n[website]\nsite_url = "http://127.0.0.1:%s"  # local news site\n\n[aws_mirror]\n' \
+  "$TEST_DOMAIN" "$NEWS_PORT" >"$fake_root/local-data/edge-http/edge.toml"
+rm -f "$fake_root/pids/"*
+setsid env PATH="$fake_bin:$PATH" LIVE_STACK_ROOT="$fake_root" NW_GAME_DIR="$fake_root" \
+  "$STACK_SCRIPT" 1 >"$work_dir/stack-news.out" 2>&1 &
+stack_pid=$!
+if wait_for test -s "$fake_root/pids/blighted-admin" &&
+  grep -qx -- "-m http.server $NEWS_PORT --bind 127.0.0.1 --directory local-data/news-site" \
+    "$fake_root/pids/python3.args"; then
+  echo "PASS: a local [website] with a news-site folder is served"
+else
+  echo "FAIL: a local [website] with a news-site folder is served (output: $(cat "$work_dir/stack-news.out"))"
+  failures=$((failures + 1))
+fi
+kill -TERM "$stack_pid" 2>/dev/null || true
+wait "$stack_pid" 2>/dev/null || true
+if wait_for test -z "$(pgrep -g "$stack_pid" 2>/dev/null)"; then
+  echo "PASS: a stopped stack stops the news site"
+else
+  echo "FAIL: a stopped stack stops the news site"
+  failures=$((failures + 1))
+fi
+kill -TERM -- "-$stack_pid" 2>/dev/null || true
+rm -rf "$fake_root/local-data/news-site"
+
 expect "an instance that is not 1 to 9 is refused" "$EXIT_USAGE" "LIVE_STACK_INSTANCE" \
   env LIVE_STACK_ROOT="$work_dir" NW_GAME_DIR="$work_dir" LIVE_STACK_INSTANCE=10 "$STACK_SCRIPT"
 
@@ -183,7 +216,8 @@ if wait_for test -s "$fake_root/pids/blighted-admin" &&
   grep -q "NW_GATEWAY_UDP_LISTEN=0.0.0.0:33535" "$fake_root/pids/rep-gateway.env" &&
   grep -q "local-data/logs/live-2/edge.toml" "$fake_root/pids/edge-http.args" &&
   grep -q "$second_world" "$fake_root/local-data/logs/live-2/edge.toml" &&
-  test -p "$fake_root/local-data/logs/live-2/control"; then
+  test -p "$fake_root/local-data/logs/live-2/control" &&
+  test ! -e "$fake_root/local-data/logs/live-2/news-site.log"; then
   echo "PASS: a second instance gets its own ports, world id, logs and bot names"
 else
   echo "FAIL: a second instance gets its own ports, world id, logs and bot names (output: $(cat "$work_dir/stack2.out"))"

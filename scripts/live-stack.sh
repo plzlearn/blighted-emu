@@ -20,6 +20,11 @@
 # up by 100 per instance, the world id ends in the instance number, the logs go to
 # local-data/logs/live-<instance>/, and the bots get their own names (edge config and remote
 # config copied there).
+# A stand-in community website: when the edge config's [website] site_url is http:// on this
+# computer (http://127.0.0.1:<port> or http://localhost:<port>) and local-data/news-site/ exists,
+# the stack serves that folder there with python3 (api/news is the launcher feed,
+# api/game/cms/motd the message of the day, media/ the pictures; docs/website-integration.md) and
+# stops it with the rest. A port that already listens is left alone.
 set -euo pipefail
 
 readonly EXIT_USAGE=2
@@ -43,6 +48,7 @@ readonly ENV_FILE="local-data/m3-test.env"
 readonly EDGE_CONFIG="local-data/edge-http/edge.toml"
 readonly DIRECTOR_CONFIG="local-data/world-director.toml"
 readonly SOCIAL_CONFIG="config/social.toml"
+readonly NEWS_SITE_DIR="local-data/news-site"
 # The remote config folder of an edge config that names none.
 readonly DEFAULT_REMOTE_CONFIG_DIR="config/remote-config"
 if ((INSTANCE == 1)); then
@@ -234,6 +240,21 @@ if ((INSTANCE > 1)); then
     mv "$world_file" "${world_file/$FIRST_WORLD_ID/$WORLD_ID}"
   done
   export NW_EDGE_REMOTE_CONFIG__DIRECTORY="$remote_config_copy"
+fi
+# The stand-in website goes first, so edge-http's first message-of-the-day pull finds it.
+site_url="$(sed -n '/^\[website\]/,/^\[/s/^site_url *= *"\([^"]*\)".*$/\1/p' "$EDGE_CONFIG")"
+if [[ "$site_url" =~ ^http://(127\.0\.0\.1|localhost):([0-9]+)$ ]] && [[ -d "$NEWS_SITE_DIR" ]]; then
+  news_port="${BASH_REMATCH[2]}"
+  # ss lists the listeners; a connect test would hang under WSL, where a closed port does not
+  # refuse. Without ss, python3 itself reports a taken port in its log.
+  if command -v ss >/dev/null && [[ -n "$(ss -Hltn "sport = :$news_port")" ]]; then
+    echo "live stack: port $news_port already listens; the news site is not started"
+  elif ! command -v python3 >/dev/null; then
+    echo "live stack: no python3; the news site at $site_url is not started" >&2
+  else
+    start_server news-site python3 -m http.server "$news_port" --bind 127.0.0.1 \
+      --directory "$NEWS_SITE_DIR"
+  fi
 fi
 start_server edge env NW_EDGE_HTTPS_LISTEN="$EDGE_LISTEN" \
   NW_EDGE_PING_LISTEN="$EDGE_PING_LISTEN" NW_EDGE_METRICS_LISTEN="$EDGE_METRICS_LISTEN" \
