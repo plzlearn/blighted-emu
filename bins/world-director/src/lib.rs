@@ -9,6 +9,7 @@ pub mod instance_loop;
 pub mod instances;
 pub mod invasions;
 pub mod join;
+pub mod market;
 pub mod matchmaking;
 pub mod run;
 pub mod server;

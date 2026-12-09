@@ -36,6 +36,9 @@ pub enum RunError {
     /// The world file cannot be read.
     #[error("world file: {0}")]
     WorldFile(#[from] ContainerError),
+    /// Undying: the content bundle the market reads its items from cannot be read.
+    #[error("market items: content bundle: {0}")]
+    MarketItems(#[source] ContainerError),
     /// The content folder does not open (its manifest names another build).
     #[error(transparent)]
     Content(#[from] LayoutError),
@@ -106,13 +109,49 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
             settings
         }),
     };
+    // ProjectNP: the market's orders, from the item table and the level's settlements.
+    let market = config
+        .market
+        .as_ref()
+        .map(|market| market_listings(market, &layout, &world_file))
+        .transpose()?;
     // The heights are needed only for the start position.
     drop(world_file);
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(RunError::Runtime)?
-        .block_on(serve_async(config, password, settings))
+        .block_on(serve_async(config, password, settings, market))
+}
+
+/// Undying: the listings of the `[market]` section: its items as the content bundle of `layout`
+/// has them, at the settlements of `world_file`. Each item left out is logged.
+fn market_listings(
+    market: &crate::market::MarketConfig,
+    layout: &ContentLayout,
+    world_file: &WorldFile,
+) -> Result<Vec<crate::market::Listing>, RunError> {
+    let bundle = nw_content::bundle::ContentBundle::load(layout).map_err(RunError::MarketItems)?;
+    let items = crate::market::tradable_items(
+        bundle
+            .tables
+            .master_item_definitions
+            .iter()
+            .flat_map(|table| &table.rows),
+    );
+    drop(bundle);
+    let settlements = nw_world::capitals::settlement_ids(&world_file.capitals);
+    let (listings, skipped) = crate::market::listings(market, &items, &settlements);
+    for line in &skipped {
+        tracing::warn!(item = %line, "market item left out");
+    }
+    tracing::info!(
+        items = market.items.len() - skipped.len(),
+        settlements = settlements.len(),
+        orders = listings.len(),
+        "market listings"
+    );
+    Ok(listings)
 }
 
 /// The forts of the territory wars of the content of `layout`; none (and so no war instance)
@@ -191,6 +230,7 @@ async fn serve_async(
     config: DirectorConfig,
     password: String,
     settings: DirectorSettings,
+    market: Option<Vec<crate::market::Listing>>,
 ) -> Result<(), RunError> {
     let db = nw_db::connect(&config.world_database, &password)
         .await
@@ -231,6 +271,10 @@ async fn serve_async(
         db.clone(),
         crate::economy_check::ECONOMY_CHECK_INTERVAL,
     ));
+    // Undying: the house market maker keeps the trading post stocked.
+    if let (Some(section), Some(listings)) = (config.market.clone(), market) {
+        tokio::spawn(crate::market::run_market(db.clone(), section, listings));
+    }
     tracing::info!(world = %config.world_id, level = %config.level, "serving");
     let shutdown = async {
         // A failed signal handler means the director runs until killed.

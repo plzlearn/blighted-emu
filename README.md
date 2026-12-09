@@ -732,6 +732,10 @@ Chat commands skip the admin site's audit log. The sim logs each line and its an
 
 `LIVE_STACK_INSTANCE=2 just live` starts a second test world next to the first. Every port moves up by 100 (the admin site is on 9280). The second world has its own world id, bot names and log folder (`local-data/logs/live-2/`).
 
+### House market
+
+Undying: the world director can keep the trading post stocked for a test or quiet world. Add a `[market]` section to its config file (`config/market.example.toml` has one with 48 materials and potions) and restart the director. A character named `Market` (the account `4d61726b-6574-4000-8000-000000000001`, which no player has) then keeps a sell order of each listed item open at every settlement, and a buy order of the items with a `buy` quantity. Every `refresh_ms` it posts again, at full stock, each order that fell below `restock_below` of its stock, and cancels the orders of items no longer listed. Each item has a price in coins, or takes the price of its tier from `tier_prices`; each order's price moves up to `price_jitter` either way. An item that does not exist or cannot be traded is left out with a warning in the director's log. The market makes what it sells and drops what it earns and buys, so it adds coins and items to the world: use it for testing, not as a real economy. The orders are ordinary orders of the world database: every sim shows, completes and expires them like players' orders.
+
 ## Website status reporter
 
 The public website is not in this repository. The game servers send it a small, signed summary;
