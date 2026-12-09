@@ -793,6 +793,9 @@ pub struct PlayerProgression {
     /// migration 0090), in the order they came.
     #[serde(default)]
     pub community_goals: Vec<CarriedCommunityGoal>,
+    /// Undying: its weapon mastery presets (world migration 0056).
+    #[serde(default)]
+    pub mastery_presets: PlayerMasteryPresets,
 }
 
 /// A player's town board state of one territory (world migration 0090), as a join, a handoff and
@@ -806,6 +809,22 @@ pub struct CarriedCommunityGoal {
     /// `m_unavailableMissions`: CRC-32 of the lowercase `MissionID` of each town project mission
     /// it took in that period, in the order taken.
     pub unavailable_missions: Vec<u32>,
+}
+
+/// Undying: a player's weapon mastery presets (world migration 0056), as a join, a handoff and
+/// a save carry them: three tabs per weapon tree, each the tree's points and mapped slots when
+/// the player left it, and the tab each tree is on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerMasteryPresets {
+    /// The tab each tree is on, by weapon mastery (`CategoricalProgressionID`); a tree not listed
+    /// is on tab 0.
+    pub active: Vec<(String, u8)>,
+    /// The points of the tabs: mastery, tab, `ProgressionPointId` and level, in each tab's
+    /// assignment order.
+    pub points: Vec<(String, u8, String, u16)>,
+    /// The mapped slots of the tabs: mastery, tab, slot (0 to 2) and the ability's
+    /// `ProgressionPointId`.
+    pub slots: Vec<(String, u8, u8, String)>,
 }
 
 /// A player's season pass state (world migration 0041), as a join, a handoff and a save carry
@@ -2285,6 +2304,21 @@ mod tests {
                 mission_seed: u32::MAX,
                 unavailable_missions: vec![u32::MAX, 1],
             }],
+            mastery_presets: PlayerMasteryPresets {
+                active: vec![("GreatSwordAbilityTable".to_owned(), 2)],
+                points: vec![(
+                    "GreatSwordAbilityTable".to_owned(),
+                    0,
+                    "Ability_Greatsword_Combo".to_owned(),
+                    u16::MAX,
+                )],
+                slots: vec![(
+                    "GreatSwordAbilityTable".to_owned(),
+                    1,
+                    2,
+                    "Ability_Greatsword_Combo".to_owned(),
+                )],
+            },
         }
     }
 

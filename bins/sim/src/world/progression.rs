@@ -136,6 +136,40 @@ pub(super) struct Masteries {
     kept_slots: Vec<SavedSlot>,
     /// The mapped abilities its client has.
     mapping_sent: Option<PersistentAbilities>,
+    /// Undying: the weapon mastery presets: the tabs the trees are not on, and which tab each
+    /// tree is on (the live tree is the active tab's).
+    presets: nw_bus::PlayerMasteryPresets,
+}
+
+/// Undying: the preset tabs of a weapon tree.
+pub(super) const PRESET_TABS: u8 = 3;
+
+/// Undying: why a preset switch is refused; the tree stays as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PresetRefusal {
+    /// The table holds no weapon tree, or the player has no rank in it.
+    UnknownTable,
+    /// The tab is not 0 to 2.
+    UnknownTab,
+    /// The tree is on that tab already.
+    SameTab,
+    /// The respec of the tree the switch costs is refused.
+    Respec(RespecRefusal),
+}
+
+/// Undying: a done preset switch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PresetSwitch {
+    /// The weapon mastery of the tree.
+    pub(super) mastery: String,
+    /// The tab the tree left and the tab it is on now.
+    pub(super) from: u8,
+    pub(super) to: u8,
+    /// The azoth the respec cost.
+    pub(super) cost: u32,
+    /// The target tab's points, and those its tree could not take again (a rule change).
+    pub(super) points: u16,
+    pub(super) skipped: usize,
 }
 
 impl Masteries {
@@ -400,12 +434,28 @@ impl Masteries {
         table: u16,
     ) -> Result<u32, RespecRefusal> {
         let pool = Self::weapon_table(progression, table).ok_or(RespecRefusal::UnknownTable)?;
+        self.respec_pool(progression, pool, true)?;
+        Ok(pool)
+    }
+
+    /// Resets the weapon tree of pool `pool` as [`Self::respec`] does; `charged` takes the
+    /// azoth. Returns the azoth taken.
+    fn respec_pool(
+        &mut self,
+        progression: &Progression,
+        pool: u32,
+        charged: bool,
+    ) -> Result<u32, RespecRefusal> {
         let rank = progression
             .mastery_by_crc(pool)
             .and_then(|mastery| self.position(mastery))
             .and_then(|index| self.wire_entry(progression, index))
             .map_or(0, |entry| entry.rank);
-        let cost = progression.respec_cost(rank);
+        let cost = if charged {
+            progression.respec_cost(rank)
+        } else {
+            0
+        };
         if cost > 0 {
             let azoth = progression
                 .categorical(AZOTH_PROGRESSION)
@@ -422,7 +472,161 @@ impl Masteries {
         }
         self.slots.remove(&pool);
         self.assigned.insert(pool);
-        Ok(pool)
+        Ok(cost)
+    }
+
+    /// Undying: these masteries with the saved presets `saved`, as a join or a handoff carries
+    /// them.
+    pub(super) fn with_presets(mut self, saved: &nw_bus::PlayerMasteryPresets) -> Self {
+        self.presets = saved.clone();
+        self
+    }
+
+    /// Undying: the presets as a save or a handoff carries them.
+    pub(super) fn carried_presets(&self) -> nw_bus::PlayerMasteryPresets {
+        self.presets.clone()
+    }
+
+    /// Undying: the weapon mastery and the tab of the tree at position `table` of the ability
+    /// state the client has.
+    pub(super) fn preset_tab(&self, progression: &Progression, table: u16) -> Option<(String, u8)> {
+        let pool = Self::weapon_table(progression, table)?;
+        let mastery = progression.mastery_by_crc(pool)?.id.clone();
+        let tab = self.active_tab(&mastery);
+        Some((mastery, tab))
+    }
+
+    fn active_tab(&self, mastery: &str) -> u8 {
+        self.presets
+            .active
+            .iter()
+            .find(|(id, _)| id == mastery)
+            .map_or(0, |(_, tab)| *tab)
+    }
+
+    /// Undying: moves the tree at position `table` of the ability state the client has to
+    /// preset tab `to`: the live tree goes into the tab it leaves, the tree resets as a respec
+    /// does (its azoth cost too, unless it has no point in it), and the points and slots of tab
+    /// `to` go into it again, through the rules of an assignment (an empty tab leaves a fresh
+    /// tree). The next bundle sends the pool, the points and the mapped slots.
+    pub(super) fn switch_preset(
+        &mut self,
+        progression: &Progression,
+        table: u16,
+        to: u8,
+    ) -> Result<PresetSwitch, PresetRefusal> {
+        let pool = Self::weapon_table(progression, table).ok_or(PresetRefusal::UnknownTable)?;
+        let mastery = progression
+            .mastery_by_crc(pool)
+            .ok_or(PresetRefusal::UnknownTable)?;
+        let id = mastery.id.clone();
+        if self.position(mastery).is_none() {
+            return Err(PresetRefusal::UnknownTable);
+        }
+        if to >= PRESET_TABS {
+            return Err(PresetRefusal::UnknownTab);
+        }
+        let from = self.active_tab(&id);
+        if from == to {
+            return Err(PresetRefusal::SameTab);
+        }
+        let leaving: Vec<(String, u8, String, u16)> = self
+            .points
+            .iter()
+            .filter(|point| point.pool == pool && point.level > 0)
+            .map(|point| (id.clone(), from, point.id.clone(), point.level))
+            .collect();
+        let leaving_slots: Vec<(String, u8, u8, String)> = self
+            .slots
+            .get(&pool)
+            .into_iter()
+            .flat_map(|abilities| abilities.iter().zip(0_u8..))
+            .filter(|(ability, _)| **ability != 0)
+            .filter_map(|(ability, slot)| {
+                let point = self.points.iter().find(|point| point.crc == *ability)?;
+                Some((id.clone(), from, slot, point.id.clone()))
+            })
+            .collect();
+        let cost = self
+            .respec_pool(progression, pool, !leaving.is_empty())
+            .map_err(PresetRefusal::Respec)?;
+        let presets = &mut self.presets;
+        let target: Vec<(String, u16)> = presets
+            .points
+            .iter()
+            .filter(|(mastery, tab, _, _)| *mastery == id && *tab == to)
+            .map(|(_, _, point, level)| (point.clone(), *level))
+            .collect();
+        let target_slots: Vec<(u8, String)> = presets
+            .slots
+            .iter()
+            .filter(|(mastery, tab, _, _)| *mastery == id && *tab == to)
+            .map(|(_, _, slot, ability)| (*slot, ability.clone()))
+            .collect();
+        let of_tab = |mastery: &String, tab: &u8, wanted: u8| *mastery == id && *tab == wanted;
+        presets
+            .points
+            .retain(|(mastery, tab, _, _)| !of_tab(mastery, tab, from) && !of_tab(mastery, tab, to));
+        presets
+            .slots
+            .retain(|(mastery, tab, _, _)| !of_tab(mastery, tab, from) && !of_tab(mastery, tab, to));
+        presets.points.extend(leaving);
+        presets.slots.extend(leaving_slots);
+        presets.active.retain(|(mastery, _)| *mastery != id);
+        if to != 0 {
+            presets.active.push((id.clone(), to));
+        }
+        // The saved order is the assignment order; a required point that comes later (another
+        // content's order) goes in on a later round.
+        let mut waiting: Vec<(u32, u16, &str)> = target
+            .iter()
+            .filter_map(|(point, level)| {
+                let rule = progression.points.point_by_id(point)?;
+                (rule.pool == pool).then_some((rule.crc, *level, point.as_str()))
+            })
+            .collect();
+        let known = waiting.len();
+        let mut points = 0_u16;
+        loop {
+            let before = waiting.len();
+            waiting.retain(|(crc, level, _)| {
+                let taken = self
+                    .assign(progression, pool, *crc, u32::from(*level))
+                    .is_ok();
+                if taken {
+                    points = points.saturating_add(*level);
+                }
+                !taken
+            });
+            if waiting.is_empty() || waiting.len() == before {
+                break;
+            }
+        }
+        for (_, _, point) in &waiting {
+            tracing::warn!(mastery = %id, tab = to, %point, "preset point not taken again");
+        }
+        let skipped = target.len() - known + waiting.len();
+        for (slot, ability) in target_slots {
+            let Some(crc) = progression.points.point_by_id(&ability).map(|rule| rule.crc) else {
+                continue;
+            };
+            let unlocked = self
+                .points
+                .iter()
+                .any(|point| point.crc == crc && point.pool == pool && point.active && point.level > 0);
+            if unlocked && usize::from(slot) < MAX_MAPPED_SLOTS {
+                self.slots.entry(pool).or_default()[usize::from(slot)] = crc;
+            }
+        }
+        self.fill_free_slots();
+        Ok(PresetSwitch {
+            mastery: id,
+            from,
+            to,
+            cost,
+            points,
+            skipped,
+        })
     }
 
     /// The pool of the weapon tree at position `table` of the ability state the client has.
@@ -1916,6 +2120,87 @@ mod tests {
         assert_eq!(sword_slots(&mut masteries, &progression), [0, 0, 0]);
         assert_eq!(masteries.rank(&progression, SWORD), 3);
         assert_eq!(masteries.rank(&progression, "Cooking"), 0);
+    }
+
+    /// Undying: a preset switch keeps the live tree in its tab for a respec, a fresh tab gives
+    /// a fresh tree for free, and switching back brings the points and slots again.
+    #[test]
+    fn a_preset_switch_keeps_the_tree_and_costs_a_respec() {
+        let progression = with_tree();
+        let sword = progression.mastery(SWORD).expect("sword").clone();
+        let azoth = progression
+            .categorical(AZOTH_PROGRESSION)
+            .expect("azoth")
+            .clone();
+        let crc = |id| progression.points.point_by_id(id).expect("point").crc;
+        let saved = BTreeMap::from([(SWORD.to_owned(), sword.max_experience())]);
+        let mut masteries = Masteries::of(&saved, &progression, (0, 0));
+        masteries.first_states(&progression);
+        for point in [COMBO, UPGRADE, SLAM] {
+            masteries
+                .assign(&progression, sword.crc, crc(point), 1)
+                .expect("assign");
+        }
+        masteries.apply();
+        masteries
+            .change_mapped(&progression, SWORD_TABLE_INDEX, 2, crc(COMBO))
+            .expect("move");
+        assert_eq!(
+            masteries.preset_tab(&progression, SWORD_TABLE_INDEX),
+            Some((SWORD.to_owned(), 0))
+        );
+        assert_eq!(
+            masteries.switch_preset(&progression, SWORD_TABLE_INDEX, 0),
+            Err(PresetRefusal::SameTab)
+        );
+        assert_eq!(
+            masteries.switch_preset(&progression, SWORD_TABLE_INDEX, PRESET_TABS),
+            Err(PresetRefusal::UnknownTab)
+        );
+        assert_eq!(
+            masteries.switch_preset(&progression, SWORD_TABLE_INDEX, 1),
+            Err(PresetRefusal::Respec(RespecRefusal::NotEnoughAzoth)),
+            "a tree with points costs its respec"
+        );
+        masteries.gain(&azoth, u32::MAX);
+        let to_fresh = masteries
+            .switch_preset(&progression, SWORD_TABLE_INDEX, 1)
+            .expect("to tab 2");
+        assert_eq!((to_fresh.cost, to_fresh.points), (50, 0));
+        assert!(masteries.carried_points().iter().all(|(_, level)| *level == 0));
+        assert_eq!(sword_slots(&mut masteries, &progression), [0, 0, 0]);
+        // The fresh tree takes one point; back to tab 1 costs the respec again.
+        masteries
+            .assign(&progression, sword.crc, crc(SLAM), 1)
+            .expect("slam");
+        masteries.apply();
+        let back = masteries
+            .switch_preset(&progression, SWORD_TABLE_INDEX, 0)
+            .expect("back to tab 1");
+        assert_eq!((back.cost, back.points, back.skipped), (50, 3, 0));
+        assert_eq!(masteries.experience(&azoth), 2_400);
+        assert_eq!(
+            sword_slots(&mut masteries, &progression),
+            [0, crc(SLAM), crc(COMBO)],
+            "the tab's slots come back"
+        );
+        assert_eq!(
+            masteries.preset_tab(&progression, SWORD_TABLE_INDEX),
+            Some((SWORD.to_owned(), 0))
+        );
+        // The saved presets hold tab 2's tree, and a later login keeps them.
+        let carried = masteries.carried_presets();
+        assert_eq!(carried.active, []);
+        assert_eq!(carried.points, [(SWORD.to_owned(), 1, SLAM.to_owned(), 1)]);
+        assert_eq!(carried.slots, [(SWORD.to_owned(), 1, 0, SLAM.to_owned())]);
+        let mut later = Masteries::of(&saved, &progression, (0, 0)).with_presets(&carried);
+        later.first_states(&progression);
+        later.gain(&azoth, u32::MAX);
+        let again = later
+            .switch_preset(&progression, SWORD_TABLE_INDEX, 1)
+            .expect("to tab 2 after a login");
+        assert_eq!((again.cost, again.points), (0, 1), "an empty tree switches for free");
+        assert_eq!(sword_slots(&mut later, &progression), [crc(SLAM), 0, 0]);
     }
 
     fn command(action: AdminAction) -> AdminCommand {
