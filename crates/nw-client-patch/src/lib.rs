@@ -28,7 +28,7 @@ pub use apply::{
 };
 pub use bundle::{
     BUNDLE_FORMAT, BundleError, Edit, ElementRef, Envelope, FilePatch, MAX_BUNDLE_BYTES, Manifest,
-    PUBLIC_KEY_LEN, open_bundle, parse_public_key, seal, sha256_hex,
+    NewFile, PUBLIC_KEY_LEN, open_bundle, parse_public_key, seal, sha256_hex,
 };
 pub use zip_writer::{StoredEntry, write_stored_zip};
 

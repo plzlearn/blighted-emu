@@ -62,8 +62,80 @@ pub struct Manifest {
     pub title: String,
     /// The client build the hashes were taken from, for logs.
     pub client_build: String,
-    /// One entry per changed pak entry; empty removes the override pak.
+    /// One entry per changed pak entry; empty (with no [`Self::new_files`]) removes the override
+    /// pak.
     pub files: Vec<FilePatch>,
+    /// Undying: our own files, carried in the bundle (compiled Lua of our own, our own text).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_files: Vec<NewFile>,
+}
+
+/// One file of our own, written to the override pak as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewFile {
+    /// The entry path in the override pak.
+    pub path: String,
+    /// The bytes, base64.
+    pub data: String,
+    /// SHA-256 of the bytes, lower-case hex.
+    pub sha256: String,
+}
+
+/// File types a [`NewFile`] may have: compiled Lua 5.1 in the client's layout (checked by
+/// [`crate::lua::parse`]) and localization text.
+const NEW_FILE_ENDINGS: [&str; 2] = [".luac", ".loc.xml"];
+
+impl NewFile {
+    /// A new file of `bytes` at `path`.
+    pub fn new(path: &str, bytes: &[u8]) -> Self {
+        Self {
+            path: path.to_owned(),
+            data: BASE64.encode(bytes),
+            sha256: sha256_hex(bytes),
+        }
+    }
+
+    /// The bytes, checked against [`Self::sha256`].
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        let bytes = BASE64
+            .decode(self.data.as_bytes())
+            .map_err(|_| "data is not base64".to_owned())?;
+        if sha256_hex(&bytes) != self.sha256 {
+            return Err("data does not match its sha256".into());
+        }
+        Ok(bytes)
+    }
+
+    fn validate(&self) -> Result<(), BundleError> {
+        let refuse = |reason: String| Err(BundleError::Refused(format!("{}: {reason}", self.path)));
+        if !valid_entry(&self.path) {
+            return refuse("path is not allowed".into());
+        }
+        let lower = self.path.to_ascii_lowercase();
+        if !NEW_FILE_ENDINGS
+            .iter()
+            .any(|ending| lower.ends_with(ending))
+        {
+            return refuse("this file type may not be a new file".into());
+        }
+        let bytes = match self.bytes() {
+            Ok(bytes) => bytes,
+            Err(reason) => return refuse(reason),
+        };
+        if bytes.is_empty() {
+            return refuse("empty file".into());
+        }
+        if lower.ends_with(".luac")
+            && let Err(error) = crate::lua::parse(&bytes)
+        {
+            return refuse(format!("not a script: {error}"));
+        }
+        if lower.ends_with(".loc.xml") && nw_formats::loc::parse_loc_xml(&bytes).is_err() {
+            return refuse("not a localization file".into());
+        }
+        Ok(())
+    }
 }
 
 /// The edits of one pak entry.
@@ -78,8 +150,30 @@ pub struct FilePatch {
     pub sha256: String,
     /// Size of the entry as shipped (decoded).
     pub size: u64,
-    /// Applied in order.
+    /// Applied in order. May be empty only for a copy ([`Self::copy_to`]).
+    #[serde(default)]
     pub edits: Vec<Edit>,
+    /// Undying: a new file. The edited entry is written to the override pak under this path
+    /// instead of [`Self::entry`], which stays as shipped. The new file is made on the player's
+    /// machine from their own copy of `entry`; no game file is in the bundle. Same file type as
+    /// `entry`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_to: Option<String>,
+}
+
+impl FilePatch {
+    /// The path the result is written to in the override pak: [`Self::copy_to`], else
+    /// [`Self::entry`].
+    pub fn output_path(&self) -> &str {
+        self.copy_to.as_deref().unwrap_or(&self.entry)
+    }
+}
+
+/// The file type of an entry path for [`FilePatch::copy_to`]: everything after the first `.`
+/// of its last part, lower-case (`.loc.xml`, `.dynamicuicanvas`).
+fn file_type(path: &str) -> Option<String> {
+    let name = path.rsplit('/').next()?;
+    name.find('.').map(|at| name[at..].to_ascii_lowercase())
 }
 
 /// One canvas element: its entity id and name; both must match.
@@ -267,13 +361,34 @@ impl Manifest {
         {
             return refuse("title or client_build is too long or has control characters".into());
         }
-        if self.files.len() > MAX_FILES {
-            return refuse(format!("{} files, above {MAX_FILES}", self.files.len()));
+        if self.files.len() + self.new_files.len() > MAX_FILES {
+            return refuse(format!(
+                "{} files, above {MAX_FILES}",
+                self.files.len() + self.new_files.len()
+            ));
+        }
+        // The launcher writes the catalogs itself (for the new paths), never from a bundle.
+        let catalogs = [
+            nw_formats::asset_catalog::ASSET_CATALOG_ENTRY,
+            nw_formats::optimized_catalog::OPTIMIZED_CATALOG_ENTRY,
+        ];
+        let outputs = self.files.iter().map(FilePatch::output_path);
+        if outputs
+            .chain(self.new_files.iter().map(|file| file.path.as_str()))
+            .any(|path| catalogs.iter().any(|c| path.eq_ignore_ascii_case(c)))
+        {
+            return refuse("the launcher writes the asset catalog itself".into());
         }
         let mut entries = std::collections::BTreeSet::new();
         for file in &self.files {
-            if !entries.insert(file.entry.to_ascii_lowercase()) {
-                return refuse(format!("entry `{}` appears twice", file.entry));
+            if !entries.insert(file.output_path().to_ascii_lowercase()) {
+                return refuse(format!("entry `{}` appears twice", file.output_path()));
+            }
+            file.validate()?;
+        }
+        for file in &self.new_files {
+            if !entries.insert(file.path.to_ascii_lowercase()) {
+                return refuse(format!("entry `{}` appears twice", file.path));
             }
             file.validate()?;
         }
@@ -294,9 +409,21 @@ impl FilePatch {
         if !is_sha256_hex(&self.sha256) || self.size == 0 || self.size > MAX_SOURCE_BYTES {
             return refuse("bad sha256 or size".into());
         }
-        if self.edits.is_empty() || self.edits.len() > MAX_EDITS {
+        if let Some(copy_to) = &self.copy_to {
+            if !valid_entry(copy_to) {
+                return refuse(format!("copy_to `{copy_to}` is not allowed"));
+            }
+            if copy_to.eq_ignore_ascii_case(&self.entry) {
+                return refuse("copy_to is the entry itself".into());
+            }
+            if file_type(copy_to).is_none() || file_type(copy_to) != file_type(&self.entry) {
+                return refuse(format!("copy_to `{copy_to}` is not the entry's file type"));
+            }
+        }
+        let min_edits = usize::from(self.copy_to.is_none());
+        if self.edits.len() < min_edits || self.edits.len() > MAX_EDITS {
             return refuse(format!(
-                "{} edits; 1 to {MAX_EDITS} allowed",
+                "{} edits; {min_edits} to {MAX_EDITS} allowed",
                 self.edits.len()
             ));
         }
@@ -463,7 +590,9 @@ pub(crate) mod tests {
                     original: "A".into(),
                     text: "Layers".into(),
                 }],
+                copy_to: None,
             }],
+            new_files: Vec::new(),
         }
     }
 

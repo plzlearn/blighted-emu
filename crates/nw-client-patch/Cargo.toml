@@ -25,6 +25,11 @@ toml = { workspace = true, optional = true }
 # The owner's side: patch descriptions (TOML), key generation and signing.
 builder = ["dep:toml"]
 
+[[bin]]
+# The owner's tool: keygen, public-key, seal, diff.
+name = "undying-client-patch"
+required-features = ["builder"]
+
 [dev-dependencies]
 tempfile.workspace = true
 
