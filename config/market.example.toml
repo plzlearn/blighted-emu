@@ -1,0 +1,234 @@
+# Undying: an example [market] section for config/world-director.toml (the house market maker,
+# bins/world-director/src/market.rs). Paste it at the end of the director's config file and
+# restart the director. Without a [market] section the trading post holds only players' orders.
+#
+# A "Market" character keeps a sell order of each item open at every settlement, and a buy order
+# of the items with a `buy` quantity. When an order runs low it is posted again at full stock.
+# The market makes the coins and items it sells, and drops what it earns and what it buys: it is
+# for test worlds and quiet worlds, not for a real economy.
+#
+# Prices are in coins for one unit. An item without a price takes the price of its tier from
+# tier_prices. An item that cannot be traded (no trading category, or it binds on pickup) or that
+# does not exist is left out with a warning in the director's log.
+
+[market]
+# The seller name the trading post shows.
+character_name = "Market"
+# Milliseconds between two restocks.
+refresh_ms = 60000
+# How long each order is posted for, in days.
+order_days = 7
+# Each new order's price moves up to this share of the price either way (0.1 is 10 %).
+price_jitter = 0.1
+# An order with fewer units left than this share of its stock is posted again at full stock.
+restock_below = 0.5
+# A buy order pays this share of the item's sell price.
+buy_price_share = 0.6
+# The price of an item without its own, by tier: T1, T2, T3, T4, T5.
+tier_prices = [0.05, 0.25, 0.75, 2.5, 8.0]
+# The settlements to post at, as trading post wire ids. Leave it empty for every settlement.
+settlements = []
+
+# Raw materials. The market also buys some, so players can sell what they gather.
+[[market.items]]
+item = "OreT1"            # Iron Ore
+price = 0.10
+stock = 500
+buy = 200
+[[market.items]]
+item = "OreT4"            # Starmetal Ore
+price = 0.80
+stock = 300
+buy = 100
+[[market.items]]
+item = "OreT5"            # Orichalcum Ore
+price = 1.50
+stock = 200
+buy = 100
+[[market.items]]
+item = "OrePreciousT1"    # Silver Ore
+price = 0.30
+stock = 300
+[[market.items]]
+item = "OrePreciousT2"    # Gold Ore
+price = 0.60
+stock = 200
+[[market.items]]
+item = "OrePreciousT3"    # Platinum Ore
+price = 1.50
+stock = 100
+[[market.items]]
+item = "WoodT1"           # Green Wood
+price = 0.05
+stock = 500
+buy = 200
+[[market.items]]
+item = "WoodT2"           # Aged Wood
+price = 0.08
+stock = 500
+[[market.items]]
+item = "WoodT4"           # Wyrdwood
+price = 0.30
+stock = 300
+[[market.items]]
+item = "WoodT5"           # Ironwood
+price = 0.60
+stock = 200
+[[market.items]]
+item = "FiberT1"          # Fibers
+price = 0.05
+stock = 500
+buy = 200
+[[market.items]]
+item = "FiberT4"          # Silk Threads
+price = 0.30
+stock = 300
+[[market.items]]
+item = "FiberT5"          # Wirefiber
+price = 0.60
+stock = 200
+[[market.items]]
+item = "RawhideT1"        # Rawhide
+price = 0.08
+stock = 500
+buy = 200
+[[market.items]]
+item = "RawhideT4"        # Thick Hide
+price = 0.30
+stock = 300
+[[market.items]]
+item = "RawhideT5"        # Iron Hide
+price = 0.60
+stock = 200
+[[market.items]]
+item = "StoneT1"          # Stone
+price = 0.05
+stock = 500
+[[market.items]]
+item = "StoneT4"          # Lodestone
+price = 0.40
+stock = 300
+
+# Refined materials.
+[[market.items]]
+item = "IngotT2"          # Iron Ingot
+price = 0.40
+stock = 200
+[[market.items]]
+item = "IngotT3"          # Steel Ingot
+price = 1.00
+stock = 200
+[[market.items]]
+item = "IngotT4"          # Starmetal Ingot
+price = 3.00
+stock = 100
+[[market.items]]
+item = "IngotT5"          # Orichalcum Ingot
+price = 12.00
+stock = 50
+[[market.items]]
+item = "IngotPreciousT1"  # Silver Ingot
+price = 1.00
+stock = 100
+[[market.items]]
+item = "IngotPreciousT2"  # Gold Ingot
+price = 2.00
+stock = 100
+[[market.items]]
+item = "IngotPreciousT3"  # Platinum Ingot
+price = 5.00
+stock = 50
+[[market.items]]
+item = "TimberT2"         # Timber
+price = 0.25
+stock = 200
+[[market.items]]
+item = "TimberT3"         # Lumber
+price = 0.60
+stock = 200
+[[market.items]]
+item = "TimberT4"         # Wyrdwood Planks
+price = 2.00
+stock = 100
+[[market.items]]
+item = "TimberT5"         # Ironwood Planks
+price = 6.00
+stock = 50
+[[market.items]]
+item = "ClothT2"          # Linen
+price = 0.30
+stock = 200
+[[market.items]]
+item = "ClothT3"          # Sateen
+price = 0.80
+stock = 200
+[[market.items]]
+item = "ClothT4"          # Silk
+price = 2.50
+stock = 100
+[[market.items]]
+item = "ClothT5"          # Infused Silk
+price = 8.00
+stock = 50
+[[market.items]]
+item = "LeatherT2"        # Coarse Leather
+price = 0.30
+stock = 200
+[[market.items]]
+item = "LeatherT3"        # Rugged Leather
+price = 0.70
+stock = 200
+[[market.items]]
+item = "LeatherT4"        # Layered Leather
+price = 2.50
+stock = 100
+[[market.items]]
+item = "LeatherT5"        # Infused Leather
+price = 8.00
+stock = 50
+[[market.items]]
+item = "BlockT2"          # Stone Block
+price = 0.20
+stock = 200
+[[market.items]]
+item = "BlockT3"          # Stone Brick
+price = 0.50
+stock = 200
+[[market.items]]
+item = "BlockT4"          # Lodestone Brick
+price = 1.50
+stock = 100
+[[market.items]]
+item = "BlockT5"          # Obsidian Voidstone
+price = 6.00
+stock = 50
+[[market.items]]
+item = "CookingOilT1"     # Cooking Oil
+price = 0.20
+stock = 200
+
+# Potions.
+[[market.items]]
+item = "PotionHealthT3"   # Strong Health Potion
+price = 1.50
+stock = 50
+[[market.items]]
+item = "PotionHealthT4"   # Powerful Health Potion
+price = 3.00
+stock = 50
+[[market.items]]
+item = "PotionHealthT5"   # Infused Health Potion
+price = 6.00
+stock = 50
+[[market.items]]
+item = "PotionManaT3"     # Strong Mana Potion
+price = 1.50
+stock = 50
+[[market.items]]
+item = "PotionManaT4"     # Powerful Mana Potion
+price = 3.00
+stock = 50
+[[market.items]]
+item = "PotionManaT5"     # Infused Mana Potion
+price = 6.00
+stock = 50

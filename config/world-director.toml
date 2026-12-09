@@ -145,3 +145,6 @@ accept_timeout_ms = 45000
 # How long, in milliseconds, a player waits for a sim that the director starts for the player.
 # Keep it below instance_request_timeout_ms of config/sim.toml. Left out, it is 60000.
 # start_wait_ms = 60000
+
+# ProjectNP: a house market maker can keep the trading post stocked: a [market] section with
+# the items, prices and stock. config/market.example.toml has one to paste here.

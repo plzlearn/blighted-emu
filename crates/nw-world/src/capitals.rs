@@ -164,9 +164,48 @@ pub const fn capital_of_facet(facet: u64) -> u64 {
     facet & !(CAPITAL_CLEARED_BIT | CAPITAL_TAG) | CAPITAL_TAG
 }
 
+// The settlement helpers live in `crate::settlements` (upstream); the market reads them here too.
+pub use crate::settlements::{is_settlement_slice, settlement_wire_id};
+
+/// Undying: the wire ids ([`settlement_wire_id`]) of the settlements and outposts among
+/// `capitals` ([`is_settlement_slice`]), each once, in capital order.
+pub fn settlement_ids(capitals: &[Capital]) -> Vec<u64> {
+    let mut ids = Vec::new();
+    for capital in capitals {
+        if !is_settlement_slice(&capital.slice_name) {
+            continue;
+        }
+        if let Some(id) = capital_id(&capital.id).map(settlement_wire_id)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settlement_ids_are_the_wire_ids_of_settlement_capitals_once() {
+        let capital = |id: &str, slice: &str| Capital {
+            id: id.to_owned(),
+            slice_name: slice.to_owned(),
+            ..Capital::default()
+        };
+        let town = "f6593b66-abc3-7460-7a4d-5afaeb8b2620";
+        let capitals = [
+            capital(town, "Structures/Settlements/V2_Settlements/Windsward_Complete"),
+            capital(town, "Structures/Settlements/V2_Settlements/Windsward_Complete"),
+            capital("f7763200-249e-87c4-1784-526151dd3c56", "POI/Outpost/Outpost_Watchtower_A"),
+            capital("not a guid", "POI/Outpost/Outpost_Brimstone"),
+        ];
+        let id = settlement_wire_id(capital_id(town).expect("id"));
+        assert_eq!(settlement_ids(&capitals), vec![id]);
+        assert_eq!(id, u64::from_be_bytes(0x8c14_619c_4048_5243_u64.to_le_bytes()));
+    }
 
     #[test]
     fn a_capital_id_is_the_xor_of_its_guid_halves_tagged_3() {
