@@ -317,6 +317,48 @@ pub fn find_optimized_asset(
     Ok(None)
 }
 
+/// Sets the recorded size of registered paths: `sizes` gives each path and its new size. The
+/// game reads an asset as long as the catalog says: an edited file that grew and kept the old
+/// size was read cut short (the mastery tree window script, serials 19 to 25). Returns the
+/// catalog and the paths whose size changed; a path the catalog does not list is left out.
+///
+/// # Errors
+///
+/// Returns [`AssetCatalogError`] when the bytes are not an optimized catalog laid out as known.
+pub fn resize_optimized_assets(
+    bytes: &[u8],
+    sizes: &[(&str, u64)],
+) -> Result<(Vec<u8>, Vec<String>), AssetCatalogError> {
+    let layout = Layout::open(bytes)?;
+    let wanted: HashSet<[u8; GUID_LEN]> = sizes.iter().map(|(path, _)| path_guid(path)).collect();
+    let named = layout.named(&wanted)?;
+    let mut by_key: HashMap<AssetKey, (&str, u64)> = HashMap::new();
+    for (path, size) in sizes {
+        if let Some(key) = named.get(&path_guid(path)) {
+            by_key.insert(*key, (path, *size));
+        }
+    }
+    let mut out = bytes.to_vec();
+    let mut changed = Vec::new();
+    let mut set = |size_at: usize, key: AssetKey, old: u64| {
+        if let Some((path, size)) = by_key.get(&key)
+            && *size != old
+        {
+            out[size_at..size_at + U64_LEN].copy_from_slice(&size.to_le_bytes());
+            changed.push((*path).to_owned());
+        }
+    };
+    for entry in 0..layout.assets.count {
+        let (key, _, old) = layout.asset(entry)?;
+        set(layout.assets.at + entry * ASSET_LEN + ASSET_SIZE, key, old);
+    }
+    for entry in 0..layout.plain.count {
+        let (key, _, old) = layout.plain_asset(entry)?;
+        set(layout.plain.at + entry * PLAIN_LEN + PLAIN_SIZE, key, old);
+    }
+    Ok((out, changed))
+}
+
 /// A new asset's row: its path, type index, sub id and size.
 struct Row<'p> {
     path: &'p str,
@@ -631,6 +673,21 @@ mod tests {
             "paths are not case-sensitive"
         );
         assert_eq!(found(&bytes, "lyshineui/undying/undyingtest.luac"), None);
+    }
+
+    #[test]
+    fn edited_assets_get_their_new_size() {
+        let bytes = catalog();
+        let (resized, changed) = resize_optimized_assets(
+            &bytes,
+            &[(SCRIPT, 1_032), (TEXTURE, 300), ("lyshineui/none.luac", 5)],
+        )
+        .expect("resize");
+        assert_eq!(changed, [SCRIPT.to_owned()], "only a size that differs changes");
+        assert_eq!(resized.len(), bytes.len());
+        assert_eq!(found(&resized, SCRIPT), Some((3, 1, 1_032, SCRIPT.to_owned())));
+        assert_eq!(found(&resized, CANVAS), found(&bytes, CANVAS));
+        assert_eq!(found(&resized, TEXTURE), found(&bytes, TEXTURE));
     }
 
     #[test]
