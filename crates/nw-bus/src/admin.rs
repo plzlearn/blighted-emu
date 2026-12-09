@@ -244,6 +244,15 @@ pub enum AdminAction {
     /// Ends the director's maintenance: [`AdminReply::Done`] when one ran,
     /// [`AdminReply::NotMine`] when none did.
     CancelMaintenance,
+    /// Undying: finishes a quest of the player as if it was played and turned in (a GM test
+    /// shortcut): a quest not running starts first, the achievements of its unlock steps are set,
+    /// and it gets its rewards, its achievement and its success event.
+    FinishQuest {
+        /// The player.
+        entity: u64,
+        /// The objective id (`Objectives` `ObjectiveID`).
+        objective: String,
+    },
 }
 
 /// One running event of a sim.
@@ -362,6 +371,10 @@ mod tests {
             AdminAction::ResetQuest {
                 entity: 7,
                 objective: "12A_MSQ_20_CollectCrown".to_owned(),
+            },
+            AdminAction::FinishQuest {
+                entity: 7,
+                objective: "9401_BefriendHorse".to_owned(),
             },
             AdminAction::WarnCharacter {
                 character: Uuid::from_u128(3),

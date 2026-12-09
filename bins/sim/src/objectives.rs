@@ -1700,6 +1700,15 @@ impl ObjectiveTree {
         })
     }
 
+    /// The achievements its unlock tasks set for good (not its temporary unlocks, which end with
+    /// the objective).
+    pub(crate) fn permanent_unlocks(&self) -> impl Iterator<Item = &str> {
+        self.tasks.iter().filter_map(|task| match &task.kind {
+            TaskKind::UnlockAchievement(achievement) => Some(achievement.as_str()),
+            _ => None,
+        })
+    }
+
     /// The items its gather-and-return tasks take back at the turn-in, with their counts.
     pub fn returned_items(&self) -> Vec<(String, u32)> {
         self.tasks

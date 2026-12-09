@@ -696,10 +696,12 @@ The client has no menu or console command for its GM calls, so a game master typ
 | `!god <on\|off> [player]` | Turns damage off or on |
 | `!kick <player>` | Saves the player and closes its connection |
 | `!give <item id> <quantity> [player]` / `!take <item id> [player]` | Puts items in the bag, or takes every stack of one item |
+| `!find <item name or id words>` | Undying: lists the items whose English name or id holds every word (any case), best match first, with their ids for `!give`: `!find iron sword` |
 | `!gearup [player]` | Wears, for each worn item, the best item of its kind (same item classes, no fixed gear score) at its highest gear score; the old item goes into the bag |
 | `!wear <item id \| #item index> <slot id> <gear score> [player]` / `!takeoff <slot id> [player]` | Wears a new item in one paperdoll slot at a gear score (within the item's range), or takes the slot's item off into the bag; the retail bot's setup dresses its character with them |
 | `!quest <objective id> [player]` | Starts a quest |
 | `!questreset <objective id> [player]` | Resets a running or done quest so it can be taken again from its first step: its progress, its done mark and the achievements it set go (items and rewards stay; the journal shows it as done until the next login) |
+| `!questdone <objective id> [player]` | Undying: finishes a quest at once, as if it was played and turned in (a test shortcut): one not running starts first, the achievements of its unlock steps are set, and it gets its rewards, its achievement, its success event and its next objective. The items and game events of its steps on the way are not given; a done quest that is not repeatable is refused |
 | `!queststate <objective id> [player]` | Says whether the quest runs (and each step it waits on), waits for its turn-in, is done, or was not taken (and why no NPC offers it) |
 | `!questplan <objective id> [player]` | Says what each waiting step of a running quest needs next, with its place (the plan the quest walk uses) |
 | `!state [player]` | Says the level, experience, coins, faction, PvP flag, bound inn, mount phase and quest counts |
