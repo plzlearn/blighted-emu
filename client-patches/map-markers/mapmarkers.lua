@@ -46,7 +46,8 @@ local MAX_MARKERS = 50
 local WAIT_SECONDS = 5
 local PAGE_DELAY = 0.4              -- between list requests: the client throttles rapid sends
 local CLICK_RADIUS = 28             -- viewport pixels: a right-click this near a marker edits it
-local COMPASS_RANGE = 1000          -- metres: a marker further away is not on the compass
+-- Metres: a marker further away is not on the compass (the range of its own points of interest).
+local COMPASS_RANGE = 100
 local LIST_RETRY = 8                -- seconds without an answer before a list page is asked again
 local LIST_TRIES = 6
 local COMPASS_START_DELAY = 5       -- seconds after the compass starts before the list is asked

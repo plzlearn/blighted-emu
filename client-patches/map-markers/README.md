@@ -92,8 +92,8 @@ nothing saves.
   - the chat whisper box;
   - buttons copied from the map canvas, so they press. The colour and icon choices are images
     with invisible buttons over them.
-- **The compass.** Each shown marker is a compass point of interest within 1000 m, in its
-  icon and colour. The compass shows its distance and its above/below arrow, using the
+- **The compass.** Each shown marker is a compass point of interest within 100 m (the range
+  of the game's own), in its icon and colour. The compass shows its distance and its above/below arrow, using the
   terrain height at the marker (`GetTerritoryZPosFromWorldPos`, as the compass does for
   capitals). Markers are added with `CompassScreen:AddMarkerDataForDisplay`, as the
   compass adds capitals. An entry without a `keyId` skips the compass's territory checks,
