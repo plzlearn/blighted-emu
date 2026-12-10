@@ -9,7 +9,9 @@
 --
 -- On the map:
 --   * Each saved marker is a map icon (a copy of the markers layer's IconPrototype, as the game
---     makes its own icons) with the marker's icon, colour and name as its label.
+--     makes its own icons) in the marker's icon and colour. Its name label shows only while the
+--     cursor is on it, so a zoomed-out map stays readable.
+--   * A "Custom Markers" button (bottom centre) shows or hides all of them.
 --   * A right-click on the map opens a small menu at the cursor: "Ping" (the game's own
 --     right-click: the waypoint there) and "Add Custom Marker" (the marker popup for that spot).
 --     On one of our markers the second is "Edit Marker" (the popup for it: name, colour, icon,
@@ -33,6 +35,7 @@ local WAIT_SECONDS = 5
 local PAGE_DELAY = 0.4              -- between list requests: the client throttles rapid sends
 local CLICK_RADIUS = 28             -- viewport pixels: a right-click this near a marker edits it
 local NAME_POLL = 0.2               -- seconds between name checks while the popup is open
+local HOVER_POLL = 0.1              -- seconds between hover checks while the map is open
 local MENU_W = 300                  -- the right-click menu
 local MENU_ROW = 54
 local MENU_H = 12 + 2 * MENU_ROW + 6
@@ -80,6 +83,10 @@ local menuAt = nil           -- { position, marker }: what the open menu is for
 local popup = nil            -- { parts, field, mark, title, save, waypoint, delete, swatches, icons }
 local markers = {}           -- id -> { id, x, y, color, icon, name }
 local icons = {}             -- id -> icon entity id on the map
+local iconTables = {}        -- id -> the icon's script table (positionalicon.luac)
+local shown = true           -- the Custom Markers button: icons shown
+local hovered = nil          -- the marker id whose label shows
+local toggle = nil           -- the Custom Markers button
 local loaded = false         -- the whole list arrived
 local listing = nil          -- { page, pages, at }: the next page to ask for, and when
 local editing = nil          -- { id = nil for a new one, x, y, color, icon }
@@ -97,6 +104,8 @@ local timing = nil
 local pageOwner = {}
 local waitOwner = {}
 local nameOwner = {}
+local hoverOwner = {}
+local hoverTimer = 0
 
 local CENTER = nil
 local STRETCH = nil
@@ -209,9 +218,22 @@ local function layer()
   return map and map.MarkersLayer
 end
 
+-- The icon's name label on or off. The icon's own zoom handler (OnZoomLevelChanged) turns
+-- LabelParent on again from isLabelValid, so both change.
+local function setLabel(id, on)
+  local icon = iconTables[id]
+  if icon == nil then return end
+  pcall(function()
+    icon.isLabelValid = on
+    UiElementBus.Event.SetIsEnabled(icon.Properties.LabelParent, on)
+  end)
+end
+
 local function removeIcon(id)
   local icon = icons[id]
   icons[id] = nil
+  iconTables[id] = nil
+  if hovered == id then hovered = nil end
   if icon ~= nil then pcall(function() UiElementBus.Event.DestroyElement(icon) end) end
 end
 
@@ -254,7 +276,9 @@ local function drawIcon(marker)
     descriptionText = "Your marker. Right-click to change it.",
   }
   pcall(function() icon:SetData(data) end)
-  pcall(function() UiElementBus.Event.SetIsEnabled(clone, true) end)
+  iconTables[marker.id] = icon
+  setLabel(marker.id, false)
+  pcall(function() UiElementBus.Event.SetIsEnabled(clone, shown) end)
   -- Clicks go through to the map, so a right-click on the marker reaches MapRightClick.
   pcall(function()
     local area = icon.Properties.InteractArea
@@ -585,6 +609,34 @@ local function buildPopup()
 end
 
 ---------------------------------------------------------------------------------------------
+-- The Custom Markers button.
+
+local function setToggleText()
+  if toggle == nil then return end
+  pcall(function()
+    if shown then
+      toggle:SetText("Custom Markers: Shown (" .. count() .. ")")
+    else
+      toggle:SetText("Custom Markers: Hidden")
+    end
+  end)
+end
+
+local function setShown(on)
+  shown = on
+  for _, id in pairs(icons) do enable(id, on) end
+  if not on and hovered ~= nil then
+    setLabel(hovered, false)
+    hovered = nil
+  end
+  setToggleText()
+end
+
+local function onToggle()
+  setShown(not shown)
+end
+
+---------------------------------------------------------------------------------------------
 -- The right-click menu.
 
 local function closeMenu()
@@ -690,6 +742,9 @@ local function build()
   buttonSource = findButtonSource()
   if buttonSource == nil then return false end
   root = topOf(map.entityId)
+  -- The Custom Markers button: bottom centre of the map screen.
+  toggle = cloneButton(root, UiAnchors(0.5, 1, 0.5, 1), -160, -110, 320, 46, "Custom Markers", onToggle)
+  pcall(function() toggle:SetTooltip("Show or hide your custom map markers") end)
   local ok, made = pcall(buildPopup)
   if ok then popup = made end
   local menuOk, menuMade = pcall(buildMenu)
@@ -734,12 +789,15 @@ local function onAnswer(text)
         local marker = readMarker(fields[1])
         if marker ~= nil then
           markers[marker.id] = marker
+          -- A marker just added or changed is one the player wants to see.
+          if not shown then setShown(true) end
           pcall(drawIcon, marker)
         end
       end
     end
     notify(said)
   end
+  setToggleText()
 end
 
 local function observeAnswers()
@@ -768,6 +826,13 @@ end
 ---------------------------------------------------------------------------------------------
 -- The hooks.
 
+local startHover = nil      -- set below markerAtCursor
+local function stopHover()
+  hoverTimer = hoverTimer + 1
+  if hovered ~= nil then setLabel(hovered, false) end
+  hovered = nil
+end
+
 local function isWorldMap(m)
   local ok, yes = pcall(function()
     return m.sourceType == m.sourceTypes.Map and not m.Properties.IsRespawnMap
@@ -779,6 +844,7 @@ local function setVisible(m, visible)
   if not isWorldMap(m) then return end
   map = m
   if not visible then
+    stopHover()
     closeMenu()
     closePopup()
     return
@@ -799,6 +865,8 @@ local function setVisible(m, visible)
     listing = { page = 1 }
     send("!marker list 1")
   end
+  setToggleText()
+  if startHover ~= nil then startHover() end
 end
 
 -- MagicMap:SetIsVisible(isVisible), before the game's code.
@@ -809,7 +877,9 @@ end
 
 -- The marker of ours nearest the cursor, within CLICK_RADIUS viewport pixels.
 local function markerAtCursor()
-  local cursor = CursorBus.Broadcast.GetCursorPosition()
+  if not shown then return nil end
+  local okCursor, cursor = pcall(function() return CursorBus.Broadcast.GetCursorPosition() end)
+  if not okCursor or cursor == nil then return nil end
   local best, bestDistance = nil, CLICK_RADIUS
   for id, icon in pairs(icons) do
     local ok, at = pcall(function() return UiTransformBus.Event.GetViewportPosition(icon) end)
@@ -822,6 +892,25 @@ local function markerAtCursor()
     end
   end
   return best
+end
+
+-- The label of the marker under the cursor shows; the others' do not.
+local function pollHover(token)
+  if token ~= hoverTimer or map == nil then return end
+  local id = nil
+  if editing == nil and menuAt == nil then id = markerAtCursor() end
+  if id ~= hovered then
+    if hovered ~= nil then setLabel(hovered, false) end
+    hovered = id
+    if id ~= nil then setLabel(id, true) end
+  end
+  later(hoverOwner, HOVER_POLL, function() pollHover(token) end)
+end
+
+startHover = function()
+  stopHover()
+  local token = hoverTimer
+  later(hoverOwner, HOVER_POLL, function() pollHover(token) end)
 end
 
 -- Whether the cursor is on the waypoint's icon: the game's right-click there removes it

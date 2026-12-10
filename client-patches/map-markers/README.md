@@ -46,6 +46,9 @@ nothing saves.
      the popup to change it, delete it or set the waypoint on it.
   4. A right-click on the waypoint itself still removes it, without the menu, and a
      spectator's right-click is the game's.
+  5. A marker's name shows only while the cursor is on it. The **Custom Markers** button
+     (bottom centre) shows or hides all of them. Hidden markers take no right-clicks, and
+     adding or changing one shows them again. The choice lasts until the game restarts.
 - **The icons.** Each marker is a copy of the markers layer's `IconPrototype`, given its data
   the way the layer's own `UpdateRegionLabels` gives a region's:
   - anchors from `WorldPositionToAnchors`;
@@ -55,6 +58,11 @@ nothing saves.
 
   Each icon's own click area is turned off, so a right-click on it reaches `MapRightClick`.
   The module then finds the marker by the icon's viewport position.
+
+  The label is hidden by clearing the icon's `isLabelValid` and turning off its
+  `LabelParent`, because the icon's own zoom handler turns `LabelParent` back on from
+  `isLabelValid`. Every 0.1 s while the map is open, the module turns on the label of the
+  marker under the cursor.
 - **Talking to the sim.** The module sends `!marker list|add|edit|del ...` lines through the
   chat system. The sim answers on the group alert channel, as for the presets. The list comes
   in pages of 10, asked for one after another 0.4 s apart through the game's `TimingUtils`
