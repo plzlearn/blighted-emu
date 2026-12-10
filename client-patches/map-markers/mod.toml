@@ -1,0 +1,15 @@
+# The map markers mod (README.md here; docs/client-patch.md, "Client mods").
+id = "map-markers"
+title = "Map markers"
+version = "0.1.0"
+description = "Named markers on the world map, in 8 colours and 10 icons, saved on the server."
+server_feature = "map markers in the sim (bins/sim/src/world/map_markers.rs, migration 0058)"
+
+# The part that hooks MagicMap:SetIsVisible and MapRightClick holds the game's code, so
+# make_markers_toml.py writes it from your own client at build time.
+[generator]
+script = "make_markers_toml.py"
+
+[[generator.listing]]
+pak = "DataStrm-part3.pak"
+entry = "lyshineui/worldmap/magicmap.luac"
