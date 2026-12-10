@@ -29,15 +29,17 @@
 -- COMPASS_RANGE metres, in its icon and colour, with the compass's own distance. The list is
 -- asked for when the compass starts, so the compass has the markers without opening the map.
 --
--- One instance for the map and the compass. Each canvas's script loads the module in its own
--- environment, and a global set there stays there (in game the compass's copy had the markers
--- and the map's never finished loading: two copies both put the group alert back, so one never
--- saw the answer). The standard `string` table is the one table every environment shares, so
--- the module keeps itself there: a second load gets the same markers and show/hide state.
-local sharedOk, shared = pcall(function() return string.undyingMapMarkers end)
-if sharedOk and shared ~= nil then return shared end
+-- Two copies: the map's script and the compass's each load the module in their own Lua
+-- environment, and nothing set in one (a global, even a field of the `string` table) is seen
+-- by the other: in game the compass's copy had the markers while the map's said they were
+-- still loading. So the copies work side by side, each with its own markers, both reading the
+-- sim's answers:
+--   * the copy that first sees an answer must not hide it from the other: an answer seen
+--     through the compass puts the group alert back a moment later, one seen through the map
+--     at once (the map's watcher is the later one, as the map opens after the compass starts);
+--   * the show/hide choice, made on the map, goes to the compass's copy as a line of ours on
+--     the same channel ("show").
 local Markers = {}
-pcall(function() string.undyingMapMarkers = Markers end)
 
 local ANSWER_PATH = "Chat.GroupAlertMessage"
 local ANSWER_PREFIX = "[Marker]"
@@ -742,8 +744,20 @@ local function setShown(on)
   setToggleText()
 end
 
+-- The player's show/hide choice: this copy's, and a "show" line for the other copy (see the
+-- top). The line is put back a moment later, so the other copy's watcher sees it.
+local showSerial = 2000000000
+local function chooseShown(on)
+  setShown(on)
+  showSerial = showSerial + 1
+  pcall(function()
+    LyShineDataLayerBus.Broadcast.SetData(ANSWER_PATH,
+      ANSWER_PREFIX .. " " .. showSerial .. " show 1 " .. (on and 1 or 0) .. " 0|")
+  end)
+end
+
 local function onToggle()
-  setShown(not shown)
+  chooseShown(not shown)
 end
 
 -- The Filters pane (mapfilterspanel.luac): its rows are copies-to-be of FiltersListItem
@@ -771,7 +785,7 @@ local function claimFilterRow()
   filterRow.checkbox = checkbox
   pcall(function()
     checkbox:SetCallback(Markers, function(_, value)
-      if type(value) == "boolean" then setShown(value) else setShown(not shown) end
+      if type(value) == "boolean" then chooseShown(value) else chooseShown(not shown) end
     end)
   end)
   pcall(function() checkbox:SetText("Custom Markers") end)
@@ -980,7 +994,10 @@ local function onAnswer(text)
   if kind == nil then return end
   local fields = split(rest, "|")
   local said = fields[#fields] or ""
-  if kind == "list" then
+  if kind == "show" then
+    -- The other copy's show/hide choice.
+    if (a == "1") ~= shown then setShown(a == "1") end
+  elseif kind == "list" then
     local page, pages = tonumber(a), tonumber(b)
     if page == 1 then markers = {} end
     for at = 1, #fields - 1 do
@@ -1027,7 +1044,10 @@ end
 
 -- Watches the answers through `element`'s data layer (the map's, and each compass's: a HUD
 -- loaded again has a new one). Two watchers may see one answer: its serial lets it count once.
-local function observeAnswers(element)
+-- `atOnce`: put the group alert back at once (the map's); else a moment later, so a later
+-- watcher of the other copy still sees the line (see the top).
+local RESTORE_DELAY = 0.1
+local function observeAnswers(element, atOnce)
   if element == nil or observed[element] then return end
   observed[element] = true
   pcall(function()
@@ -1049,8 +1069,21 @@ local function observeAnswers(element)
       lastSerial = serial
       pcall(onAnswer, value)
     end
-    -- Put the group alert back, so the group window never shows our line.
-    pcall(function() LyShineDataLayerBus.Broadcast.SetData(ANSWER_PATH, lastAlert) end)
+    -- Put the group alert back, so the group window never shows our line. A "show" line (ours)
+    -- is always put back later: the copy that wrote it watches it too.
+    local function restore()
+      pcall(function() LyShineDataLayerBus.Broadcast.SetData(ANSWER_PATH, lastAlert) end)
+    end
+    if atOnce and string.match(value, "^%[Marker%] %d+ show ") == nil then
+      restore()
+    else
+      later({}, RESTORE_DELAY, function()
+        -- Only while our line is still there: a newer value is not ours to replace.
+        local current = nil
+        pcall(function() current = element.dataLayer:GetDataFromNode(ANSWER_PATH) end)
+        if current == nil or current == value then restore() end
+      end)
+    end
   end)
 end
 
@@ -1088,7 +1121,7 @@ local function setVisible(m, visible)
       return
     end
     built = true
-    observeAnswers(m)
+    observeAnswers(m, true)
   end
   if loaded then
     drawAll()
@@ -1199,7 +1232,7 @@ local function compassReady(c)
   onCompass = {}
   -- A new login: the sim (one serial per sim, from 0) may have restarted since the last answer.
   lastSerial = nil
-  observeAnswers(c)
+  observeAnswers(c, false)
   later({}, 1, function()
     if compass ~= c then return end
     if loaded then compassSyncAll() end
