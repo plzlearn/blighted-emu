@@ -696,6 +696,7 @@ mod infra_tests {
                     0,
                     "Ability_Greatsword_Combo".to_owned(),
                 )],
+                names: vec![("GreatSwordAbilityTable".to_owned(), 0, "Tank".to_owned())],
             },
         }
     }

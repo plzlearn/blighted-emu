@@ -1166,6 +1166,14 @@ impl SimWorld {
         self.queue_system_lines(vec![character], lines);
     }
 
+    /// Queues the chat push `chat` for the client of `connection` alone.
+    pub(super) fn send_chat_lines(&mut self, connection: &ConnectionRef, chat: ChatPush) {
+        let Some(character) = self.character_of(connection) else {
+            return;
+        };
+        self.queue_chat(vec![character], chat);
+    }
+
     /// Queues `lines` for every player of this sim as system chat lines.
     pub fn tell_every_player(&mut self, lines: Vec<String>) {
         let characters: Vec<Uuid> = self
@@ -1181,12 +1189,20 @@ impl SimWorld {
 
     /// Queues `lines` for the players of `recipients` as system chat lines.
     fn queue_system_lines(&mut self, recipients: Vec<Uuid>, lines: Vec<String>) {
-        let push = SocialPush::Chat(ChatPush::Batch(
-            lines
-                .into_iter()
-                .map(|line| ChatMessage::system(ChatChannel::System, line))
-                .collect(),
-        ));
+        self.queue_chat(
+            recipients,
+            ChatPush::Batch(
+                lines
+                    .into_iter()
+                    .map(|line| ChatMessage::system(ChatChannel::System, line))
+                    .collect(),
+            ),
+        );
+    }
+
+    /// Queues the chat push `chat` for the players of `recipients`.
+    fn queue_chat(&mut self, recipients: Vec<Uuid>, chat: ChatPush) {
+        let push = SocialPush::Chat(chat);
         let args = match push.encode_args() {
             Ok(args) => args,
             Err(error) => {
