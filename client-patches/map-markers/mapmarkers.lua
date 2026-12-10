@@ -535,7 +535,27 @@ local function buildPopup()
   if close ~= nil then
     place(close, CENTER, POPUP_W / 2 - 40, top - 20, POPUP_W / 2 + 24, top + 44)
     -- The X presses only through its own canvas's script: ours over it closes the popup.
-    overlay(frame, CENTER, POPUP_W / 2 - 40, top - 20, 64, 64, nil, closePopup)
+    local over = overlay(frame, CENTER, POPUP_W / 2 - 40, top - 20, 64, 64, nil, closePopup)
+    if over ~= nil then
+      -- The hover reaches ours, not the X: hand it on, so the X's gold highlight fades in as on
+      -- the game's popups (its own OnHover, or the fade of its focus image), as the mastery
+      -- presets' rename popup does.
+      local focusImage = nil
+      pcall(function() focusImage = UiElementBus.Event.FindChildByName(close, "CloseButtonIconFocus") end)
+      local function hover(on)
+        local done = pcall(function()
+          local x = map.registrar:GetEntityTable(close)
+          if on then x:OnHover() else x:OnUnhover() end
+        end)
+        if not done and focusImage ~= nil then
+          pcall(function()
+            map.ScriptedEntityTweener:Play(focusImage, 0.15, { opacity = on and 1 or 0, ease = "QuadOut" })
+          end)
+        end
+      end
+      pcall(function() over:SetFocusCallback(function() hover(true) end, Markers) end)
+      pcall(function() over:SetUnfocusCallback(function() hover(false) end, Markers) end)
+    end
   end
   -- The name box: a copy of the chat window's whisper box.
   local field = cloneFrom(CHAT_CANVAS, "WhisperTextField", frame)
