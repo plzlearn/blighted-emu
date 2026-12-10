@@ -61,6 +61,33 @@ local NODES = { show = "Show", square = "Square", rotate = "Rotate", size = "Siz
 
 local settings = nil
 
+-- A trace of the compass copy's start, saved to UndyingMinimapLog_<account>.json next to the
+-- settings (%APPDATA%/AGS/New World/savedata), while the minimap is new: the HUD side says
+-- nothing on screen when it fails during the loading screen.
+local TRACE_FILE = "UndyingMinimapLog"
+local TRACE_MAX = 80
+local traced = {}
+local traceStart = nil
+
+local function trace(text)
+  if #traced >= TRACE_MAX then return end
+  local t = 0
+  pcall(function() t = os.clock() end)
+  if traceStart == nil then traceStart = t end
+  local line = string.format("%.2f %s", t - traceStart, tostring(text))
+  line = string.gsub(line, '[%c\\"]', " ")
+  table.insert(traced, '"' .. line .. '"')
+  pcall(function()
+    OptionsDataBus.Broadcast.SaveJson('{"log":[' .. table.concat(traced, ",") .. "]}", TRACE_FILE)
+  end)
+end
+
+local function idText(id)
+  if id == nil then return "nil" end
+  local ok, text = pcall(function() return tostring(id) end)
+  return ok and text or "?"
+end
+
 ---------------------------------------------------------------------------------------------
 -- Settings.
 
@@ -242,10 +269,19 @@ local function applyShape()
 end
 
 -- The tiles around the player, the arrow and the north mark.
+local draws = 0
 local function draw()
   if ui == nil then return end
   local on = shown()
   enable(ui.holder, on)
+  draws = draws + 1
+  if draws <= 3 then
+    local mode, dungeon = nil, nil
+    pcall(function() mode, dungeon = compass.gameModeId, compass.isInDungeon end)
+    trace("draw " .. draws .. ": shown " .. tostring(on) .. " (show " .. tostring(settings.show)
+      .. ", gameModeId " .. tostring(mode) .. ", isInDungeon " .. tostring(dungeon)
+      .. "), position " .. (position and (tostring(position.x) .. "," .. tostring(position.y)) or "nil"))
+  end
   if not on or position == nil then return end
   local size = settings.size
   local mpp = settings.range / (size / 2)        -- metres a pixel
@@ -285,6 +321,14 @@ local function draw()
   end
   for at = used + 1, #ui.tiles do
     enable(ui.tiles[at].id, false)
+  end
+  if draws <= 3 then
+    local found = 0
+    for at = 1, math.min(used, #ui.tiles) do
+      if ui.tiles[at].exists then found = found + 1 end
+    end
+    trace("tiles: level " .. level .. ", " .. used .. " placed, " .. found .. " loaded, first "
+      .. tostring(ui.tiles[1].key))
   end
   local degrees = math.deg(heading) * HEADING_SIGN
   local mapTurn = settings.rotate and -degrees or 0
@@ -338,6 +382,12 @@ local function build(c)
   local textSource = element(c, top, "PoiName")
   local layoutElement = element(c, top, "CompassLayoutElement")
   local draggableSource = layoutElement and findIn(layoutElement, "HudLayoutElementDraggable")
+  local topName = nil
+  pcall(function() topName = UiElementBus.Event.GetName(top) end)
+  trace("build: compass " .. idText(c.entityId) .. ", canvas " .. idText(c.canvasId)
+    .. ", top " .. tostring(topName) .. "; HudWindow " .. idText(window) .. ", PoiBg " .. idText(imageSource)
+    .. ", Mask " .. idText(maskSource) .. ", PoiName " .. idText(textSource)
+    .. ", CompassLayoutElement " .. idText(layoutElement) .. ", draggable " .. idText(draggableSource))
   if window == nil then
     -- No HudWindow: the compass's own parent holds the minimap.
     window = top
@@ -349,6 +399,7 @@ local function build(c)
 
   local made = { tiles = {} }
   made.holder = image(imageSource, window)
+  trace("holder " .. idText(made.holder))
   color(made.holder, 0, 0, 0, 0)
   made.border = image(imageSource, made.holder)
   place(made.border, STRETCH, -BORDER, -BORDER, BORDER, BORDER)
@@ -402,6 +453,7 @@ local function build(c)
     end)
     if not ok then made.draggable = nil end
   end
+  trace("built: draggable " .. idText(made.draggable) .. ", north " .. idText(made.north))
   ui = made
   return true
 end
@@ -416,9 +468,11 @@ local function compassReady(c)
   ui = nil
   problem = nil
   settings = load()
+  trace("CompassReady: settings " .. encode(settings))
   local ok, err = pcall(build, c)
   if not ok or ui == nil then
     ui = nil
+    trace("build failed: " .. tostring(problem or err))
     Channel.Notify("Minimap failed: " .. tostring(problem or err or "unknown"))
     return
   end
@@ -457,12 +511,14 @@ local function compassReady(c)
   if not settings.show then where = " (hidden in settings)"
   elseif not shown() then where = " (hidden in this game mode)" end
   Channel.Notify("Minimap ready" .. where)
+  trace("ready" .. where)
 end
 
 function Minimap.CompassReady(c)
   local ok, err = pcall(compassReady, c)
   if not ok then
     ui = nil
+    trace("CompassReady failed: " .. tostring(err))
     Channel.Notify("Minimap failed: " .. tostring(err))
   end
 end
