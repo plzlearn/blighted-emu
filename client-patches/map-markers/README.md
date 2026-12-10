@@ -13,12 +13,19 @@ This folder is a client mod (`docs/client-patch.md`, "Client mods").
 | `mapmarkers.lua` | The module, shipped to the client as `lyshineui/undying/mapmarkers.luac`. |
 | `make_markers_toml.py` | The generator: writes the mod's part of the patch description from your own client. |
 
-The patch hooks two shipped functions of `lyshineui/worldmap/magicmap.luac`:
+The patch hooks three shipped functions. Two are in `lyshineui/worldmap/magicmap.luac`:
 
 - `MagicMap:SetIsVisible` (`main/8`) calls `SetVisible` first. When the map opens, the module
   builds its menu and popup and draws the markers. When the map closes, both close.
 - `MagicMap:MapRightClick` (`main/48`) calls `RightClick` first. When that returns true, the
   game's waypoint code is skipped (the module opened its menu).
+
+One is in `lyshineui/compass/compass.luac`:
+
+- `CompassScreen:CacheAnimations` (`main/2`) calls `CompassReady` first. The compass's
+  `OnInit` calls it once each time the HUD loads. It is used because it makes no closures:
+  the patch assembler cannot write `CLOSURE`, and `OnInit` and `OnUiMarkersSpawned` make
+  closures.
 
 Those functions are the game's code, so they are not in this repository. At build time
 `make_markers_toml.py` reads them from a disassembly of your install. It refuses to write the
@@ -85,12 +92,26 @@ nothing saves.
   - the chat whisper box;
   - buttons copied from the map canvas, so they press. The colour and icon choices are images
     with invisible buttons over them.
+- **The compass.** Each shown marker is a compass point of interest within 1000 m, in its
+  icon and colour. The compass shows its distance and its above/below arrow, using the
+  terrain height at the marker (`GetTerritoryZPosFromWorldPos`, as the compass does for
+  capitals). Markers are added with `CompassScreen:AddMarkerDataForDisplay`, as the
+  compass adds capitals. An entry without a `keyId` skips the compass's territory checks,
+  and its `discoveryRadiusSq` is its range. The Custom Markers checkbox hides them from
+  the compass too.
+- **Loading at login.** The list is asked for 5 s after the compass starts, so the compass
+  has the markers without the map being opened. A page with no answer in 8 s is asked
+  again, up to 6 times, because the first ask may come before the sim knows the player.
+- **One instance.** The module keeps itself in a global (`UndyingMapMarkers`), so the map
+  and the compass share the markers and the show/hide state. Answers are watched through
+  the map's data layer and each compass's. An answer seen twice is handled once, by its
+  serial.
 - **Positions.** Positions are world metres of the main map. A marker outside the shown map's
   bounds is not drawn.
 
 ## Not done yet
 
-- The compass and the minimap do not show markers.
+- The minimap does not show markers.
 - Markers are per character, not shared with a group.
 - The menu's look, the popup's layout and the icon sizes are first guesses. They need a look
   in game.

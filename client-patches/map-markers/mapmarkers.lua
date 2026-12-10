@@ -23,7 +23,17 @@
 -- "!marker ..." through the chat system (the sim takes them and never shows them) and the sim
 -- answers on the group alert channel (Chat.GroupAlertMessage), which the chat window never
 -- shows; the module reads the answer and puts the value back as it was.
+--
+-- On the compass (lyshineui/compass/compass.luac: CacheAnimations, which its OnInit calls once,
+-- calls CompassReady(compass) first), each shown marker is a point of interest within
+-- COMPASS_RANGE metres, in its icon and colour, with the compass's own distance. The list is
+-- asked for when the compass starts, so the compass has the markers without opening the map.
+--
+-- One instance for the map and the compass: the module keeps itself in a global, so a second
+-- load (another canvas) gets the same markers and the same show/hide state.
+if UndyingMapMarkers ~= nil then return UndyingMapMarkers end
 local Markers = {}
+UndyingMapMarkers = Markers
 
 local ANSWER_PATH = "Chat.GroupAlertMessage"
 local ANSWER_PREFIX = "[Marker]"
@@ -36,6 +46,10 @@ local MAX_MARKERS = 50
 local WAIT_SECONDS = 5
 local PAGE_DELAY = 0.4              -- between list requests: the client throttles rapid sends
 local CLICK_RADIUS = 28             -- viewport pixels: a right-click this near a marker edits it
+local COMPASS_RANGE = 1000          -- metres: a marker further away is not on the compass
+local LIST_RETRY = 8                -- seconds without an answer before a list page is asked again
+local LIST_TRIES = 6
+local COMPASS_START_DELAY = 5       -- seconds after the compass starts before the list is asked
 local NAME_POLL = 0.2               -- seconds between name checks while the popup is open
 local HOVER_POLL = 0.1              -- seconds between hover checks while the map is open
 local MENU_W = 300                  -- the right-click menu
@@ -91,12 +105,16 @@ local hovered = nil          -- the marker id whose label shows
 local toggle = nil           -- the Custom Markers button (only when the Filters pane is missing)
 local filterRow = nil        -- { header, row, checkbox, list }: our rows in the Filters pane
 local loaded = false         -- the whole list arrived
-local listing = nil          -- { page, pages, at }: the next page to ask for, and when
+local listing = nil          -- { page }: the list page asked for, while the list loads
+local listToken = 0
+local compass = nil          -- the CompassScreen table (compass.luac), once it started
+local onCompass = {}         -- marker id -> true: on the compass
 local editing = nil          -- { id = nil for a new one, x, y, color, icon }
 local waiting = false
 local waitedAt = 0
 local lastAlert = ""
-local observing = false
+local observed = setmetatable({}, { __mode = "k" })  -- elements whose data layer we watch
+local lastSerial = nil       -- the serial of the last answer handled
 local broken = false
 local built = false
 local waitToken = 0
@@ -292,6 +310,51 @@ end
 local function drawAll()
   removeAllIcons()
   for _, marker in pairs(markers) do pcall(drawIcon, marker) end
+end
+
+---------------------------------------------------------------------------------------------
+-- The compass: each shown marker as a point of interest (CompassScreen:AddMarkerDataForDisplay,
+-- as the compass adds capitals). An entry without keyId skips the compass's territory checks;
+-- its discoveryRadiusSq is its range.
+
+local function compassUuid(id)
+  return "undying-marker-" .. id
+end
+
+local function compassRemove(id)
+  if compass == nil or not onCompass[id] then return end
+  onCompass[id] = nil
+  pcall(function()
+    compass:RemoveMarkerDataForDisplay(compass.iconTypes.PointOfInterest, compassUuid(id))
+  end)
+end
+
+local function compassAdd(marker)
+  if compass == nil then return end
+  compassRemove(marker.id)
+  if not shown then return end
+  local z = 0
+  pcall(function()
+    z = MapComponentBus.Broadcast.GetTerritoryZPosFromWorldPos(Vector3(marker.x, marker.y, 0)) or 0
+  end)
+  local added = pcall(function()
+    compass:AddMarkerDataForDisplay({
+      position = Vector3(marker.x, marker.y, z),
+      iconType = compass.iconTypes.PointOfInterest,
+      imageFGPath = iconOf(marker.icon),
+      imageFGColor = colorOf(marker.color),
+      markerUuid = compassUuid(marker.id),
+      discoveryRadiusSq = COMPASS_RANGE * COMPASS_RANGE,
+    })
+  end)
+  if added then onCompass[marker.id] = true end
+end
+
+local function compassSyncAll()
+  if compass == nil then return end
+  for id in pairs(onCompass) do compassRemove(id) end
+  if not shown then return end
+  for _, marker in pairs(markers) do compassAdd(marker) end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -666,6 +729,7 @@ end
 local function setShown(on)
   shown = on
   for _, id in pairs(icons) do enable(id, on) end
+  compassSyncAll()
   if not on and hovered ~= nil then
     setLabel(hovered, false)
     hovered = nil
@@ -892,6 +956,19 @@ end
 ---------------------------------------------------------------------------------------------
 -- Answers.
 
+-- Asks for list page `page`, and again after LIST_RETRY seconds without an answer (the first
+-- ask may come before the sim knows the player).
+local function askPage(page, tries)
+  listToken = listToken + 1
+  local token = listToken
+  listing = { page = page }
+  send("!marker list " .. page)
+  later({}, LIST_RETRY, function()
+    if loaded or listToken ~= token then return end
+    if (tries or 0) < LIST_TRIES then askPage(page, (tries or 0) + 1) end
+  end)
+end
+
 -- "[Marker] <serial> <kind> <ok> <a> <b>|<marker>|...|<text>"
 local function onAnswer(text)
   local kind, ok, a, b, rest = string.match(text, "^%[Marker%] %d+ (%a+) (%d) (%d+) (%d+)|(.*)$")
@@ -907,12 +984,15 @@ local function onAnswer(text)
     end
     if page < pages then
       local nextPage = page + 1
+      listToken = listToken + 1
       listing = { page = nextPage }
-      later(pageOwner, PAGE_DELAY, function() send("!marker list " .. nextPage) end)
+      later(pageOwner, PAGE_DELAY, function() askPage(nextPage) end)
     else
+      listToken = listToken + 1
       listing = nil
       loaded = true
       drawAll()
+      compassSyncAll()
     end
   else
     waiting = false
@@ -921,6 +1001,7 @@ local function onAnswer(text)
       if kind == "del" then
         markers[id] = nil
         removeIcon(id)
+        compassRemove(id)
       else
         local marker = readMarker(fields[1])
         if marker ~= nil then
@@ -928,6 +1009,7 @@ local function onAnswer(text)
           -- A marker just added or changed is one the player wants to see.
           if not shown then setShown(true) end
           pcall(drawIcon, marker)
+          compassAdd(marker)
         end
       end
     end
@@ -936,24 +1018,30 @@ local function onAnswer(text)
   setToggleText()
 end
 
-local function observeAnswers()
-  if observing then return end
-  observing = true
+-- Watches the answers through `element`'s data layer (the map's, and each compass's: a HUD
+-- loaded again has a new one). Two watchers may see one answer: its serial lets it count once.
+local function observeAnswers(element)
+  if element == nil or observed[element] then return end
+  observed[element] = true
   pcall(function()
-    local current = map.dataLayer:GetDataFromNode(ANSWER_PATH)
+    local current = element.dataLayer:GetDataFromNode(ANSWER_PATH)
     if type(current) == "string" and string.sub(current, 1, 8) ~= ANSWER_PREFIX
       and string.sub(current, 1, 8) ~= OTHER_PREFIX then
       lastAlert = current
     end
   end)
-  map.dataLayer:RegisterDataObserver(Markers, ANSWER_PATH, function(_, value)
+  element.dataLayer:RegisterDataObserver(Markers, ANSWER_PATH, function(_, value)
     if type(value) ~= "string" then return end
     local head = string.sub(value, 1, 8)
     if head ~= ANSWER_PREFIX then
       if head ~= OTHER_PREFIX then lastAlert = value end
       return
     end
-    pcall(onAnswer, value)
+    local serial = string.match(value, "^%[Marker%] (%d+) ")
+    if serial == nil or serial ~= lastSerial then
+      lastSerial = serial
+      pcall(onAnswer, value)
+    end
     -- Put the group alert back, so the group window never shows our line.
     pcall(function() LyShineDataLayerBus.Broadcast.SetData(ANSWER_PATH, lastAlert) end)
   end)
@@ -993,13 +1081,12 @@ local function setVisible(m, visible)
       return
     end
     built = true
-    observeAnswers()
+    observeAnswers(m)
   end
   if loaded then
     drawAll()
   elseif listing == nil then
-    listing = { page = 1 }
-    send("!marker list 1")
+    askPage(1)
   end
   keepFilterRowsLast()
   setToggleText()
@@ -1095,6 +1182,31 @@ end
 function Markers.RightClick(m)
   local ok, handled = pcall(rightClick, m)
   return ok and handled == true
+end
+
+-- CompassScreen:CacheAnimations(), before the game's code: once when the compass starts (also
+-- after the HUD loads again). Its icon types are set just after, so the markers go on a moment
+-- later; the list is asked for if the map has not asked yet.
+local function compassReady(c)
+  compass = c
+  onCompass = {}
+  -- A new login: the sim (one serial per sim, from 0) may have restarted since the last answer.
+  lastSerial = nil
+  observeAnswers(c)
+  later({}, 1, function()
+    if compass ~= c then return end
+    if loaded then compassSyncAll() end
+  end)
+  if not loaded and listing == nil then
+    listing = { page = 1 }
+    later({}, COMPASS_START_DELAY, function()
+      if not loaded then askPage(1) end
+    end)
+  end
+end
+
+function Markers.CompassReady(c)
+  pcall(compassReady, c)
 end
 
 return Markers
