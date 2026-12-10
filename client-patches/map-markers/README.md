@@ -102,15 +102,19 @@ nothing saves.
 - **Loading at login.** The list is asked for 5 s after the compass starts, so the compass
   has the markers without the map being opened. A page with no answer in 8 s is asked
   again, up to 6 times, because the first ask may come before the sim knows the player.
-- **One instance.** Each canvas's script loads the module in its own environment, and a
-  global set there is not seen by the other canvas. In game, the compass's copy had the
-  markers and the map's never finished loading, because each copy put the group alert back
-  and one never saw the answer. The module now keeps itself in the standard `string` table
-  (`string.undyingMapMarkers`), the one table all environments share, so the map and the
-  compass share the markers and the show/hide state. Only the copy that sent a change shows
-  its answer. Answers are watched through
-  the map's data layer and each compass's. An answer seen twice is handled once, by its
-  serial.
+- **Two copies.** The map's script and the compass's each load the module in their own Lua
+  environment. Nothing set in one is seen by the other, not a global and not even a field of
+  the `string` table: in game the compass's copy had the markers while the map's said they
+  were still loading. So the two copies work side by side, each with its own markers, and
+  both read the sim's answers:
+  - The copy that first sees an answer must not hide it from the other. An answer seen
+    through the compass puts the group alert back 0.1 s later. One seen through the map puts
+    it back at once, because the map's watcher comes later (the map opens after the compass
+    starts).
+  - The show/hide choice is made on the map. It goes to the compass's copy as a `show` line
+    of ours on the same channel.
+  - Only the copy that sent a change shows its answer, and an answer seen twice is handled
+    once, by its serial.
 - **Positions.** Positions are world metres of the main map. A marker outside the shown map's
   bounds is not drawn.
 
