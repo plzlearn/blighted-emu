@@ -48,8 +48,9 @@ local SQUARE_SPRITE = ""          -- no sprite: a plain rectangle
 local PLAYER_SPRITE = "lyshineui/images/map/icon/player.dds"
 local ARROW_SIZE = 24
 local BORDER = 3
-local MARGIN_RIGHT = 40
-local MARGIN_TOP = 40
+local MARGIN_LEFT = 40              -- the default place: middle left
+local ICON_POOL = 48                -- icon images on the map
+local ICON_SIZE = 20
 -- The heading's sign on screen (Hud.LocalPlayer.PlayerHeading, radians; the compass uses
 -- -heading). Flip here should the arrow or map turn the wrong way.
 local HEADING_SIGN = -1
@@ -60,6 +61,7 @@ local KEYS = { "show", "square", "rotate", "size", "range" }
 local NODES = { show = "Show", square = "Square", rotate = "Rotate", size = "Size", range = "Range" }
 
 local settings = nil
+local drawIcons            -- below draw's helpers
 
 -- A trace of the compass copy's start, saved to UndyingMinimapLog_<account>.json next to the
 -- settings (%APPDATA%/AGS/New World/savedata), while the minimap is new: the HUD side says
@@ -152,13 +154,13 @@ end
 
 local CENTER = nil
 local STRETCH = nil
-local TOP_RIGHT = nil
+local MIDDLE_LEFT = nil
 
 local function anchors()
   if CENTER == nil then
     CENTER = UiAnchors(0.5, 0.5, 0.5, 0.5)
     STRETCH = UiAnchors(0, 0, 1, 1)
-    TOP_RIGHT = UiAnchors(1, 0, 1, 0)
+    MIDDLE_LEFT = UiAnchors(0, 0.5, 0, 0.5)
   end
 end
 
@@ -267,23 +269,30 @@ end
 
 local function applyLayout()
   if ui == nil then return end
-  local t = { x = 0, y = 0, scaleX = 1, scaleY = 1 }
-  if layout ~= nil then
-    t.x = tonumber(layout.x) or 0
-    t.y = tonumber(layout.y) or 0
-    local scale = tonumber(layout.scale)
-    if scale ~= nil and scale > 0 then
-      t.scaleX = scale
-      t.scaleY = scale
-    end
+  -- x and y are the local position the HUD editor saved (its drag end reads it); with none
+  -- saved (a preset layout, or never moved) the default place from applyShape stands.
+  local x = layout ~= nil and tonumber(layout.x) or nil
+  local y = layout ~= nil and tonumber(layout.y) or nil
+  local scale = layout ~= nil and tonumber(layout.scale) or nil
+  local t = {}
+  local any = false
+  if x ~= nil and y ~= nil then
+    t.x, t.y = x, y
+    any = true
   end
-  pcall(function() compass.ScriptedEntityTweener:Set(ui.holder, t) end)
+  if scale ~= nil and scale > 0 then
+    t.scaleX, t.scaleY = scale, scale
+    any = true
+  end
+  if any then
+    pcall(function() compass.ScriptedEntityTweener:Set(ui.holder, t) end)
+  end
 end
 
 local function applyShape()
   if ui == nil then return end
   local size = settings.size
-  place(ui.holder, TOP_RIGHT, -MARGIN_RIGHT - size, MARGIN_TOP, -MARGIN_RIGHT, MARGIN_TOP + size)
+  place(ui.holder, MIDDLE_LEFT, MARGIN_LEFT, -size / 2, MARGIN_LEFT + size, size / 2)
   local shape = settings.square and SQUARE_SPRITE or CIRCLE_SPRITE
   sprite(ui.border, shape)
   sprite(ui.mask, shape)
@@ -292,6 +301,57 @@ local function applyShape()
 end
 
 -- The tiles around the player, the arrow and the north mark.
+---------------------------------------------------------------------------------------------
+-- Icons: every source gives a list of { x, y, icon (sprite path), color (Color or nil) }.
+
+-- Custom markers: the map markers mod's copy in this canvas (its compass hook loaded it), when
+-- that mod is installed.
+local markersModule = nil
+local function customMarkers()
+  if markersModule == nil then
+    local ok, m = pcall(RequireScript, "LyShineUI.Undying.MapMarkers")
+    markersModule = (ok and type(m) == "table" and m.MinimapList ~= nil) and m or false
+    trace("map markers mod: " .. (markersModule and "found" or "not found"))
+  end
+  if not markersModule then return {} end
+  local ok, list = pcall(markersModule.MinimapList)
+  return ok and list or {}
+end
+
+local SOURCES = { customMarkers }
+
+-- Every source's icons, placed around the player in the rotor (so they turn with the map) and
+-- turned back so they stay upright. The mask hides those past the edge.
+drawIcons = function(px, py, mpp, size, mapTurn)
+  local used = 0
+  local limit = size * 0.75
+  for _, source in ipairs(SOURCES) do
+    for _, item in ipairs(source()) do
+      local lx = (item.x - px) / mpp
+      local ly = -(item.y - py) / mpp
+      if math.abs(lx) <= limit and math.abs(ly) <= limit and used < #ui.icons then
+        used = used + 1
+        local icon = ui.icons[used]
+        if icon.sprite ~= item.icon then
+          icon.sprite = item.icon
+          sprite(icon.id, item.icon or "")
+        end
+        local c = item.color
+        pcall(function() UiImageBus.Event.SetColor(icon.id, c or Color(1, 1, 1, 1)) end)
+        local half = (item.size or ICON_SIZE) / 2
+        place(icon.id, CENTER, lx - half, ly - half, lx + half, ly + half)
+        rotate(icon.id, -mapTurn)
+        enable(icon.id, true)
+      end
+    end
+  end
+  for at = used + 1, #ui.icons do
+    if ui.icons[at].shown ~= false then
+      enable(ui.icons[at].id, false)
+    end
+  end
+end
+
 local draws = 0
 local function draw()
   if ui == nil then return end
@@ -357,10 +417,15 @@ local function draw()
   local mapTurn = settings.rotate and -degrees or 0
   rotate(ui.rotor, mapTurn)
   rotate(ui.arrow, settings.rotate and 0 or degrees)
-  -- The north mark, on the edge, where north is.
-  local radius = size / 2 - 10
+  drawIcons(px, py, mpp, size, mapTurn)
+  -- The north mark, on the edge where north is: the circle's, or the square's (out along the
+  -- same direction until it meets a side).
+  local half = size / 2 - 10
   local angle = math.rad(mapTurn)
-  local nx, ny = math.sin(angle) * radius, -math.cos(angle) * radius
+  local dx, dy = math.sin(angle), -math.cos(angle)
+  local reach = half
+  if settings.square then reach = half / math.max(math.abs(dx), math.abs(dy)) end
+  local nx, ny = dx * reach, dy * reach
   place(ui.north, CENTER, nx - 12, ny - 12, nx + 12, ny + 12)
 end
 
@@ -368,7 +433,11 @@ local function apply(key, value)
   local parsed = parse(key, value)
   if parsed == nil then return end
   settings[key] = parsed
-  if key == "square" or key == "size" then applyShape() end
+  if key == "square" or key == "size" then
+    applyShape()
+    -- Setting the size sets the offsets, which moved the minimap back to its default place.
+    applyLayout()
+  end
   draw()
 end
 
@@ -449,6 +518,12 @@ local function build(c)
     local id = image(imageSource, made.rotor)
     enable(id, false)
     made.tiles[at] = { id = id, key = nil, exists = false }
+  end
+  made.icons = {}
+  for at = 1, ICON_POOL do
+    local id = image(imageSource, made.rotor)
+    enable(id, false)
+    made.icons[at] = { id = id, sprite = nil }
   end
 
   made.arrow = image(imageSource, made.holder, PLAYER_SPRITE)
