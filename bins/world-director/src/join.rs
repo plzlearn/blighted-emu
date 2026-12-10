@@ -761,6 +761,18 @@ fn player_progression(saved: SavedProgression, now_ns: u64) -> PlayerProgression
             slots: saved.mastery_presets.slots,
             names: saved.mastery_presets.names,
         },
+        map_markers: saved
+            .map_markers
+            .into_iter()
+            .map(|marker| nw_bus::PlayerMapMarker {
+                id: marker.id,
+                x: marker.x,
+                y: marker.y,
+                color: marker.color,
+                icon: marker.icon,
+                name: marker.name,
+            })
+            .collect(),
     }
 }
 
@@ -1340,6 +1352,14 @@ mod tests {
                 slots: Vec::new(),
                 names: vec![("GreatSwordAbilityTable".to_owned(), 0, "Tank".to_owned())],
             },
+            map_markers: vec![nw_db::SavedMapMarker {
+                id: 2,
+                x: 8_912,
+                y: 5_430,
+                color: 3,
+                icon: 1,
+                name: "Iron vein".to_owned(),
+            }],
         };
         assert_eq!(
             player_progression(saved, SAVED_NS + AWAY_NS),
@@ -1488,6 +1508,14 @@ mod tests {
                     slots: Vec::new(),
                     names: vec![("GreatSwordAbilityTable".to_owned(), 0, "Tank".to_owned())],
                 },
+                map_markers: vec![nw_bus::PlayerMapMarker {
+                    id: 2,
+                    x: 8_912,
+                    y: 5_430,
+                    color: 3,
+                    icon: 1,
+                    name: "Iron vein".to_owned(),
+                }],
             }
         );
     }

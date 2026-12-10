@@ -3125,6 +3125,18 @@ fn saved_progression(progression: &PlayerProgression, taken_at_ms: u64) -> Saved
             slots: progression.mastery_presets.slots.clone(),
             names: progression.mastery_presets.names.clone(),
         },
+        map_markers: progression
+            .map_markers
+            .iter()
+            .map(|marker| nw_db::SavedMapMarker {
+                id: marker.id,
+                x: marker.x,
+                y: marker.y,
+                color: marker.color,
+                icon: marker.icon,
+                name: marker.name.clone(),
+            })
+            .collect(),
     }
 }
 

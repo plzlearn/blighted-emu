@@ -32,6 +32,7 @@ mod items;
 mod log_out_state;
 mod login_ban;
 mod loot_tracker;
+mod map_markers;
 mod mastery_presets;
 mod meta_achievements;
 mod migrate;
@@ -137,6 +138,7 @@ pub use login_ban::{
     remove_login_ban,
 };
 pub use loot_tracker::SavedTrackedLoot;
+pub use map_markers::SavedMapMarker;
 pub use mastery_presets::{SavedMasteryPresets, SavedPresetName, SavedPresetPoint, SavedPresetSlot};
 pub use meta_achievements::SavedSlot;
 pub use migrate::{GLOBAL_MIGRATOR, WORLD_MIGRATOR, check_schema};

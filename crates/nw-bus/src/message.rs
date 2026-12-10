@@ -796,6 +796,26 @@ pub struct PlayerProgression {
     /// Undying: its weapon mastery presets (world migration 0056).
     #[serde(default)]
     pub mastery_presets: PlayerMasteryPresets,
+    /// Undying: the named markers on its world map (world migration 0058), by id.
+    #[serde(default)]
+    pub map_markers: Vec<PlayerMapMarker>,
+}
+
+/// Undying: one named marker a player placed on its world map (world migration 0058).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerMapMarker {
+    /// Its id, 1 or more, unique per player.
+    pub id: u16,
+    /// Its position on the map, in whole metres.
+    pub x: i32,
+    /// Its position on the map, in whole metres.
+    pub y: i32,
+    /// Its colour, an index into the client mod's list.
+    pub color: u8,
+    /// Its icon, an index into the client mod's list.
+    pub icon: u8,
+    /// Its name.
+    pub name: String,
 }
 
 /// A player's town board state of one territory (world migration 0090), as a join, a handoff and
@@ -2324,6 +2344,14 @@ mod tests {
                 )],
                 names: vec![("GreatSwordAbilityTable".to_owned(), 1, "Tank".to_owned())],
             },
+            map_markers: vec![PlayerMapMarker {
+                id: u16::MAX,
+                x: i32::MIN,
+                y: i32::MAX,
+                color: u8::MAX,
+                icon: u8::MAX,
+                name: "Iron vein".to_owned(),
+            }],
         }
     }
 
