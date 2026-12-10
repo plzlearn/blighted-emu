@@ -16,9 +16,9 @@ This folder is a client mod (`docs/client-patch.md`, "Client mods").
 The patch hooks two shipped functions of `lyshineui/worldmap/magicmap.luac`:
 
 - `MagicMap:SetIsVisible` (`main/8`) calls `SetVisible` first. When the map opens, the module
-  builds its button and popup and draws the markers. When the map closes, the popup closes.
+  builds its menu and popup and draws the markers. When the map closes, both close.
 - `MagicMap:MapRightClick` (`main/48`) calls `RightClick` first. When that returns true, the
-  game's waypoint code is skipped.
+  game's waypoint code is skipped (the module opened its menu).
 
 Those functions are the game's code, so they are not in this repository. At build time
 `make_markers_toml.py` reads them from a disassembly of your install. It refuses to write the
@@ -38,11 +38,14 @@ nothing saves.
 ## How it works
 
 - **Using it.**
-  1. Click **Add Marker** (bottom centre of the map), then right-click the map. The marker
-     popup opens there instead of the waypoint being set.
-  2. In the popup, give a name, pick a colour and an icon, and click Save.
-  3. Right-click one of your markers to change it, delete it or set the waypoint on it. A
-     right-click anywhere else sets the waypoint as always.
+  1. Right-click the map. A menu opens at the cursor with **Ping** and **Add Custom Marker**.
+     Ping does what a right-click did before: it sets the waypoint there.
+  2. Add Custom Marker opens the popup. Give a name, pick a colour and an icon, and click
+     Save. Under the name box a red line says why a name is refused.
+  3. Right-click one of your markers: the menu's second choice is **Edit Marker**, which opens
+     the popup to change it, delete it or set the waypoint on it.
+  4. A right-click on the waypoint itself still removes it, without the menu, and a
+     spectator's right-click is the game's.
 - **The icons.** Each marker is a copy of the markers layer's `IconPrototype`, given its data
   the way the layer's own `UpdateRegionLabels` gives a region's:
   - anchors from `WorldPositionToAnchors`;
@@ -56,7 +59,11 @@ nothing saves.
   chat system. The sim answers on the group alert channel, as for the presets. The list comes
   in pages of 10, asked for one after another 0.4 s apart through the game's `TimingUtils`
   timer: the client throttles rapid sends, and a module's own tick never ran.
-- **The popup.** It is built from copies of the game's parts, as the presets' rename popup is:
+- **The name check.** It runs on the name box's change events and also every 0.2 s while the
+  popup is open, because the events alone did not update it in game. Save refuses a bad name
+  with a notification saying why.
+- **The popup and the menu.** They are built from copies of the game's parts, as the presets'
+  rename popup is:
   - the popup frame, scrim and X;
   - the chat whisper box;
   - buttons copied from the map canvas, so they press. The colour and icon choices are images
@@ -68,5 +75,5 @@ nothing saves.
 
 - The compass and the minimap do not show markers.
 - Markers are per character, not shared with a group.
-- The button's place, the popup's layout and the icon sizes are first guesses. They need a
-  look in game.
+- The menu's look, the popup's layout and the icon sizes are first guesses. They need a look
+  in game.
