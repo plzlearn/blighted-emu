@@ -21,7 +21,7 @@
 # local-data/logs/live-<instance>/, and the bots get their own names (edge config and remote
 # config copied there).
 # A stand-in community website: when the edge config's [website] site_url is http:// on this
-# computer (http://127.0.0.1:<port> or http://localhost:<port>) and local-data/news-site/ exists,
+# computer (http://127.0.0.1:<port> or http://localhost:<port>) and deploy/news-site/ exists,
 # the stack serves that folder there with python3 (api/news is the launcher feed,
 # api/game/cms/motd the message of the day, media/ the pictures; docs/website-integration.md) and
 # stops it with the rest. A port that already listens is left alone.
@@ -48,7 +48,7 @@ readonly ENV_FILE="local-data/m3-test.env"
 readonly EDGE_CONFIG="local-data/edge-http/edge.toml"
 readonly DIRECTOR_CONFIG="local-data/world-director.toml"
 readonly SOCIAL_CONFIG="config/social.toml"
-readonly NEWS_SITE_DIR="local-data/news-site"
+readonly NEWS_SITE_DIR="deploy/news-site"
 # The remote config folder of an edge config that names none.
 readonly DEFAULT_REMOTE_CONFIG_DIR="config/remote-config"
 if ((INSTANCE == 1)); then

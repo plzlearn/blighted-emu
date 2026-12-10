@@ -210,3 +210,8 @@ core
 core.[0-9]*
 *.dmp
 *.mdmp
+
+# The local news site (deploy/news-site): its log, and pictures that are not ours to publish
+# (media/2.jpg is Amazon's Nighthaven art). Keep such pictures here locally only.
+/deploy/news-site/server.log
+/deploy/news-site/media/2.jpg

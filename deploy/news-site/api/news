@@ -1,0 +1,40 @@
+{
+  "posts": [
+    {
+      "id": 4,
+      "kind": "news",
+      "title": "Welcome to Project NP",
+      "bodyMarkdown": "",
+      "bodyHtml": "<p>Project NP is a <strong>New World preservation project</strong>. This launcher logs you in, prepares your game and keeps you up to date.</p><ul><li>Create an account right in the launcher.</li><li>Press <em>Play</em> once your game is prepared.</li></ul><p>Questions? Join us on <a href=\"https://discord.com\">Discord</a>.</p>",
+      "pictureUrl": "http://127.0.0.1:8090/media/1.jpg",
+      "createdAt": "2026-12-09T10:00:00Z"
+    },
+    {
+      "id": 3,
+      "kind": "patch_notes",
+      "title": "Nighthaven opens its gates",
+      "bodyMarkdown": "",
+      "bodyHtml": "<p>The cathedral district is open on the test world.</p><ul><li>Mastery presets: save a build and swap it in a click.</li><li>The trading post now has a house market maker, so prices never sit empty.</li><li>New GM commands <code>!questdone</code> and <code>!find</code>.</li></ul>",
+      "pictureUrl": "http://127.0.0.1:8090/media/2.jpg",
+      "createdAt": "2026-12-08T18:00:00Z"
+    },
+    {
+      "id": 2,
+      "kind": "dev_update",
+      "title": "A fresh look for the launcher",
+      "bodyMarkdown": "",
+      "bodyHtml": "<p>The launcher has a new name, a new logo and a new look: the featured post fills the window, and the rest sit below it as cards.</p>",
+      "pictureUrl": null,
+      "createdAt": "2026-12-06T12:00:00Z"
+    },
+    {
+      "id": 1,
+      "kind": "downtime",
+      "title": "Maintenance moved to Thursday",
+      "bodyMarkdown": "",
+      "bodyHtml": "<p>The weekly maintenance now starts an hour later, at <strong>05:00 UTC</strong>.</p>",
+      "pictureUrl": null,
+      "createdAt": "2026-12-05T09:00:00Z"
+    }
+  ]
+}
