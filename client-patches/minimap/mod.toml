@@ -1,0 +1,20 @@
+# The minimap mod (README.md here; docs/client-patch.md, "Client mods").
+id = "minimap"
+title = "Minimap"
+version = "0.1.0"
+description = "A minimap on the HUD: circle or square, north up or rotating, sized and ranged in the Gameplay settings, moved in the HUD editor."
+# Settings are saved on the player's PC (OptionsDataBus.SaveJson); no server side.
+shared = ["hidden-channel"]
+
+# The part that hooks the compass's UpdateShowIcons and the options screen's SpawnList holds
+# the game's code, so make_minimap_toml.py writes it from your own client at build time.
+[generator]
+script = "make_minimap_toml.py"
+
+[[generator.listing]]
+pak = "DataStrm-part3.pak"
+entry = "lyshineui/compass/compass.luac"
+
+[[generator.listing]]
+pak = "DataStrm-part3.pak"
+entry = "lyshineui/options/options.luac"

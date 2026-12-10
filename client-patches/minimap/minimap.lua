@@ -1,0 +1,592 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- Project Undying: a minimap on the HUD.
+-- Module at a NEW path, lyshineui/undying/minimap.luac. This mod's part (made by
+-- make_minimap_toml.py) hooks two shipped functions:
+--   lyshineui/compass/compass.luac main/3, CompassScreen:UpdateShowIcons(), which the compass
+--     runs when it starts (through its raid observer) and on game mode changes:
+--     CompassReady(compass) first. The minimap is built in the compass's canvas, the HUD canvas
+--     that already takes part in the HUD editor.
+--   lyshineui/options/options.luac main/14, Options:SpawnList(list, content), which builds
+--     each settings page's rows once: OptionsSpawnList(options, list, content) first, which
+--     adds a Minimap section to the Gameplay page.
+--
+-- The map: the world map's own tiles, LyShineUI/WorldTiles/<world>/map_L<l>_Y<row>_X<col>.png
+-- (lyshineui/worldmap/maptile.luac). Level l shows 0.25 * 2^(l-1) metres a pixel; its tiles are
+-- 1024 px, 256 * 2^(l-1) metres, named by their south-west corner in 256 m steps (row 0 is the
+-- south edge). The minimap picks the level nearest its own scale and draws the tiles around the
+-- player in a mask (a copy of the compass's Mask) shaped by a sprite: the game's circle, or a
+-- plain square.
+--
+-- Settings: Show, Shape (circle or square), Rotation (north up, or turning with the camera),
+-- Size (pixels) and Range (metres from the centre to the edge). The options page and the
+-- compass are separate canvases, each with its own copy of this module, so:
+--   * the options page saves them with OptionsDataBus.SaveJson (UndyingMinimap) and tells the
+--     compass's copy through the hidden channel ("[Minimap] <n> set <key> <value>");
+--   * the compass's copy loads them with OptionsDataBus.LoadJson when it starts.
+--
+-- Position and scale: the HUD editor. The minimap carries a copy of the compass's
+-- HudLayoutElementDraggable named UndyingMinimap, so edit mode lets the player drag it; the
+-- game saves {x, y} in the custom layout (Hud.ActiveLayout.UndyingMinimap) and the minimap
+-- applies it as the game's layout elements do (hudlayoutelement.luac).
+local Minimap = {}
+
+local Channel = RequireScript("LyShineUI.Undying.Shared.HiddenChannel")
+local PREFIX = "[Minimap]"
+local SAVE_FILE = "UndyingMinimap"
+local NODE = "Hud.LocalPlayer.Options.Undying.Minimap."   -- the options rows' data nodes
+local LAYOUT_NAME = "UndyingMinimap"
+local LAYOUT_PATH = "Hud.ActiveLayout." .. LAYOUT_NAME
+
+local WORLD_FOLDER = "LyShineUI/WorldTiles/NewWorld_VitaeEterna"
+local WORLD_TILES = 56            -- tiles a side at level 1 (0..55)
+local TILE_METRES = 256
+local MAX_LEVEL = 7               -- the world map's maxZoom
+local POOL = 16                   -- tile images
+
+local CIRCLE_SPRITE = "lyshineui/images/common/circle_64x64.dds"
+local SQUARE_SPRITE = ""          -- no sprite: a plain rectangle
+local PLAYER_SPRITE = "lyshineui/images/map/icon/player.dds"
+local ARROW_SIZE = 24
+local BORDER = 3
+local MARGIN_RIGHT = 40
+local MARGIN_TOP = 40
+-- The heading's sign on screen (Hud.LocalPlayer.PlayerHeading, radians; the compass uses
+-- -heading). Flip here should the arrow or map turn the wrong way.
+local HEADING_SIGN = -1
+
+local DEFAULTS = { show = true, square = false, rotate = false, size = 220, range = 200 }
+local LIMITS = { size = { 120, 400 }, range = { 50, 600 } }
+local KEYS = { "show", "square", "rotate", "size", "range" }
+local NODES = { show = "Show", square = "Square", rotate = "Rotate", size = "Size", range = "Range" }
+
+local settings = nil
+
+---------------------------------------------------------------------------------------------
+-- Settings.
+
+local function copyDefaults()
+  local s = {}
+  for key, value in pairs(DEFAULTS) do s[key] = value end
+  return s
+end
+
+local function clamp(key, value)
+  local limits = LIMITS[key]
+  if limits == nil then return value end
+  value = math.floor(value + 0.5)
+  if value < limits[1] then return limits[1] end
+  if value > limits[2] then return limits[2] end
+  return value
+end
+
+-- `value` as the setting's type, or nil.
+local function parse(key, text)
+  if type(DEFAULTS[key]) == "boolean" then
+    if text == "true" or text == true then return true end
+    if text == "false" or text == false then return false end
+    return nil
+  end
+  local n = tonumber(text)
+  if n == nil then return nil end
+  return clamp(key, n)
+end
+
+local function encode(s)
+  local parts = {}
+  for _, key in ipairs(KEYS) do
+    table.insert(parts, '"' .. key .. '":' .. tostring(s[key]))
+  end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+local function decode(text)
+  local s = copyDefaults()
+  if type(text) ~= "string" then return s end
+  for _, key in ipairs(KEYS) do
+    local raw = string.match(text, '"' .. key .. '"%s*:%s*([%w%.%-]+)')
+    local value = raw and parse(key, raw)
+    if value ~= nil then s[key] = value end
+  end
+  return s
+end
+
+local function load()
+  local text = nil
+  pcall(function() text = OptionsDataBus.Broadcast.LoadJson(SAVE_FILE) end)
+  return decode(text)
+end
+
+local function save(s)
+  pcall(function() OptionsDataBus.Broadcast.SaveJson(encode(s), SAVE_FILE) end)
+end
+
+---------------------------------------------------------------------------------------------
+-- Helpers.
+
+local CENTER = nil
+local STRETCH = nil
+local TOP_RIGHT = nil
+
+local function anchors()
+  if CENTER == nil then
+    CENTER = UiAnchors(0.5, 0.5, 0.5, 0.5)
+    STRETCH = UiAnchors(0, 0, 1, 1)
+    TOP_RIGHT = UiAnchors(1, 0, 1, 0)
+  end
+end
+
+local function enable(id, on)
+  if id ~= nil then pcall(function() UiElementBus.Event.SetIsEnabled(id, on) end) end
+end
+
+local function place(id, a, left, top, right, bottom)
+  pcall(function()
+    UiTransform2dBus.Event.SetAnchors(id, a, false, false)
+    UiTransform2dBus.Event.SetOffsets(id, UiOffsets(left, top, right, bottom))
+  end)
+end
+
+local function findIn(id, name)
+  local found = nil
+  pcall(function() found = UiElementBus.Event.FindDescendantByName(id, name) end)
+  if found ~= nil and found:IsValid() then return found end
+  return nil
+end
+
+local function parentOf(id)
+  local parent = nil
+  pcall(function() parent = UiElementBus.Event.GetParent(id) end)
+  if parent ~= nil and parent:IsValid() then return parent end
+  return nil
+end
+
+local function topOf(id)
+  local top = id
+  for _ = 1, 64 do
+    local parent = parentOf(top)
+    if parent == nil then return top end
+    top = parent
+  end
+  return top
+end
+
+local function sprite(id, path)
+  pcall(function() UiImageBus.Event.SetSpritePathname(id, path) end)
+end
+
+local function color(id, r, g, b, a)
+  pcall(function() UiImageBus.Event.SetColor(id, Color(r, g, b, a)) end)
+end
+
+local function rotate(id, degrees)
+  pcall(function() UiTransformBus.Event.SetZRotation(id, degrees) end)
+end
+
+---------------------------------------------------------------------------------------------
+-- The minimap (the compass's copy).
+
+local compass = nil
+local ui = nil         -- { holder, border, mask, background, rotor, tiles, arrow, north, draggable }
+local position = nil   -- the player's, Vector3
+local heading = 0      -- radians
+local layout = nil     -- { x, y, scale } from the HUD editor
+
+local function clone(source, parent)
+  local id = UiCanvasBus.Event.CloneElement(compass.canvasId, source, parent, EntityId())
+  if id == nil or not id:IsValid() then error("clone failed") end
+  return id
+end
+
+-- A plain image: a copy of the compass's PoiBg, stretched, without its look.
+local function image(source, parent, path)
+  local id = clone(source, parent)
+  pcall(function() UiImageBus.Event.SetImageType(id, eUiImageType_Stretched) end)
+  sprite(id, path or "")
+  color(id, 1, 1, 1, 1)
+  enable(id, true)
+  return id
+end
+
+local function shown()
+  if settings == nil or not settings.show then return false end
+  -- Only the open world's tiles are known: hidden in dungeons, arenas and other game modes.
+  local inMode = false
+  pcall(function() inMode = compass.gameModeId ~= nil or compass.isInDungeon == true end)
+  return not inMode
+end
+
+local function applyLayout()
+  if ui == nil then return end
+  local t = { x = 0, y = 0, scaleX = 1, scaleY = 1 }
+  if layout ~= nil then
+    t.x = tonumber(layout.x) or 0
+    t.y = tonumber(layout.y) or 0
+    local scale = tonumber(layout.scale)
+    if scale ~= nil and scale > 0 then
+      t.scaleX = scale
+      t.scaleY = scale
+    end
+  end
+  pcall(function() compass.ScriptedEntityTweener:Set(ui.holder, t) end)
+end
+
+local function applyShape()
+  if ui == nil then return end
+  local size = settings.size
+  place(ui.holder, TOP_RIGHT, -MARGIN_RIGHT - size, MARGIN_TOP, -MARGIN_RIGHT, MARGIN_TOP + size)
+  local shape = settings.square and SQUARE_SPRITE or CIRCLE_SPRITE
+  sprite(ui.border, shape)
+  sprite(ui.mask, shape)
+  color(ui.mask, 1, 1, 1, 1)
+  sprite(ui.background, shape)
+end
+
+-- The tiles around the player, the arrow and the north mark.
+local function draw()
+  if ui == nil then return end
+  local on = shown()
+  enable(ui.holder, on)
+  if not on or position == nil then return end
+  local size = settings.size
+  local mpp = settings.range / (size / 2)        -- metres a pixel
+  local level = 1
+  while level < MAX_LEVEL and 0.25 * 2 ^ level <= mpp do level = level + 1 end
+  local step = 2 ^ (level - 1)                   -- 256 m units a tile
+  local span = TILE_METRES * step                -- metres a tile
+  local px, py = position.x, position.y
+  local pixels = span / mpp
+  local reach = (size / 2) * mpp * 1.5           -- covers the corners when the map turns
+  local fromX = math.max(0, math.floor((px - reach) / span))
+  local toX = math.min(math.floor((WORLD_TILES - 1) / step), math.floor((px + reach) / span))
+  local fromY = math.max(0, math.floor((py - reach) / span))
+  local toY = math.min(math.floor((WORLD_TILES - 1) / step), math.floor((py + reach) / span))
+  local used = 0
+  for ix = fromX, toX do
+    for iy = fromY, toY do
+      used = used + 1
+      local tile = ui.tiles[used]
+      if tile == nil then break end
+      local tx, ty = ix * step, iy * step
+      local key = level .. ":" .. tx .. ":" .. ty
+      if tile.key ~= key then
+        tile.key = key
+        local path = string.format("%s/map_L%d_Y%03d_X%03d.png", WORLD_FOLDER, level, ty, tx)
+        local exists = false
+        pcall(function() exists = UiImageBus.Event.SetSpritePathnameIfExists(tile.id, path) end)
+        tile.exists = exists and true or false
+      end
+      local cx = tx * TILE_METRES + span / 2
+      local cy = ty * TILE_METRES + span / 2
+      local lx = (cx - px) / mpp
+      local ly = -(cy - py) / mpp
+      place(tile.id, CENTER, lx - pixels / 2, ly - pixels / 2, lx + pixels / 2, ly + pixels / 2)
+      enable(tile.id, tile.exists)
+    end
+  end
+  for at = used + 1, #ui.tiles do
+    enable(ui.tiles[at].id, false)
+  end
+  local degrees = math.deg(heading) * HEADING_SIGN
+  local mapTurn = settings.rotate and -degrees or 0
+  rotate(ui.rotor, mapTurn)
+  rotate(ui.arrow, settings.rotate and 0 or degrees)
+  -- The north mark, on the edge, where north is.
+  local radius = size / 2 - 10
+  local angle = math.rad(mapTurn)
+  local nx, ny = math.sin(angle) * radius, -math.cos(angle) * radius
+  place(ui.north, CENTER, nx - 12, ny - 12, nx + 12, ny + 12)
+end
+
+local function apply(key, value)
+  local parsed = parse(key, value)
+  if parsed == nil then return end
+  settings[key] = parsed
+  if key == "square" or key == "size" then applyShape() end
+  draw()
+end
+
+-- "[Minimap] <n> set <key> <value>" from the options page.
+local function onLine(line)
+  local key, value = string.match(line, "^%[Minimap%] %d+ set (%a+) (%S+)")
+  if key ~= nil and NODES[key] ~= nil then apply(key, value) end
+end
+
+local function build(c)
+  anchors()
+  local top = topOf(c.entityId)
+  local window = findIn(top, "HudWindow")
+  local imageSource = findIn(top, "PoiBg")
+  local maskSource = findIn(top, "Mask")
+  local textSource = findIn(top, "PoiName")
+  local layoutElement = findIn(top, "CompassLayoutElement")
+  local draggableSource = layoutElement and findIn(layoutElement, "HudLayoutElementDraggable")
+  if window == nil or imageSource == nil or maskSource == nil then return false end
+
+  local made = { tiles = {} }
+  made.holder = image(imageSource, window)
+  color(made.holder, 0, 0, 0, 0)
+  made.border = image(imageSource, made.holder)
+  place(made.border, STRETCH, -BORDER, -BORDER, BORDER, BORDER)
+  color(made.border, 0.05, 0.05, 0.05, 0.85)
+
+  made.mask = clone(maskSource, made.holder)
+  -- The compass's own strip inside the mask copy goes.
+  local strip = findIn(made.mask, "Directions")
+  if strip ~= nil then
+    local gone = pcall(function() UiElementBus.Event.DestroyElement(strip) end)
+    if not gone then enable(strip, false) end
+  end
+  place(made.mask, STRETCH, 0, 0, 0, 0)
+  pcall(function() UiImageBus.Event.SetImageType(made.mask, eUiImageType_Stretched) end)
+  enable(made.mask, true)
+
+  made.background = image(imageSource, made.mask)
+  place(made.background, STRETCH, 0, 0, 0, 0)
+  color(made.background, 0.12, 0.11, 0.09, 1)
+  made.rotor = image(imageSource, made.mask)
+  place(made.rotor, CENTER, 0, 0, 0, 0)
+  color(made.rotor, 0, 0, 0, 0)
+  for at = 1, POOL do
+    local id = image(imageSource, made.rotor)
+    enable(id, false)
+    made.tiles[at] = { id = id, key = nil, exists = false }
+  end
+
+  made.arrow = image(imageSource, made.holder, PLAYER_SPRITE)
+  place(made.arrow, CENTER, -ARROW_SIZE / 2, -ARROW_SIZE / 2, ARROW_SIZE / 2, ARROW_SIZE / 2)
+
+  if textSource ~= nil then
+    made.north = clone(textSource, made.holder)
+    pcall(function() UiTextBus.Event.SetText(made.north, "N") end)
+    enable(made.north, true)
+  end
+
+  -- The HUD editor's handle: a copy of the compass's, named for us.
+  if draggableSource ~= nil then
+    local ok = pcall(function()
+      made.draggable = clone(draggableSource, made.holder)
+      place(made.draggable, STRETCH, 0, 0, 0, 0)
+      for _, name in ipairs({ "Frame", "Fill" }) do
+        local part = findIn(made.draggable, name)
+        if part ~= nil then place(part, STRETCH, 0, 0, 0, 0) end
+      end
+      local handle = c.registrar:GetEntityTable(made.draggable)
+      handle:SetElementName(LAYOUT_NAME)
+      local label = findIn(made.draggable, "NameText")
+      if label ~= nil then UiTextBus.Event.SetText(label, "Minimap") end
+    end)
+    if not ok then made.draggable = nil end
+  end
+  ui = made
+  return true
+end
+
+local function compassReady(c)
+  if compass == c and ui ~= nil then
+    draw()
+    return
+  end
+  compass = c
+  ui = nil
+  settings = load()
+  if not pcall(build, c) or ui == nil then
+    ui = nil
+    return
+  end
+  applyShape()
+  pcall(function()
+    c.dataLayer:RegisterAndExecuteDataCallback(Minimap, LAYOUT_PATH, function()
+      local t = nil
+      pcall(function() t = c.dataLayer:GetDataNodeValueTable(LAYOUT_PATH) end)
+      layout = t
+      applyLayout()
+    end)
+  end)
+  applyLayout()
+  pcall(function()
+    c.dataLayer:RegisterDataObserver(Minimap, "Hud.LocalPlayer.Position", function(_, value)
+      if value ~= nil then
+        position = value
+        draw()
+      end
+    end)
+  end)
+  pcall(function()
+    c.dataLayer:RegisterDataObserver(Minimap, "Hud.LocalPlayer.PlayerHeading", function(_, value)
+      if type(value) == "number" then
+        heading = value
+        draw()   -- the arrow (north up) or the map (rotating) turns
+      end
+    end)
+  end)
+  pcall(function() position = c.dataLayer:GetDataFromNode("Hud.LocalPlayer.Position") end)
+  pcall(function() Channel.Watch(c, Minimap, PREFIX .. " ", onLine) end)
+  draw()
+end
+
+function Minimap.CompassReady(c)
+  local ok = pcall(compassReady, c)
+  if not ok then ui = nil end
+end
+
+---------------------------------------------------------------------------------------------
+-- The options page (the options canvas's copy).
+
+local options = nil
+local posted = 0
+
+local function set(key, value)
+  value = parse(key, value)
+  if value == nil then return end
+  settings[key] = value
+  pcall(function() LyShineDataLayerBus.Broadcast.SetData(NODE .. NODES[key], value) end)
+  save(settings)
+  posted = posted + 1
+  if options ~= nil then
+    Channel.Post(options, PREFIX .. " " .. posted .. " set " .. key .. " " .. tostring(value))
+  end
+end
+
+local function sliderValue(slider)
+  local value = nil
+  pcall(function() value = UiSliderBus.Event.GetValue(slider.entityId) end)
+  return value
+end
+
+-- Whether the rows' data nodes can be made: the game's rows read their value from one.
+local function makeNodes(o)
+  for _, key in ipairs(KEYS) do
+    local path = NODE .. NODES[key]
+    pcall(function() LyShineDataLayerBus.Broadcast.SetData(path, settings[key]) end)
+    local value, node = nil, nil
+    pcall(function() value = o.dataLayer:GetDataFromNode(path) end)
+    pcall(function() node = o.dataLayer:GetDataNode(path) end)
+    if value == nil or node == nil then return false end
+  end
+  return true
+end
+
+local CYCLES = { size = { 160, 220, 280, 340, 400 }, range = { 100, 200, 300, 450, 600 } }
+
+local function nextIn(list, current)
+  for at, value in ipairs(list) do
+    if value > current then return value end
+  end
+  return list[1]
+end
+
+local function describe()
+  return string.format("Minimap: %s, %s, %s, %d px, %d m",
+    settings.show and "shown" or "hidden",
+    settings.square and "square" or "circle",
+    settings.rotate and "rotating" or "north up",
+    settings.size, settings.range)
+end
+
+local function installCallbacks(o)
+  o.UndyingMinimapShow = function() set("show", true) end
+  o.UndyingMinimapHide = function() set("show", false) end
+  o.UndyingMinimapCircle = function() set("square", false) end
+  o.UndyingMinimapSquare = function() set("square", true) end
+  o.UndyingMinimapNorthUp = function() set("rotate", false) end
+  o.UndyingMinimapRotate = function() set("rotate", true) end
+  o.UndyingMinimapSize = function(_, slider)
+    local value = sliderValue(slider)
+    if value ~= nil then set("size", value) end
+  end
+  o.UndyingMinimapRange = function(_, slider)
+    local value = sliderValue(slider)
+    if value ~= nil then set("range", value) end
+  end
+  -- Buttons, should the data nodes not be there.
+  o.UndyingMinimapCycleShow = function()
+    set("show", not settings.show)
+    Channel.Notify(describe())
+  end
+  o.UndyingMinimapCycleShape = function()
+    set("square", not settings.square)
+    Channel.Notify(describe())
+  end
+  o.UndyingMinimapCycleRotate = function()
+    set("rotate", not settings.rotate)
+    Channel.Notify(describe())
+  end
+  o.UndyingMinimapCycleSize = function()
+    set("size", nextIn(CYCLES.size, settings.size))
+    Channel.Notify(describe())
+  end
+  o.UndyingMinimapCycleRange = function()
+    set("range", nextIn(CYCLES.range, settings.range))
+    Channel.Notify(describe())
+  end
+end
+
+local function rows(o, withNodes)
+  local toggle, slider, button = o.INPUT_TYPE_TOGGLE, o.INPUT_TYPE_SLIDER, o.INPUT_TYPE_BUTTON
+  if withNodes then
+    return {
+      { subheader = "Minimap" },
+      { text = "Show minimap", desc = "Shows the minimap on the HUD (outside dungeons and arenas).",
+        dataNode = "Undying.Minimap.Show", inputType = toggle,
+        callback1 = "UndyingMinimapHide", callback2 = "UndyingMinimapShow",
+        inputText1 = "@ui_off", inputText2 = "@ui_on" },
+      { text = "Minimap shape", desc = "A round or a square minimap.",
+        dataNode = "Undying.Minimap.Square", inputType = toggle,
+        callback1 = "UndyingMinimapCircle", callback2 = "UndyingMinimapSquare",
+        inputText1 = "Circle", inputText2 = "Square" },
+      { text = "Minimap rotation", desc = "North always up, or the map turning with the camera.",
+        dataNode = "Undying.Minimap.Rotate", inputType = toggle,
+        callback1 = "UndyingMinimapNorthUp", callback2 = "UndyingMinimapRotate",
+        inputText1 = "North up", inputText2 = "Rotate" },
+      { text = "Minimap size", desc = "The minimap's width and height, in pixels. Move it in the HUD editor.",
+        dataNode = "Undying.Minimap.Size", inputType = slider, callback = "UndyingMinimapSize",
+        minValue = LIMITS.size[1], maxValue = LIMITS.size[2] },
+      { text = "Minimap range", desc = "How far the minimap shows, in metres from the player to its edge.",
+        dataNode = "Undying.Minimap.Range", inputType = slider, callback = "UndyingMinimapRange",
+        minValue = LIMITS.range[1], maxValue = LIMITS.range[2] },
+    }
+  end
+  local function row(text, desc, callback)
+    return { text = text, desc = desc, inputType = button, callback = callback, inputText = "Change" }
+  end
+  return {
+    { subheader = "Minimap" },
+    row("Show minimap", "Shows or hides the minimap.", "UndyingMinimapCycleShow"),
+    row("Minimap shape", "Circle or square.", "UndyingMinimapCycleShape"),
+    row("Minimap rotation", "North up, or turning with the camera.", "UndyingMinimapCycleRotate"),
+    row("Minimap size", "160 to 400 pixels.", "UndyingMinimapCycleSize"),
+    row("Minimap range", "100 to 600 metres.", "UndyingMinimapCycleRange"),
+  }
+end
+
+-- Where the section goes: after the game's map row, else before the HUD section, else last.
+local function insertAt(list)
+  for at, row in ipairs(list) do
+    if type(row) == "table" and row.dataNode == "Controls.AutoZoomMapInSettlement" then
+      return at + 1
+    end
+  end
+  for at, row in ipairs(list) do
+    if type(row) == "table" and row.subheader == "@ui_section_hud" then return at end
+  end
+  return #list + 1
+end
+
+local function optionsSpawnList(o, list)
+  if list == nil or list ~= o.GameplayListItemData or list.undyingMinimap then return end
+  list.undyingMinimap = true
+  options = o
+  settings = load()
+  installCallbacks(o)
+  local added = rows(o, makeNodes(o))
+  local at = insertAt(list)
+  for offset, row in ipairs(added) do
+    table.insert(list, at + offset - 1, row)
+  end
+end
+
+function Minimap.OptionsSpawnList(o, list, content)
+  pcall(optionsSpawnList, o, list, content)
+end
+
+return Minimap

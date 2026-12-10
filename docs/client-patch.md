@@ -641,7 +641,9 @@ state: two mods (or two canvases of one mod) never see each other's variables.
   restoreDelay)` reads the answers the sim puts on `Chat.GroupAlertMessage`, then puts the
   group alert back as it was (at once, or after `restoreDelay(line)` seconds, so another
   copy of the same mod still sees the line). Lines of other mods are left alone. Also
-  `Notify(text)` and `Later(owner, seconds, fn)`, the game's timer.
+  `Notify(text)` and `Later(owner, seconds, fn)`, the game's timer. `Post(element, line)`
+  puts a line of ours on the channel for another canvas's copy of a mod (the minimap's options
+  page tells its HUD copy this way), and puts the alert back itself should nobody read it.
 
 ### Enable, disable and build
 
