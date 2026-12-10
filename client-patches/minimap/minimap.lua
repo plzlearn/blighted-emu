@@ -62,6 +62,7 @@ local NODES = { show = "Show", square = "Square", rotate = "Rotate", size = "Siz
 
 local settings = nil
 local drawIcons            -- below draw's helpers
+local toRim
 
 -- A trace of the compass copy's start, saved to UndyingMinimapLog_<account>.json next to the
 -- settings (%APPDATA%/AGS/New World/savedata), while the minimap is new: the HUD side says
@@ -393,10 +394,12 @@ local function filterOn(id)
   return node("Hud.LocalPlayer.Options.Map.ShouldShowFilter." .. id) ~= false
 end
 
-local function add(list, position, icon, colour, size)
+-- `edge`: kept on the minimap's rim, in its direction, when it is past the edge (quests and
+-- pings, so the player always sees which way to go).
+local function add(list, position, icon, colour, size, edge)
   local x, y = xy(position)
   if x == nil or icon == nil or icon == "" then return end
-  table.insert(list, { x = x, y = y, icon = icon, color = colour, size = size })
+  table.insert(list, { x = x, y = y, icon = icon, color = colour, size = size, edge = edge })
 end
 
 local function style(name, index)
@@ -435,7 +438,7 @@ local function playerMarkers()
       add(list, node(path .. ".Position"), ICON_PATHS.respawn, nil, 20)
     end
   end
-  add(list, node(base .. "WaypointPosition"), ICON_PATHS.waypoint, style("COLOR_GROUP_MEMBERS", 1), 22)
+  add(list, node(base .. "WaypointPosition"), ICON_PATHS.waypoint, style("COLOR_GROUP_MEMBERS", 1), 22, true)
   -- Group members last, so they draw on top. The list holds the player too.
   local me = node(base .. "PlayerName")
   local members = tonumber(node(base .. "Group.MaxMembers")) or 5
@@ -445,7 +448,7 @@ local function playerMarkers()
     local slot = at > 0 and at or 1
     local colour = style("COLOR_GROUP_MEMBERS", slot)
     if type(name) == "string" and name ~= "" and name ~= me then
-      add(list, node(path .. ".Waypoint"), ICON_PATHS.waypoint, colour, 18)
+      add(list, node(path .. ".Waypoint"), ICON_PATHS.waypoint, colour, 18, true)
       add(list, node(path .. ".WorldPosition"), style("ICONS_GROUP_MEMBERS", slot) or ICON_PATHS.waypoint,
         colour, 20)
     end
@@ -464,6 +467,10 @@ local function compassMarkers()
     if types[name] ~= nil then skip[types[name]] = true end
   end
   local poisOn = filterOn("PointOfInterest")
+  local tracked = {}
+  for _, name in ipairs({ "TrackedObjective", "TrackedMainStoryObjective", "TrackedSeasonObjective" }) do
+    if types[name] ~= nil then tracked[types[name]] = true end
+  end
   for _, entry in ipairs(compass.markerIconData or {}) do
     local kind = entry.iconType
     if not skip[kind] and not (kind == types.PointOfInterest and not poisOn) then
@@ -480,7 +487,7 @@ local function compassMarkers()
         end)
       end
       local size = kind == types.PointOfInterest and 24 or 22
-      add(list, position, icon, entry.imageFGColor, size)
+      add(list, position, icon, entry.imageFGColor, size, tracked[kind] == true)
     end
   end
   return list
@@ -614,6 +621,25 @@ end
 
 -- Every source's icons, placed around the player in the rotor (so they turn with the map) and
 -- turned back so they stay upright. The mask hides those past the edge.
+-- A point in the rotor (lx, ly) moved in along its direction from the player until it is inside
+-- the minimap: within `reach` of the centre on a circle, or of each side on a square. The
+-- rotor is turned by `mapTurn`, so the shape is checked where the point shows on screen
+-- (turned as the N mark is: north (0, -1) shows at (sin a, -cos a)).
+toRim = function(lx, ly, reach, mapTurn)
+  local a = math.rad(mapTurn)
+  local ca, sa = math.cos(a), math.sin(a)
+  local sx, sy = lx * ca - ly * sa, lx * sa + ly * ca
+  local far
+  if settings.square then
+    far = math.max(math.abs(sx), math.abs(sy))
+  else
+    far = math.sqrt(sx * sx + sy * sy)
+  end
+  if far <= reach or far == 0 then return lx, ly end
+  local k = reach / far
+  return lx * k, ly * k
+end
+
 drawIcons = function(px, py, mpp, size, mapTurn)
   local used = 0
   local limit = size * 0.75
@@ -621,6 +647,10 @@ drawIcons = function(px, py, mpp, size, mapTurn)
     for _, item in ipairs(allIcons()) do
       local lx = (item.x - px) / mpp
       local ly = -(item.y - py) / mpp
+      local half = (item.size or ICON_SIZE) / 2
+      if item.edge then
+        lx, ly = toRim(lx, ly, size / 2 - half - 2, mapTurn)
+      end
       if math.abs(lx) <= limit and math.abs(ly) <= limit and used < #ui.icons then
         used = used + 1
         local icon = ui.icons[used]
@@ -630,7 +660,6 @@ drawIcons = function(px, py, mpp, size, mapTurn)
         end
         local c = item.color
         pcall(function() UiImageBus.Event.SetColor(icon.id, c or Color(1, 1, 1, 1)) end)
-        local half = (item.size or ICON_SIZE) / 2
         place(icon.id, CENTER, lx - half, ly - half, lx + half, ly + half)
         rotate(icon.id, -mapTurn)
         enable(icon.id, true)
