@@ -311,16 +311,41 @@ local function onLine(line)
   if key ~= nil and NODES[key] ~= nil then apply(key, value) end
 end
 
+-- Why the last build failed, said once in a notification (see compassReady).
+local problem = nil
+
+-- An element of the compass's canvas by name: the canvas's own search, else a search under the
+-- top element, else the top element itself (HudWindow is the canvas's top element, which a
+-- search under it never finds).
+local function element(c, top, name)
+  local found = nil
+  pcall(function() found = UiCanvasBus.Event.FindElementByName(c.canvasId, name) end)
+  if found ~= nil and found:IsValid() then return found end
+  found = findIn(top, name)
+  if found ~= nil then return found end
+  local topName = nil
+  pcall(function() topName = UiElementBus.Event.GetName(top) end)
+  if topName == name then return top end
+  return nil
+end
+
 local function build(c)
   anchors()
   local top = topOf(c.entityId)
-  local window = findIn(top, "HudWindow")
-  local imageSource = findIn(top, "PoiBg")
-  local maskSource = findIn(top, "Mask")
-  local textSource = findIn(top, "PoiName")
-  local layoutElement = findIn(top, "CompassLayoutElement")
+  local window = element(c, top, "HudWindow")
+  local imageSource = element(c, top, "PoiBg")
+  local maskSource = element(c, top, "Mask")
+  local textSource = element(c, top, "PoiName")
+  local layoutElement = element(c, top, "CompassLayoutElement")
   local draggableSource = layoutElement and findIn(layoutElement, "HudLayoutElementDraggable")
-  if window == nil or imageSource == nil or maskSource == nil then return false end
+  if window == nil then
+    -- No HudWindow: the compass's own parent holds the minimap.
+    window = top
+  end
+  if imageSource == nil or maskSource == nil then
+    problem = "no " .. (imageSource == nil and "PoiBg" or "Mask") .. " in the compass canvas"
+    return false
+  end
 
   local made = { tiles = {} }
   made.holder = image(imageSource, window)
@@ -386,11 +411,15 @@ local function compassReady(c)
     draw()
     return
   end
+  if compass == c then return end    -- built and failed for this compass: no second try
   compass = c
   ui = nil
+  problem = nil
   settings = load()
-  if not pcall(build, c) or ui == nil then
+  local ok, err = pcall(build, c)
+  if not ok or ui == nil then
     ui = nil
+    Channel.Notify("Minimap failed: " .. tostring(problem or err or "unknown"))
     return
   end
   applyShape()
@@ -422,11 +451,20 @@ local function compassReady(c)
   pcall(function() position = c.dataLayer:GetDataFromNode("Hud.LocalPlayer.Position") end)
   pcall(function() Channel.Watch(c, Minimap, PREFIX .. " ", onLine) end)
   draw()
+  -- While the minimap is new: says it was built (and whether it is hidden), so a missing map
+  -- tells a failed build, a hidden map and a hook that never ran apart.
+  local where = ""
+  if not settings.show then where = " (hidden in settings)"
+  elseif not shown() then where = " (hidden in this game mode)" end
+  Channel.Notify("Minimap ready" .. where)
 end
 
 function Minimap.CompassReady(c)
-  local ok = pcall(compassReady, c)
-  if not ok then ui = nil end
+  local ok, err = pcall(compassReady, c)
+  if not ok then
+    ui = nil
+    Channel.Notify("Minimap failed: " .. tostring(err))
+  end
 end
 
 ---------------------------------------------------------------------------------------------
