@@ -298,11 +298,15 @@ end
 -- as the compass adds capitals). An entry without keyId skips the compass's territory checks;
 -- its discoveryRadiusSq is its range.
 
+-- Grows with every change of the markers or of show/hide, for the minimap mod (MinimapList).
+local version = 0
+
 local function compassUuid(id)
   return "undying-marker-" .. id
 end
 
 local function compassRemove(id)
+  version = version + 1
   if compass == nil or not onCompass[id] then return end
   onCompass[id] = nil
   pcall(function()
@@ -311,6 +315,7 @@ local function compassRemove(id)
 end
 
 local function compassAdd(marker)
+  version = version + 1
   if compass == nil then return end
   compassRemove(marker.id)
   if not shown then return end
@@ -332,6 +337,7 @@ local function compassAdd(marker)
 end
 
 local function compassSyncAll()
+  version = version + 1
   if compass == nil then return end
   for id in pairs(onCompass) do compassRemove(id) end
   if not shown then return end
@@ -1197,6 +1203,25 @@ end
 
 function Markers.CompassReady(c)
   pcall(compassReady, c)
+end
+
+-- For the minimap mod, which runs in the compass's canvas too and so gets this same copy from
+-- RequireScript: a number that changes whenever the shown markers do, and the shown markers
+-- (none while hidden), each { x, y, name, icon (sprite path), color (Color) }.
+function Markers.MinimapVersion()
+  return version
+end
+
+function Markers.MinimapList()
+  local list = {}
+  if not shown then return list end
+  for _, marker in pairs(markers) do
+    table.insert(list, {
+      x = marker.x, y = marker.y, name = marker.name,
+      icon = iconOf(marker.icon), color = colorOf(marker.color),
+    })
+  end
+  return list
 end
 
 return Markers
