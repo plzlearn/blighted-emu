@@ -93,8 +93,8 @@ nothing saves.
   - buttons copied from the map canvas, so they press. The colour and icon choices are images
     with invisible buttons over them.
 - **The compass.** Each shown marker is a compass point of interest within 100 m (the range
-  of the game's own), in its icon and colour. The compass shows its distance and its above/below arrow, using the
-  terrain height at the marker (`GetTerritoryZPosFromWorldPos`, as the compass does for
+  of the game's own), in its icon and colour. The compass shows its distance and its
+  above/below arrow, using the terrain height at the marker (`GetTerritoryZPosFromWorldPos`, as the compass does for
   capitals). Markers are added with `CompassScreen:AddMarkerDataForDisplay`, as the
   compass adds capitals. An entry without a `keyId` skips the compass's territory checks,
   and its `discoveryRadiusSq` is its range. The Custom Markers checkbox hides them from
@@ -102,8 +102,13 @@ nothing saves.
 - **Loading at login.** The list is asked for 5 s after the compass starts, so the compass
   has the markers without the map being opened. A page with no answer in 8 s is asked
   again, up to 6 times, because the first ask may come before the sim knows the player.
-- **One instance.** The module keeps itself in a global (`UndyingMapMarkers`), so the map
-  and the compass share the markers and the show/hide state. Answers are watched through
+- **One instance.** Each canvas's script loads the module in its own environment, and a
+  global set there is not seen by the other canvas. In game, the compass's copy had the
+  markers and the map's never finished loading, because each copy put the group alert back
+  and one never saw the answer. The module now keeps itself in the standard `string` table
+  (`string.undyingMapMarkers`), the one table all environments share, so the map and the
+  compass share the markers and the show/hide state. Only the copy that sent a change shows
+  its answer. Answers are watched through
   the map's data layer and each compass's. An answer seen twice is handled once, by its
   serial.
 - **Positions.** Positions are world metres of the main map. A marker outside the shown map's

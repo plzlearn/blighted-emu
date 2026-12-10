@@ -29,11 +29,15 @@
 -- COMPASS_RANGE metres, in its icon and colour, with the compass's own distance. The list is
 -- asked for when the compass starts, so the compass has the markers without opening the map.
 --
--- One instance for the map and the compass: the module keeps itself in a global, so a second
--- load (another canvas) gets the same markers and the same show/hide state.
-if UndyingMapMarkers ~= nil then return UndyingMapMarkers end
+-- One instance for the map and the compass. Each canvas's script loads the module in its own
+-- environment, and a global set there stays there (in game the compass's copy had the markers
+-- and the map's never finished loading: two copies both put the group alert back, so one never
+-- saw the answer). The standard `string` table is the one table every environment shares, so
+-- the module keeps itself there: a second load gets the same markers and show/hide state.
+local sharedOk, shared = pcall(function() return string.undyingMapMarkers end)
+if sharedOk and shared ~= nil then return shared end
 local Markers = {}
-UndyingMapMarkers = Markers
+pcall(function() string.undyingMapMarkers = Markers end)
 
 local ANSWER_PATH = "Chat.GroupAlertMessage"
 local ANSWER_PREFIX = "[Marker]"
@@ -996,6 +1000,8 @@ local function onAnswer(text)
       compassSyncAll()
     end
   else
+    -- Only the copy that asked says the answer (were there ever two, it is said once).
+    local asked = waiting
     waiting = false
     if ok == "1" then
       local id = tonumber(a)
@@ -1014,7 +1020,7 @@ local function onAnswer(text)
         end
       end
     end
-    notify(said)
+    if asked then notify(said) end
   end
   setToggleText()
 end
