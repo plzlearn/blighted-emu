@@ -49,7 +49,7 @@ local PLAYER_SPRITE = "lyshineui/images/map/icon/player.dds"
 local ARROW_SIZE = 24
 local BORDER = 3
 local MARGIN_LEFT = 40              -- the default place: middle left
-local ICON_POOL = 48                -- icon images on the map
+local ICON_POOL = 64                -- icon images on the map
 local ICON_SIZE = 20
 -- The heading's sign on screen (Hud.LocalPlayer.PlayerHeading, radians; the compass uses
 -- -heading). Flip here should the arrow or map turn the wrong way.
@@ -267,6 +267,28 @@ local function shown()
   return not inMode
 end
 
+-- Where `id` is: its offsets, local position and viewport position, for the trace.
+local function where(id)
+  local text = ""
+  pcall(function()
+    local o = UiTransform2dBus.Event.GetOffsets(id)
+    text = string.format("offsets %.0f,%.0f,%.0f,%.0f", o.left, o.top, o.right, o.bottom)
+  end)
+  pcall(function()
+    local p = UiTransformBus.Event.GetLocalPosition(id)
+    text = text .. string.format(" local %.0f,%.0f", p.x, p.y)
+  end)
+  pcall(function()
+    local p = UiTransformBus.Event.GetViewportPosition(id)
+    text = text .. string.format(" viewport %.0f,%.0f", p.x, p.y)
+  end)
+  pcall(function()
+    text = text .. " on " .. tostring(UiElementBus.Event.IsEnabled(id))
+  end)
+  return text
+end
+
+local placeDefault          -- below
 local function applyLayout()
   if ui == nil then return end
   -- x and y are the local position the HUD editor saved (its drag end reads it); with none
@@ -287,12 +309,34 @@ local function applyLayout()
   if any then
     pcall(function() compass.ScriptedEntityTweener:Set(ui.holder, t) end)
   end
+  trace("layout: x " .. tostring(x) .. ", y " .. tostring(y) .. ", scale " .. tostring(scale)
+    .. " -> " .. where(ui.holder))
+  -- A saved place off the screen (one saved while the minimap was anchored elsewhere) would
+  -- hide it for good: its centre must be on the screen, else the default place stands.
+  if any then
+    local off = false
+    pcall(function()
+      local p = UiTransformBus.Event.GetViewportPosition(ui.holder)
+      local centre = UiTransformBus.Event.GetViewportPosition(topOf(ui.holder))
+      off = p.x < 0 or p.y < 0 or p.x > centre.x * 2 or p.y > centre.y * 2
+    end)
+    if off then
+      pcall(function() compass.ScriptedEntityTweener:Set(ui.holder, { x = 0, y = 0 }) end)
+      placeDefault()
+      trace("saved place off screen; default place: " .. where(ui.holder))
+    end
+  end
+end
+
+placeDefault = function()
+  local size = settings.size
+  place(ui.holder, MIDDLE_LEFT, MARGIN_LEFT, -size / 2, MARGIN_LEFT + size, size / 2)
 end
 
 local function applyShape()
   if ui == nil then return end
   local size = settings.size
-  place(ui.holder, MIDDLE_LEFT, MARGIN_LEFT, -size / 2, MARGIN_LEFT + size, size / 2)
+  placeDefault()
   local shape = settings.square and SQUARE_SPRITE or CIRCLE_SPRITE
   sprite(ui.border, shape)
   sprite(ui.mask, shape)
@@ -318,15 +362,263 @@ local function customMarkers()
   return ok and list or {}
 end
 
-local SOURCES = { customMarkers }
+-- The map's other icons. Each source reads what the world map reads (minimap-map-icons notes:
+-- the map's layers use data-layer paths, MapComponentBus getters and broadcast buses, all
+-- reachable from this canvas), and follows the map's Filters pane where the map does
+-- (Hud.LocalPlayer.Options.Map.ShouldShowFilter.<X>).
+local ICON_PATHS = {
+  waypoint = "LyShineUI/Images/Map/Icon/waypoint.dds",
+  death = "LyShineUI/Images/Map/Icon/lastDeathPosition.dds",
+  respawn = "LyShineUI/Images/Map/Icon/respawnPoint.dds",
+  shrine = "lyShineui/images/map/icon/pois/sprit_shrine_bg.dds",
+  owg = "LyShineUI/Images/OldWorldGuilds/MissionIcon.dds",
+}
+local HOME_TYPES = { Private = true, Camp = true, PermanentCamp = true }
+
+local function node(path)
+  local value = nil
+  pcall(function() value = compass.dataLayer:GetDataFromNode(path) end)
+  return value
+end
+
+-- x, y of a world position the map would show (it hides x or y <= 1).
+local function xy(position)
+  local x, y = nil, nil
+  pcall(function() x, y = position.x, position.y end)
+  if type(x) ~= "number" or type(y) ~= "number" or x <= 1 or y <= 1 then return nil end
+  return x, y
+end
+
+local function filterOn(id)
+  return node("Hud.LocalPlayer.Options.Map.ShouldShowFilter." .. id) ~= false
+end
+
+local function add(list, position, icon, colour, size)
+  local x, y = xy(position)
+  if x == nil or icon == nil or icon == "" then return end
+  table.insert(list, { x = x, y = y, icon = icon, color = colour, size = size })
+end
+
+local function style(name, index)
+  local value = nil
+  pcall(function()
+    value = compass.UIStyle[name]
+    if index ~= nil then value = value[index] end
+  end)
+  return value
+end
+
+-- A C++ list (1-based, with #) or a Lua array, as a Lua array.
+local function items(list)
+  local out = {}
+  pcall(function()
+    for at = 1, #list do table.insert(out, list[at]) end
+  end)
+  return out
+end
+
+-- Waypoints, the group, camps and houses, the death marker, attacks and guild turn-ins: the
+-- data-layer paths the map's PositionalIcons watch.
+local function playerMarkers()
+  local list = {}
+  local base = "Hud.LocalPlayer."
+  add(list, node(base .. "DeathPosition"), ICON_PATHS.death, nil, 20)
+  add(list, node(base .. "Guild.LastBuildableAttacked.Position"), ICON_PATHS.death,
+    style("COLOR_RED"), 20)
+  if node(base .. "OWGMissionTurnIn.Visible") then
+    add(list, node(base .. "OWGMissionTurnIn.Position"), ICON_PATHS.owg, nil, 20)
+  end
+  local homes = tonumber(node(base .. "HomePoints.Count")) or 0
+  for at = 0, homes do
+    local path = base .. "HomePoints." .. at
+    if HOME_TYPES[node(path .. ".Type") or ""] then
+      add(list, node(path .. ".Position"), ICON_PATHS.respawn, nil, 20)
+    end
+  end
+  add(list, node(base .. "WaypointPosition"), ICON_PATHS.waypoint, style("COLOR_GROUP_MEMBERS", 1), 22)
+  -- Group members last, so they draw on top. The list holds the player too.
+  local me = node(base .. "PlayerName")
+  local members = tonumber(node(base .. "Group.MaxMembers")) or 5
+  for at = 0, members do
+    local path = base .. "Group.Members." .. at
+    local name = node(path .. ".CharacterName")
+    local slot = at > 0 and at or 1
+    local colour = style("COLOR_GROUP_MEMBERS", slot)
+    if type(name) == "string" and name ~= "" and name ~= me then
+      add(list, node(path .. ".Waypoint"), ICON_PATHS.waypoint, colour, 18)
+      add(list, node(path .. ".WorldPosition"), style("ICONS_GROUP_MEMBERS", slot) or ICON_PATHS.waypoint,
+        colour, 20)
+    end
+  end
+  return list
+end
+
+-- What the compass keeps for every marker added to it, in range or not: tracked quests, quest
+-- givers, discovered points of interest and tracked entities. Its waypoint, camp and group
+-- entries have no position (playerMarkers covers them).
+local function compassMarkers()
+  local list = {}
+  local types = compass.iconTypes or {}
+  local skip = {}
+  for _, name in ipairs({ "Waypoint", "Respawn", "GroupWaypoint", "Death" }) do
+    if types[name] ~= nil then skip[types[name]] = true end
+  end
+  local poisOn = filterOn("PointOfInterest")
+  for _, entry in ipairs(compass.markerIconData or {}) do
+    local kind = entry.iconType
+    if not skip[kind] and not (kind == types.PointOfInterest and not poisOn) then
+      local icon = entry.imageFGPath
+      if kind == types.PointOfInterest and not entry.isDiscovered and entry.isCharted
+        and entry.unchartedFGPath ~= nil and entry.unchartedFGPath ~= "" then
+        icon = entry.unchartedFGPath
+      end
+      local position = entry.position
+      if entry.entityId ~= nil then
+        pcall(function()
+          position = Vector3(TransformBus.Event.GetWorldX(entry.entityId),
+            TransformBus.Event.GetWorldY(entry.entityId), 0)
+        end)
+      end
+      local size = kind == types.PointOfInterest and 24 or 22
+      add(list, position, icon, entry.imageFGColor, size)
+    end
+  end
+  return list
+end
+
+-- Shrines, settlements, outposts and forts: fixed for the session, read until the game has them
+-- (Hud.LocalPlayer.LandmarkDataReady comes after login).
+local landmarks = nil
+local landmarksTried = -100
+local function readLandmarks(now)
+  if landmarks ~= nil and #landmarks.all > 0 then return landmarks end
+  if now - landmarksTried < 10 then return landmarks end
+  landmarksTried = now
+  local found = { shrines = {}, settlements = {}, forts = {}, all = {} }
+  pcall(function()
+    for _, id in ipairs(items(MapComponentBus.Broadcast.GetFastTravelPointPOIIds())) do
+      local position, icon = nil, nil
+      pcall(function()
+        position = MapComponentBus.Broadcast.GetFirstLandmarkByType(id,
+          eTerritoryLandmarkType_FastTravelPoint).worldPosition
+      end)
+      pcall(function() icon = TerritoryDefinitionsDataManagerBus.Broadcast.GetTerritoryDefinition(id).mapIcon end)
+      if icon == nil or icon == "" then icon = ICON_PATHS.shrine end
+      add(found.shrines, position, icon, nil, 22)
+    end
+  end)
+  local function capitals(getter, into)
+    pcall(function()
+      for _, capital in ipairs(items(MapComponentBus.Broadcast[getter]())) do
+        add(into, capital.capitalPosition, capital.compassIconPath, nil, 28)
+      end
+    end)
+  end
+  capitals("GetSettlements", found.settlements)
+  capitals("GetOutposts", found.settlements)
+  capitals("GetClaims", found.forts)
+  for _, group in ipairs({ found.shrines, found.settlements, found.forts }) do
+    for _, item in ipairs(group) do table.insert(found.all, item) end
+  end
+  trace("landmarks: " .. #found.shrines .. " shrines, " .. #found.settlements .. " settlements, "
+    .. #found.forts .. " forts")
+  landmarks = found
+  return landmarks
+end
+
+local function landmarkMarkers(now)
+  local list = {}
+  local found = readLandmarks(now)
+  if found == nil then return list end
+  local function take(group, filter)
+    if not filterOn(filter) then return end
+    for _, item in ipairs(group) do table.insert(list, item) end
+  end
+  take(found.settlements, "Settlements")
+  take(found.forts, "Forts")
+  take(found.shrines, "FastTravel")
+  return list
+end
+
+-- World bosses and events: GlobalMapDataManagerNotificationBus, which re-sends everything on
+-- RequestGlobalMapData (the map's GlobalMapEntitiesLayer does the same).
+local bosses = {}
+local bossHandler = nil
+local bossBus = nil
+local encounters = nil
+
+local function bossIcon(data)
+  if encounters == nil then
+    local ok, m = pcall(RequireScript, "LyShineUI._Common.EncounterDataHandler")
+    encounters = ok and m or false
+  end
+  if not encounters then return nil end
+  local icon = nil
+  pcall(function()
+    local definition = TerritoryDefinitionsDataManagerBus.Broadcast.GetTerritoryDefinition(data.territoryId)
+    icon = encounters:GetRecommendedIcons(data.spawnerTag, definition)
+  end)
+  return icon
+end
+
+local function setBoss(id, data)
+  local x, y = xy(data and data.worldPosition)
+  if x == nil then return end
+  bosses[tostring(id)] = { x = x, y = y, icon = bossIcon(data), size = 26 }
+end
+
+local function connectBosses()
+  if bossBus ~= nil then return end
+  bossHandler = {
+    OnGlobalMapDataAdded = function(_, id, data) pcall(setBoss, id, data) end,
+    OnGlobalMapDataUpdated = function(_, id, data) pcall(setBoss, id, data) end,
+    OnGlobalMapDataRemoved = function(_, id) bosses[tostring(id)] = nil end,
+    OnGlobalMapDataCleared = function() bosses = {} end,
+  }
+  local ok = pcall(function()
+    bossBus = GlobalMapDataManagerNotificationBus.Connect(bossHandler)
+    GlobalMapDataManagerRequestBus.Broadcast.RequestGlobalMapData()
+  end)
+  trace("world bosses bus: " .. (ok and "connected" or "failed"))
+end
+
+local function bossMarkers()
+  local list = {}
+  for _, item in pairs(bosses) do
+    if item.icon ~= nil and item.icon ~= "" then table.insert(list, item) end
+  end
+  return list
+end
+
+-- Drawn in this order: later ones on top.
+local SOURCES = { landmarkMarkers, compassMarkers, bossMarkers, customMarkers, playerMarkers }
+local REFRESH = 0.5           -- seconds between reading the sources again
+local items_ = {}
+local readAt = -100
+
+local function allIcons()
+  local now = 0
+  pcall(function() now = os.clock() end)
+  if now - readAt < REFRESH then return items_ end
+  readAt = now
+  local list = {}
+  for _, source in ipairs(SOURCES) do
+    local ok, got = pcall(source, now)
+    if ok and type(got) == "table" then
+      for _, item in ipairs(got) do table.insert(list, item) end
+    end
+  end
+  items_ = list
+  return items_
+end
 
 -- Every source's icons, placed around the player in the rotor (so they turn with the map) and
 -- turned back so they stay upright. The mask hides those past the edge.
 drawIcons = function(px, py, mpp, size, mapTurn)
   local used = 0
   local limit = size * 0.75
-  for _, source in ipairs(SOURCES) do
-    for _, item in ipairs(source()) do
+  do
+    for _, item in ipairs(allIcons()) do
       local lx = (item.x - px) / mpp
       local ly = -(item.y - py) / mpp
       if math.abs(lx) <= limit and math.abs(ly) <= limit and used < #ui.icons then
@@ -433,6 +725,7 @@ local function apply(key, value)
   local parsed = parse(key, value)
   if parsed == nil then return end
   settings[key] = parsed
+  trace("set " .. key .. " " .. tostring(parsed))
   if key == "square" or key == "size" then
     applyShape()
     -- Setting the size sets the offsets, which moved the minimap back to its default place.
@@ -602,6 +895,7 @@ local function compassReady(c)
   end)
   pcall(function() position = c.dataLayer:GetDataFromNode("Hud.LocalPlayer.Position") end)
   pcall(function() Channel.Watch(c, Minimap, PREFIX .. " ", onLine) end)
+  pcall(connectBosses)
   draw()
   -- While the minimap is new: says it was built (and whether it is hidden), so a missing map
   -- tells a failed build, a hidden map and a hook that never ran apart.
@@ -613,6 +907,11 @@ local function compassReady(c)
   trace("up from holder: " .. describeUp(ui.holder))
   trace("up from a tile: " .. describeUp(ui.tiles[1].id))
   trace("up from the compass: " .. describeUp(c.entityId))
+  for _, seconds in ipairs({ 5, 30 }) do
+    Channel.Later({}, seconds, function()
+      if ui ~= nil then trace("after " .. seconds .. " s: " .. where(ui.holder)) end
+    end)
+  end
 end
 
 function Minimap.CompassReady(c)
