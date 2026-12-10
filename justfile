@@ -142,3 +142,24 @@ realm-data *args:
 # Decode every capture ledger under local-data/captures (unpack the capture archives there first).
 capture-check:
     find -L local-data/captures -name ledger.bin -print0 | xargs -0 cargo run -p content-tool -- capture-check
+
+client_patch_tool := "cargo run -q --release -p nw-client-patch --features builder --bin undying-client-patch --"
+client_mods_config := "local-data/client-patch/mods.toml"
+
+# List the client mods (client-patches/<mod>/) and which are enabled.
+client-mods:
+    {{client_patch_tool}} mods list client-patches {{client_mods_config}}
+
+# Enable a client mod for the next `just client-mods-build`.
+client-mod-enable id:
+    {{client_patch_tool}} mods enable client-patches {{client_mods_config}} {{id}}
+
+# Disable a client mod for the next `just client-mods-build`.
+client-mod-disable id:
+    {{client_patch_tool}} mods disable client-patches {{client_mods_config}} {{id}}
+
+# Build the served client patch bundle from every enabled mod, each generator run against your
+# own install (docs/client-patch.md, "Client mods"). Needs luac5.1 and python3 (WSL); set
+# NW_GAME_DIR first, or pass assets=.
+client-mods-build key="local-data/client-patch/test.key" out="local-data/client-patch/bundle.json" assets="${NW_GAME_DIR}/assets":
+    {{client_patch_tool}} mods build client-patches {{client_mods_config}} "{{assets}}" {{key}} {{out}}

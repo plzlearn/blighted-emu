@@ -4,34 +4,31 @@ Three saved builds per weapon, switched and renamed in the mastery tree window. 
 `bins/sim/src/world/presets.rs` and `bins/sim/src/world/progression.rs`; the names are stored in
 `character_mastery_preset_name` (migration 0057).
 
+This folder is a client mod (`docs/client-patch.md`, "Client mods").
+
 | File | What it is |
 | --- | --- |
+| `mod.toml` | The mod: id, title, version, the server feature it needs, and its generator. |
 | `masterypresets.lua` | The UI module, shipped to the client as `lyshineui/undying/masterypresets.luac`. |
-| `make_presets_toml.py` | Writes the patch description (`presets.toml`) from your own client. |
+| `make_presets_toml.py` | The generator: writes the mod's part of the patch description from your own client. |
 
 The patch also changes one shipped function: `MasteryTreeWindow:UpdateRespecButton` calls the
-module first. That function is the game's code, so it is not in this repository.
-`make_presets_toml.py` reads it from your install and writes `presets.toml`. That file holds
-the game's code, so keep it in `local-data/` (git ignores that folder) and never commit it.
+module first. That function is the game's code, so it is not in this repository. At build time
+`make_presets_toml.py` reads it from a disassembly of your install and writes the mod's part to
+`local-data/client-patch/mods/mastery-presets/patch.toml`. That file holds the game's code, so
+it stays in `local-data/` (git ignores that folder) and is never committed.
 
 ## Build and serve the bundle
 
-The launcher applies the bundle that the server serves (`docs/client-patch.md`). Sealing
-compiles the module, so it needs `luac5.1`; on Windows, run these steps in WSL.
+The launcher applies the bundle that the server serves. The bundle is built from every enabled
+mod. Sealing compiles the module, so it needs `luac5.1`; on Windows, run these steps in WSL.
 
 ```sh
-cargo build --release -p nw-client-patch
-assets="/path/to/New World/assets"
-target/release/undying-client-patch lua "$assets" DataStrm-part3.pak \
-  lyshineui/skills/masterytreewindow.luac > local-data/client-patch/masterytreewindow.txt
-python3 client-patches/mastery-presets/make_presets_toml.py \
-  local-data/client-patch/masterytreewindow.txt local-data/client-patch/presets.toml 1
-target/release/undying-client-patch seal local-data/client-patch/presets.toml "$assets" \
-  local-data/client-patch/test.key local-data/client-patch/bundle.json
+just client-mod-enable mastery-presets
+NW_GAME_DIR="/path/to/New World" just client-mods-build
 ```
 
-Raise the serial (the last argument of `make_presets_toml.py`) for each bundle you serve, so
-the launcher applies the new one.
+Each build gives the bundle a higher serial, so the launcher applies the new one.
 
 ## How the module works
 

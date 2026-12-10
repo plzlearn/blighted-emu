@@ -1,0 +1,15 @@
+# The weapon mastery presets mod (README.md here; docs/client-patch.md, "Client mods").
+id = "mastery-presets"
+title = "Weapon mastery presets"
+version = "1.0.0"
+description = "Three saved builds per weapon, switched and renamed in the mastery tree window."
+server_feature = "mastery presets in the sim (bins/sim/src/world/presets.rs, migration 0057)"
+
+# The part of the description that edits the shipped UpdateRespecButton holds the game's code,
+# so make_presets_toml.py writes it from your own client at build time.
+[generator]
+script = "make_presets_toml.py"
+
+[[generator.listing]]
+pak = "DataStrm-part3.pak"
+entry = "lyshineui/skills/masterytreewindow.luac"

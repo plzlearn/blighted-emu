@@ -8,12 +8,16 @@
 //! undying-client-patch diff <assets-dir> <pak> <entry>
 //! undying-client-patch find <assets-dir> <entry-path-text>
 //! undying-client-patch loc <assets-dir> <pak> <loc-entry> <key-or-text>
+//! undying-client-patch mods list <mods-dir> <mods-config>
+//! undying-client-patch mods enable|disable <mods-dir> <mods-config> <mod-id>
+//! undying-client-patch mods build <mods-dir> <mods-config> <assets-dir> <key-file> <bundle-out>
 //! ```
 //!
 //! `seal` reads the description, checks every edit against the real files in `<assets-dir>` (the
 //! game's `assets` folder, only read), signs the result and writes the bundle the server serves
 //! from `[launcher] client_patch`. `diff` shows what an applied bundle changed in one entry, by
-//! comparing `<pak>` with `undying-patch.pak` in the same folder.
+//! comparing `<pak>` with `undying-patch.pak` in the same folder. `mods build` makes the bundle
+//! from every enabled mod (`client-patches/<mod>/`, docs/client-patch.md "Client mods").
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -21,7 +25,8 @@ use std::process::ExitCode;
 use nw_client_patch::builder::{
     build_in, diff_entry, keygen, parse_description, public_key_of, read_entry, read_key,
 };
-use nw_client_patch::{PATCH_PAK_NAME, open_bundle, seal};
+use nw_client_patch::mods;
+use nw_client_patch::{Manifest, PATCH_PAK_NAME, open_bundle, seal};
 
 const USAGE: &str = "usage:
   undying-client-patch keygen <key-file>
@@ -34,21 +39,17 @@ const USAGE: &str = "usage:
   undying-client-patch lua <assets-dir> <pak> <script.luac>
   undying-client-patch canvas <assets-dir> <pak> <canvas.dynamicuicanvas>
   undying-client-patch catalog <assets-dir> <path> [+<new-path>...]
+  undying-client-patch mods list <mods-dir> <mods-config>
+  undying-client-patch mods enable|disable <mods-dir> <mods-config> <mod-id>
+  undying-client-patch mods build <mods-dir> <mods-config> <assets-dir> <key-file> <bundle-out>
 
 catalog: looks paths up as the game does (path map, then record); +<new-path> first adds that
 path to a copy of the catalog (as the launcher does for a bundle's new files) and checks that
-every listed asset is still found.";
+every listed asset is still found.
 
-/// Prints every function of a script with its path (`main/3/1`), for `lua_function` edits.
-fn print_protos(path: &str, proto: &nw_client_patch::lua::Proto) {
-    println!("== function {path}");
-    for line in nw_client_patch::lua::disassemble(proto) {
-        println!("    {line}");
-    }
-    for (at, child) in proto.protos.iter().enumerate() {
-        print_protos(&format!("{path}/{at}"), child);
-    }
-}
+mods build: runs each enabled mod's generator against <assets-dir>, refuses mods that change the
+same thing, merges them into <mods-config folder>/bundle.toml and seals one bundle whose serial
+is above the one in <bundle-out>.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -73,7 +74,7 @@ fn main() -> ExitCode {
         ["lua", assets, pak, entry] => read_entry(Path::new(assets), pak, entry)
             .map_err(|e| e.to_string())
             .and_then(|bytes| nw_client_patch::lua::parse(&bytes).map_err(|e| e.to_string()))
-            .map(|script| print_protos("main", &script.main)),
+            .map(|script| print!("{}", mods::listing(&script))),
         ["canvas", assets, pak, entry] => read_entry(Path::new(assets), pak, entry)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
@@ -101,6 +102,20 @@ fn main() -> ExitCode {
                 Ok(())
             }),
         ["catalog", assets, paths @ ..] if !paths.is_empty() => catalog(Path::new(assets), paths),
+        ["mods", "list", dir, config] => mods_list(Path::new(dir), Path::new(config)),
+        ["mods", "enable", dir, config, id] => {
+            mods_switch(Path::new(dir), Path::new(config), id, true)
+        }
+        ["mods", "disable", dir, config, id] => {
+            mods_switch(Path::new(dir), Path::new(config), id, false)
+        }
+        ["mods", "build", dir, config, assets, key, out] => mods_build(
+            Path::new(dir),
+            Path::new(config),
+            Path::new(assets),
+            Path::new(key),
+            Path::new(out),
+        ),
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -118,15 +133,20 @@ fn seal_bundle(description: &Path, assets: &Path, key: &Path, out: &Path) -> Res
     let base_dir = description.parent().unwrap_or(Path::new("."));
     let description = parse_description(&text).map_err(|e| e.to_string())?;
     let (manifest, notes) = build_in(&description, assets, base_dir).map_err(|e| e.to_string())?;
+    for note in notes {
+        println!("{note}");
+    }
+    seal_and_write(&manifest, key, out)
+}
+
+/// Signs `manifest`, proves the bundle opens with the key's public half and writes it.
+fn seal_and_write(manifest: &Manifest, key: &Path, out: &Path) -> Result<(), String> {
     let pkcs8 = read_key(key).map_err(|e| e.to_string())?;
-    let bundle = seal(&manifest, &pkcs8).map_err(|e| e.to_string())?;
+    let bundle = seal(manifest, &pkcs8).map_err(|e| e.to_string())?;
     // Prove the bundle opens with the key's public half before it is written.
     let public = public_key_of(&pkcs8)?;
     open_bundle(&bundle, &public).map_err(|e| format!("the sealed bundle does not open: {e}"))?;
     std::fs::write(out, &bundle).map_err(|e| format!("{}: {e}", out.display()))?;
-    for note in notes {
-        println!("{note}");
-    }
     println!(
         "bundle {} (serial {}, {} file(s), {} bytes) -> {}",
         manifest.title,
@@ -136,6 +156,120 @@ fn seal_bundle(description: &Path, assets: &Path, key: &Path, out: &Path) -> Res
         out.display()
     );
     Ok(())
+}
+
+fn mods_list(dir: &Path, config: &Path) -> Result<(), String> {
+    let found = mods::discover(dir)?;
+    let config = mods::read_config(config)?;
+    for id in &config.enabled {
+        if !found.iter().any(|m| &m.info.id == id) {
+            println!(
+                "[on]  {id}: not in {} (the build refuses it)",
+                dir.display()
+            );
+            println!("      run `mods disable` to drop it");
+        }
+    }
+    for module in &found {
+        let info = &module.info;
+        let on = config.enabled.contains(&info.id);
+        println!(
+            "{} {} {} - {}",
+            if on { "[on] " } else { "[off]" },
+            info.id,
+            info.version,
+            info.title
+        );
+        println!("      {}", info.description);
+        if let Some(feature) = &info.server_feature {
+            println!("      needs on the server: {feature}");
+        }
+    }
+    if found.is_empty() {
+        println!("no mods in {}", dir.display());
+    }
+    Ok(())
+}
+
+fn mods_switch(dir: &Path, config_path: &Path, id: &str, on: bool) -> Result<(), String> {
+    let found = mods::discover(dir)?;
+    let mut config = mods::read_config(config_path)?;
+    if on {
+        if !found.iter().any(|m| m.info.id == id) {
+            return Err(format!("no mod `{id}` in {}", dir.display()));
+        }
+        if !config.enabled.iter().any(|e| e == id) {
+            config.enabled.push(id.to_owned());
+        }
+    } else {
+        config.enabled.retain(|e| e != id);
+    }
+    mods::write_config(config_path, &config)?;
+    println!(
+        "{id} {} ({}); run `mods build` to make the bundle",
+        if on { "enabled" } else { "disabled" },
+        config_path.display()
+    );
+    Ok(())
+}
+
+/// The next serial: above the one already in `out` and above the current Unix time in seconds,
+/// so a deleted bundle never makes the serial go back.
+fn next_serial(out: &Path, key: &Path) -> Result<u64, String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let previous = match std::fs::read(out) {
+        Ok(bytes) => {
+            let public = public_key_of(&read_key(key).map_err(|e| e.to_string())?)?;
+            open_bundle(&bytes, &public).map_or(0, |manifest| manifest.serial)
+        }
+        Err(_) => 0,
+    };
+    Ok(previous.saturating_add(1).max(now))
+}
+
+fn mods_build(
+    dir: &Path,
+    config_path: &Path,
+    assets: &Path,
+    key: &Path,
+    out: &Path,
+) -> Result<(), String> {
+    let found = mods::discover(dir)?;
+    let config = mods::read_config(config_path)?;
+    let enabled = mods::enabled(&found, &config)?;
+    if enabled.is_empty() {
+        return Err(format!(
+            "no mod is enabled in {} (mods enable <mods-dir> <mods-config> <id>)",
+            config_path.display()
+        ));
+    }
+    let work = config_path.parent().unwrap_or(Path::new("."));
+    let mut parts = Vec::new();
+    for module in &enabled {
+        println!("mod {} {}", module.info.id, module.info.version);
+        if let Some(feature) = &module.info.server_feature {
+            println!("  needs on the server: {feature}");
+        }
+        parts.push(mods::prepare(module, assets, &work.join("mods"))?);
+    }
+    let serial = next_serial(out, key)?;
+    let title = mods::bundle_title(&enabled);
+    let (description, manifest, notes) =
+        mods::build_mods(&parts, assets, serial, &title).map_err(|e| e.to_string())?;
+    // The merged description holds the game's code, like the parts: it stays in local-data/.
+    let merged = work.join("bundle.toml");
+    let text = format!(
+        "# Made by `undying-client-patch mods build` from the enabled mods; holds shipped code,\n# so never commit it. `seal` builds the same bundle from it.\n{}",
+        toml::to_string(&description).map_err(|e| e.to_string())?
+    );
+    std::fs::write(&merged, text).map_err(|e| format!("{}: {e}", merged.display()))?;
+    for note in notes {
+        println!("{note}");
+    }
+    println!("merged description -> {}", merged.display());
+    seal_and_write(&manifest, key, out)
 }
 
 /// Every `<pak>: <entry>` of the paks in `assets` whose entry path contains `text`.
