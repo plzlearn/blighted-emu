@@ -11,7 +11,9 @@
 --   * Each saved marker is a map icon (a copy of the markers layer's IconPrototype, as the game
 --     makes its own icons) in the marker's icon and colour. Its name label shows only while the
 --     cursor is on it, so a zoomed-out map stays readable.
---   * A "Custom Markers" button (bottom centre) shows or hides all of them.
+--   * A "Custom Markers" checkbox at the end of the map's Filters pane (under its own
+--     CUSTOM MARKERS header) shows or hides all of them. Without the pane, a button at the
+--     bottom centre does.
 --   * A right-click on the map opens a small menu at the cursor: "Ping" (the game's own
 --     right-click: the waypoint there) and "Add Custom Marker" (the marker popup for that spot).
 --     On one of our markers the second is "Edit Marker" (the popup for it: name, colour, icon,
@@ -86,7 +88,8 @@ local icons = {}             -- id -> icon entity id on the map
 local iconTables = {}        -- id -> the icon's script table (positionalicon.luac)
 local shown = true           -- the Custom Markers button: icons shown
 local hovered = nil          -- the marker id whose label shows
-local toggle = nil           -- the Custom Markers button
+local toggle = nil           -- the Custom Markers button (only when the Filters pane is missing)
+local filterRow = nil        -- { header, row, checkbox, list }: our rows in the Filters pane
 local loaded = false         -- the whole list arrived
 local listing = nil          -- { page, pages, at }: the next page to ask for, and when
 local editing = nil          -- { id = nil for a new one, x, y, color, icon }
@@ -612,6 +615,9 @@ end
 -- The Custom Markers button.
 
 local function setToggleText()
+  if filterRow ~= nil and filterRow.checkbox ~= nil then
+    pcall(function() filterRow.checkbox:SetState(shown) end)
+  end
   if toggle == nil then return end
   pcall(function()
     if shown then
@@ -634,6 +640,95 @@ end
 
 local function onToggle()
   setShown(not shown)
+end
+
+-- The Filters pane (mapfilterspanel.luac): its rows are copies-to-be of FiltersListItem
+-- (filterslistitem.luac: a Checkbox with SetText, SetState and SetCallback(table, fn), and an
+-- Icon) in the FiltersList column, under group headers such as InfluenceHeaderContainer. Ours
+-- are copies of those, made in the map's own canvas so the checkbox presses, put at the end.
+local FILTER_ROW_H = 46
+local FILTER_HEADER_H = 60
+
+local function findIn(id, name)
+  local found = nil
+  pcall(function() found = UiElementBus.Event.FindDescendantByName(id, name) end)
+  if found ~= nil and found:IsValid() then return found end
+  return nil
+end
+
+-- The checkbox's callback ours, and the row's look: the copy's own script may set its own
+-- callback when it starts, so this runs again a moment later.
+local function claimFilterRow()
+  if filterRow == nil then return end
+  local id = findIn(filterRow.row, "Checkbox")
+  if id == nil then return end
+  local checkbox = map.registrar:GetEntityTable(id)
+  if checkbox == nil then return end
+  filterRow.checkbox = checkbox
+  pcall(function()
+    checkbox:SetCallback(Markers, function(_, value)
+      if type(value) == "boolean" then setShown(value) else setShown(not shown) end
+    end)
+  end)
+  pcall(function() checkbox:SetText("Custom Markers") end)
+  pcall(function() checkbox:SetState(shown) end)
+  pcall(function()
+    local row = map.registrar:GetEntityTable(filterRow.row)
+    row.filterTable = nil
+    row:SetIndent(0)
+    row:SetIndex(0)
+  end)
+end
+
+-- Our header and row last in the list (the pane may move its own rows after we add ours).
+local function keepFilterRowsLast()
+  if filterRow == nil then return end
+  pcall(function()
+    UiElementBus.Event.Reparent(filterRow.header, filterRow.list, EntityId())
+    UiElementBus.Event.Reparent(filterRow.row, filterRow.list, EntityId())
+  end)
+end
+
+local function buildFilterRow()
+  local list = UiCanvasBus.Event.FindElementByName(map.canvasId, "FiltersList")
+  local headerSource = UiCanvasBus.Event.FindElementByName(map.canvasId, "InfluenceHeaderContainer")
+  local rowSource = UiCanvasBus.Event.FindElementByName(map.canvasId, "FiltersListItem")
+  if list == nil or not list:IsValid() or headerSource == nil or not headerSource:IsValid()
+    or rowSource == nil or not rowSource:IsValid() then
+    return false
+  end
+  local header = UiCanvasBus.Event.CloneElement(map.canvasId, headerSource, list, EntityId())
+  if header == nil or not header:IsValid() then return false end
+  local row = UiCanvasBus.Event.CloneElement(map.canvasId, rowSource, list, EntityId())
+  if row == nil or not row:IsValid() then
+    pcall(function() UiElementBus.Event.DestroyElement(header) end)
+    return false
+  end
+  filterRow = { header = header, row = row, list = list }
+  enable(header, true)
+  enable(row, true)
+  pcall(function()
+    local text = findIn(header, "InfluenceHeaderText")
+    if text ~= nil then UiTextBus.Event.SetText(text, "Custom Markers") end
+  end)
+  pcall(function() UiLayoutCellBus.Event.SetTargetHeight(header, FILTER_HEADER_H) end)
+  pcall(function() UiLayoutCellBus.Event.SetTargetHeight(row, FILTER_ROW_H) end)
+  pcall(function()
+    local icon = findIn(row, "Icon")
+    if icon ~= nil then
+      UiImageBus.Event.SetSpritePathname(icon, ICONS[1].path)
+      UiImageBus.Event.SetAlpha(icon, 1)
+    end
+  end)
+  -- Room for the two in the list, when its height is set rather than fitted.
+  pcall(function()
+    local offsets = UiTransform2dBus.Event.GetOffsets(list)
+    offsets.bottom = offsets.bottom + FILTER_HEADER_H + FILTER_ROW_H
+    UiTransform2dBus.Event.SetOffsets(list, offsets)
+  end)
+  claimFilterRow()
+  later({}, 0.3, claimFilterRow)
+  return true
 end
 
 ---------------------------------------------------------------------------------------------
@@ -742,9 +837,13 @@ local function build()
   buttonSource = findButtonSource()
   if buttonSource == nil then return false end
   root = topOf(map.entityId)
-  -- The Custom Markers button: bottom centre of the map screen.
-  toggle = cloneButton(root, UiAnchors(0.5, 1, 0.5, 1), -160, -110, 320, 46, "Custom Markers", onToggle)
-  pcall(function() toggle:SetTooltip("Show or hide your custom map markers") end)
+  -- The Custom Markers checkbox in the Filters pane; a button at the bottom centre without it.
+  local rowOk, rowMade = pcall(buildFilterRow)
+  if not rowOk or not rowMade then
+    filterRow = nil
+    toggle = cloneButton(root, UiAnchors(0.5, 1, 0.5, 1), -160, -110, 320, 46, "Custom Markers", onToggle)
+    pcall(function() toggle:SetTooltip("Show or hide your custom map markers") end)
+  end
   local ok, made = pcall(buildPopup)
   if ok then popup = made end
   local menuOk, menuMade = pcall(buildMenu)
@@ -865,6 +964,7 @@ local function setVisible(m, visible)
     listing = { page = 1 }
     send("!marker list 1")
   end
+  keepFilterRowsLast()
   setToggleText()
   if startHover ~= nil then startHover() end
 end
