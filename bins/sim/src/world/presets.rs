@@ -217,7 +217,7 @@ impl SimWorld {
     }
 
     /// Sends `line` to `connection` on the group alert channel: the chat window never shows it.
-    fn answer_hidden(&mut self, connection: &ConnectionRef, line: String) {
+    pub(super) fn answer_hidden(&mut self, connection: &ConnectionRef, line: String) {
         self.send_chat_lines(
             connection,
             ChatPush::Batch(vec![ChatMessage::system(ChatChannel::GroupAlert, line)]),
