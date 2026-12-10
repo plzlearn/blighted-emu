@@ -601,6 +601,7 @@ title = "Weapon mastery presets"
 version = "1.0.0"                 # the mod's own version, shown in the bundle title
 description = "Three saved builds per weapon, switched in the mastery tree window."
 server_feature = "mastery presets in the sim (migration 0057)"   # optional; shown, not checked
+shared = ["hidden-channel"]       # optional; shared Lua it uses (below)
 
 # Either a committed part ...
 # patch = "patch.toml"
@@ -623,6 +624,24 @@ disassembled as `undying-client-patch lua` prints it: `== function main/29`, the
 instruction per line. The part and the listings go to `local-data/client-patch/mods/<id>/`.
 They hold the game's code, so they never leave `local-data/` (`scripts/no-game-data.sh` fails CI
 on anything tracked there). Only our own Lua, generators and mod metadata are committed.
+
+### Shared Lua
+
+Lua that several mods use lives once in `client-patches/shared/<name>.lua`. That folder is
+no mod (it has no `mod.toml`). A mod lists what it uses in `shared`, and the build adds each
+as a `[[new_file]]` at `lyshineui/undying/shared/<name without ->.luac`:
+`RequireScript("LyShineUI.Undying.Shared.HiddenChannel")` loads `hidden-channel.lua`. Two
+mods using the same shared file get one copy in the bundle and no conflict.
+
+Each canvas's script still loads its own copy of a module, so a shared file shares code, not
+state: two mods (or two canvases of one mod) never see each other's variables.
+
+- `hidden-channel.lua`: talking to the sim. `Send("!word ...")` sends a line through the chat
+  system, which the sim takes and never shows. `Watch(element, owner, "[Word] ", onLine,
+  restoreDelay)` reads the answers the sim puts on `Chat.GroupAlertMessage`, then puts the
+  group alert back as it was (at once, or after `restoreDelay(line)` seconds, so another
+  copy of the same mod still sees the line). Lines of other mods are left alone. Also
+  `Notify(text)` and `Later(owner, seconds, fn)`, the game's timer.
 
 ### Enable, disable and build
 
@@ -657,7 +676,7 @@ edge-http reads the bundle on each request, so the next launcher start gets it.
 
 The build stops and lists every conflict when two enabled mods:
 
-- add the same new path (a `[[new_file]]` or a `copy_to`);
+- add the same new path (a `[[new_file]]` or a `copy_to`), except the same shared file;
 - edit the same Lua function of one entry, or a function and one inside it (`main/29` and
   `main/29/1`);
 - edit the same localization key of one entry;
@@ -672,7 +691,8 @@ applied in config order. Disable one of the mods, or move the shared change into
 1. Make `client-patches/<id>/` with a `mod.toml` and a `README.md`.
 2. Put our own modules there as `.lua`. Ship each one as a `[[new_file]]` under
    `lyshineui/undying/` (`RequireScript("LyShineUI.Undying.Name")` loads
-   `lyshineui/undying/name.luac`).
+   `lyshineui/undying/name.luac`). To talk to the sim, list `shared = ["hidden-channel"]`
+   and use it rather than writing the channel again.
 3. If the mod changes shipped code (a `lua_function` edit keeps most of a shipped function),
    write a generator that builds the part from the listings. `make_presets_toml.py` is the
    example. Check that the shipped code still looks as expected, and fail on another client

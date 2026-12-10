@@ -41,6 +41,8 @@ Each build gives the bundle a higher serial, so the launcher applies the new one
 - **Talking to the sim.** The module sends `!preset ...` lines through the chat system. The
   sim answers on the group alert channel, which the chat window never shows. The module reads
   the answer from `Chat.GroupAlertMessage` in the data layer, then puts back what was there.
+  This is the shared `client-patches/shared/hidden-channel.lua` (docs/client-patch.md,
+  "Shared Lua").
 - **Building from the game's parts.** The module builds everything by copying elements from
   canvases that are already loaded:
   - the respec button, for Apply and the pencil

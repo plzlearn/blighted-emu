@@ -4,6 +4,8 @@ title = "Map markers"
 version = "0.2.0"
 description = "Named markers on the world map and the compass, in 8 colours and 10 icons, saved on the server."
 server_feature = "map markers in the sim (bins/sim/src/world/map_markers.rs, migration 0058)"
+# Talks to the sim through client-patches/shared/hidden-channel.lua.
+shared = ["hidden-channel"]
 
 # The part that hooks MagicMap:SetIsVisible and MapRightClick, and the compass's
 # CacheAnimations, holds the game's code, so make_markers_toml.py writes it from your own
