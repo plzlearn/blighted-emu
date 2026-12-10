@@ -681,7 +681,10 @@ local function draw()
       local key = level .. ":" .. tx .. ":" .. ty
       if tile.key ~= key then
         tile.key = key
-        local path = string.format("%s/map_L%d_Y%03d_X%03d.png", WORLD_FOLDER, level, ty, tx)
+        -- Lower-case: the same file (the paks ignore case), but not the world map's path, so
+        -- not the world map's copy of the image. Sharing it broke the world map: its tiles
+        -- went blank zoomed in near the player and its zoom drifted off the cursor.
+        local path = string.lower(string.format("%s/map_L%d_Y%03d_X%03d.png", WORLD_FOLDER, level, ty, tx))
         local exists = false
         pcall(function() exists = UiImageBus.Event.SetSpritePathnameIfExists(tile.id, path) end)
         tile.exists = exists and true or false
