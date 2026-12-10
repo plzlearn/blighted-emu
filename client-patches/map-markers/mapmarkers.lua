@@ -614,10 +614,25 @@ end
 ---------------------------------------------------------------------------------------------
 -- The Custom Markers button.
 
+-- The row's icon as the pane's own rows show theirs: full when on, faded to half when off
+-- (filterslistitem.luac UpdateIconOpacity, given the state; isEnabled is what lets it fade in).
+local function setFilterIcon()
+  if filterRow == nil then return end
+  local ok = pcall(function()
+    local row = map.registrar:GetEntityTable(filterRow.row)
+    row.isEnabled = true
+    row:UpdateIconOpacity(shown)
+  end)
+  if not ok and filterRow.icon ~= nil then
+    pcall(function() UiFaderBus.Event.SetFadeValue(filterRow.icon, shown and 1 or 0.5) end)
+  end
+end
+
 local function setToggleText()
   if filterRow ~= nil and filterRow.checkbox ~= nil then
     pcall(function() filterRow.checkbox:SetState(shown) end)
   end
+  setFilterIcon()
   if toggle == nil then return end
   pcall(function()
     if shown then
@@ -678,6 +693,7 @@ local function claimFilterRow()
     row:SetIndent(0)
     row:SetIndex(0)
   end)
+  setFilterIcon()
 end
 
 -- Our header and row last in the list (the pane may move its own rows after we add ours).
@@ -718,6 +734,7 @@ local function buildFilterRow()
     if icon ~= nil then
       UiImageBus.Event.SetSpritePathname(icon, ICONS[1].path)
       UiImageBus.Event.SetAlpha(icon, 1)
+      filterRow.icon = icon
     end
   end)
   -- Room for the two in the list, when its height is set rather than fitted.
