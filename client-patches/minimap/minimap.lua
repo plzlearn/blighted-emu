@@ -221,7 +221,30 @@ local layout = nil     -- { x, y, scale } from the HUD editor
 local function clone(source, parent)
   local id = UiCanvasBus.Event.CloneElement(compass.canvasId, source, parent, EntityId())
   if id == nil or not id:IsValid() then error("clone failed") end
+  -- The sources fade in and out with the compass (PoiBg shows only near a point of
+  -- interest): a copy starts as faded as its source was.
+  pcall(function() UiFaderBus.Event.SetFadeValue(id, 1) end)
   return id
+end
+
+-- Each element from `id` up to the top: name, enabled, fade and viewport position.
+local function describeUp(id)
+  local parts = {}
+  local at = id
+  for _ = 1, 12 do
+    if at == nil then break end
+    local name, on, fade, where = "?", "?", "-", "?"
+    pcall(function() name = UiElementBus.Event.GetName(at) end)
+    pcall(function() on = tostring(UiElementBus.Event.IsEnabled(at)) end)
+    pcall(function() fade = tostring(UiFaderBus.Event.GetFadeValue(at)) end)
+    pcall(function()
+      local p = UiTransformBus.Event.GetViewportPosition(at)
+      where = string.format("%.0f,%.0f", p.x, p.y)
+    end)
+    table.insert(parts, name .. " on=" .. on .. " fade=" .. fade .. " at=" .. where)
+    at = parentOf(at)
+  end
+  return table.concat(parts, " < ")
 end
 
 -- A plain image: a copy of the compass's PoiBg, stretched, without its look.
@@ -512,6 +535,9 @@ local function compassReady(c)
   elseif not shown() then where = " (hidden in this game mode)" end
   Channel.Notify("Minimap ready" .. where)
   trace("ready" .. where)
+  trace("up from holder: " .. describeUp(ui.holder))
+  trace("up from a tile: " .. describeUp(ui.tiles[1].id))
+  trace("up from the compass: " .. describeUp(c.entityId))
 end
 
 function Minimap.CompassReady(c)
