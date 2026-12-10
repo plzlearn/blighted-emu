@@ -93,4 +93,24 @@ function Channel.Watch(element, owner, prefix, onLine, restoreDelay)
   end)
 end
 
+-- Puts `line` (a "[Word] ..." line of ours) on the channel for another canvas's copy of a mod
+-- to read through its Watch, which puts the group alert back. Should no copy read it (none is
+-- loaded: the main menu), the alert seen through `element`'s data layer is put back after
+-- `seconds` (0.2 by default), unless a newer value came meanwhile.
+function Channel.Post(element, line, seconds)
+  local before = ""
+  pcall(function()
+    local current = element.dataLayer:GetDataFromNode(Channel.PATH)
+    if type(current) == "string" and not Channel.IsHidden(current) then before = current end
+  end)
+  pcall(function() LyShineDataLayerBus.Broadcast.SetData(Channel.PATH, line) end)
+  Channel.Later({}, seconds or 0.2, function()
+    local current = nil
+    pcall(function() current = element.dataLayer:GetDataFromNode(Channel.PATH) end)
+    if current == line then
+      pcall(function() LyShineDataLayerBus.Broadcast.SetData(Channel.PATH, before) end)
+    end
+  end)
+end
+
 return Channel
