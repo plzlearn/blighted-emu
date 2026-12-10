@@ -11,7 +11,7 @@ use nw_formats::pak::PakArchive;
 use nw_oodle::KrakenDecompressor;
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::apply::apply_edits;
 use crate::bundle::{Edit, ElementRef, FilePatch, Manifest, NewFile, PUBLIC_KEY_LEN};
@@ -19,7 +19,7 @@ use crate::canvas::Canvas;
 use crate::{loc, lua, sha256_hex};
 
 /// A patch description as the owner writes it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Description {
     /// Must grow with every bundle sent to players.
@@ -29,30 +29,30 @@ pub struct Description {
     /// The client build the patch is made for.
     pub client_build: String,
     /// The files to change (`[[file]]`).
-    #[serde(default, rename = "file")]
+    #[serde(default, rename = "file", skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileDescription>,
     /// Our own files (`[[new_file]]`).
-    #[serde(default, rename = "new_file")]
+    #[serde(default, rename = "new_file", skip_serializing_if = "Vec::is_empty")]
     pub new_files: Vec<NewFileDescription>,
 }
 
 /// One file of our own: a Lua source compiled when the bundle is sealed, or a file as it is.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewFileDescription {
     /// The entry path in the override pak, for example `lyshineui/undying/presets.luac`
     /// (`RequireScript("LyShineUI.Undying.Presets")`).
     pub path: String,
     /// A `.lua` source, relative to the description; compiled for the client.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// A file taken as it is, relative to the description.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
 }
 
 /// One file of a description.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileDescription {
     /// The game's pak, for example `DataStrm-part3.pak`.
@@ -60,17 +60,17 @@ pub struct FileDescription {
     /// The entry inside it.
     pub entry: String,
     /// The edits (`[[file.edit]]`), in order; none for a plain copy.
-    #[serde(default, rename = "edit")]
+    #[serde(default, rename = "edit", skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<EditDescription>,
     /// A new file: the edited entry is written under this path, the entry stays as shipped.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_to: Option<String>,
 }
 
 /// One edit of a description. Elements are written as a name (`ButtonFeedback`), an id
 /// (`0x2c4d49782723ba25`), or both (`ButtonFeedback@0x2c4d49782723ba25`) when the name is not
 /// unique. Hashes and original texts are filled in from the real files.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EditDescription {
     /// New text for one localization key.
@@ -138,6 +138,19 @@ pub enum BuildError {
     /// The result breaks a bundle rule.
     #[error(transparent)]
     Bundle(#[from] crate::BundleError),
+    /// One mod's part cannot be built.
+    #[error("mod {id}: {source}")]
+    Mod {
+        /// The mod.
+        id: String,
+        /// Why.
+        source: Box<BuildError>,
+    },
+    /// Enabled mods change the same thing.
+    #[error("the enabled mods conflict:
+  {}", .0.join("
+  "))]
+    Conflict(Vec<String>),
     /// A key file cannot be written or read.
     #[error("key file {path}: {reason}")]
     Key {

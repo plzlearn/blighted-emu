@@ -569,6 +569,120 @@ You need a Windows PC with Steam and New World installed, and the project launch
    - The retail `NewWorld.exe` starts, or anti-cheat runs. The Game option does not point at
      `BlightedNewWorld.exe`.
 
+## Client mods
+
+The interface changes (new Lua modules, edited shipped Lua functions, canvas and text edits)
+are not part of the patched exe. The launcher applies them from one signed bundle that
+edge-http serves at `GET /launcher/client-patch` (`[launcher] client_patch` in `edge.toml`). The
+bundle format is in `crates/nw-client-patch`, and the launcher side in
+`bins/launcher/src/client_patch.rs`. The bundle never holds game files. It holds our edits,
+each with the SHA-256 of the entry as shipped. The launcher writes the edited entries to
+`assets/undying-patch.pak` and never changes the game's paks.
+
+Each feature's client changes are a **mod**: a folder `client-patches/<id>/`. One build merges
+every enabled mod into one description and seals one bundle. So mods ship side by side, and
+the launcher does not change.
+
+### A mod folder
+
+| File | What it is |
+| --- | --- |
+| `mod.toml` | Required. What the mod is, and how its part of the description is made. |
+| `*.lua` | Our own modules (compiled with `luac5.1` when the bundle is sealed). |
+| a generator script | Writes the part from your own client, when the part holds the game's code. |
+| `patch.toml` | The part itself, committed, when it holds no game code (instead of a generator). |
+| `README.md` | What the mod does and how it works. |
+
+`mod.toml`:
+
+```toml
+id = "mastery-presets"            # the folder name: lower-case letters, digits and -
+title = "Weapon mastery presets"
+version = "1.0.0"                 # the mod's own version, shown in the bundle title
+description = "Three saved builds per weapon, switched in the mastery tree window."
+server_feature = "mastery presets in the sim (migration 0057)"   # optional; shown, not checked
+
+# Either a committed part ...
+# patch = "patch.toml"
+# ... or a generator that writes it from your own client:
+[generator]
+script = "make_presets_toml.py"
+[[generator.listing]]             # shipped scripts it reads, disassembled for it
+pak = "DataStrm-part3.pak"
+entry = "lyshineui/skills/masterytreewindow.luac"
+```
+
+A **part** is a patch description without `serial` and `title`: `client_build`, `[[new_file]]`
+and `[[file]]` with `[[file.edit]]` (kinds `loc_text`, `canvas_enabled`, `canvas_offsets`,
+`canvas_reparent`, `lua_function`). The `source` and `file` paths of a `[[new_file]]` are
+relative to the part.
+
+The build runs a generator with `python3` (or `$UNDYING_PYTHON`):
+`<script> <out-part.toml> <listing>...`. Each listing is one `[[generator.listing]]` script,
+disassembled as `undying-client-patch lua` prints it: `== function main/29`, then one
+instruction per line. The part and the listings go to `local-data/client-patch/mods/<id>/`.
+They hold the game's code, so they never leave `local-data/` (`scripts/no-game-data.sh` fails CI
+on anything tracked there). Only our own Lua, generators and mod metadata are committed.
+
+### Enable, disable and build
+
+The enabled mods are listed in `local-data/client-patch/mods.toml` (`enabled = [...]`, build
+order). If the file is missing, no mod is enabled. Run these in WSL (the build needs
+`luac5.1` and `python3`):
+
+```sh
+just client-mods                         # every mod, on or off, and the server feature it needs
+just client-mod-enable mastery-presets
+just client-mod-disable mastery-presets
+NW_GAME_DIR="/root/nw-game/New World" just client-mods-build
+```
+
+`client-mods-build` takes `key=` (default `local-data/client-patch/test.key`), `out=` (default
+`local-data/client-patch/bundle.json`, the file `edge.toml` serves) and `assets=` (default
+`$NW_GAME_DIR/assets`). It runs `undying-client-patch mods build`, which:
+
+1. runs each enabled mod's generator (or reads its `patch`);
+2. builds each mod on its own against the real files, so an error names the mod;
+3. refuses mods that change the same thing (below);
+4. merges the parts in config order (edits of one entry become one `[[file]]`), and writes the
+   result to `local-data/client-patch/bundle.toml` (`seal` makes the same bundle from it);
+5. builds and seals that, with the title `Project NP mods: <id> <version>, ...` and a serial
+   above the one in `out` and above the current Unix time. A rebuild always gets a higher
+   serial, even after the old bundle is deleted. The launcher applies a bundle only when its
+   serial is higher.
+
+edge-http reads the bundle on each request, so the next launcher start gets it.
+
+### Conflicts
+
+The build stops and lists every conflict when two enabled mods:
+
+- add the same new path (a `[[new_file]]` or a `copy_to`);
+- edit the same Lua function of one entry, or a function and one inside it (`main/29` and
+  `main/29/1`);
+- edit the same localization key of one entry;
+- edit the same canvas element of one entry (names are resolved to ids first);
+- are made for different `client_build`s.
+
+Two mods may edit different functions, keys or elements of the same entry. Their edits are
+applied in config order. Disable one of the mods, or move the shared change into one mod.
+
+### Adding a mod
+
+1. Make `client-patches/<id>/` with a `mod.toml` and a `README.md`.
+2. Put our own modules there as `.lua`. Ship each one as a `[[new_file]]` under
+   `lyshineui/undying/` (`RequireScript("LyShineUI.Undying.Name")` loads
+   `lyshineui/undying/name.luac`).
+3. If the mod changes shipped code (a `lua_function` edit keeps most of a shipped function),
+   write a generator that builds the part from the listings. `make_presets_toml.py` is the
+   example. Check that the shipped code still looks as expected, and fail on another client
+   build. Otherwise commit a `patch.toml`.
+4. `just client-mod-enable <id>`, then `just client-mods-build`. Fix any conflict it reports.
+5. If the mod needs the server, put that in `server_feature` and build that side too.
+
+`undying-client-patch find`, `lua`, `canvas`, `loc` and `diff` help find what to edit and show
+what an applied bundle changed.
+
 ## Files
 
 - `scripts/patch-client.py`: makes, checks and reverts the patched copy (with `--aws-proxy`
@@ -578,6 +692,10 @@ You need a Windows PC with Steam and New World installed, and the project launch
   pak; `scripts/patch-client-lua.test.sh` tests it on a synthetic pak (`just test-scripts`).
 - `bins/launcher/src/patch_client.rs`: makes the patched copy in the launcher before each play
   (all six exe-side changes, plus the AWS proxy on Windows), with a build-25810808 SHA-256 check.
+- `client-patches/<id>/`: the client mods; `crates/nw-client-patch/src/mods.rs` finds, merges
+  and checks them, and `bins/launcher/src/client_patch.rs` applies the served bundle.
+- `local-data/client-patch/`: `mods.toml` (the enabled mods), `mods/<id>/` (generated parts),
+  `bundle.toml` (the merged description) and `bundle.json` (the served bundle). Never committed.
 - `bins/launcher/src/aws_proxy.rs`: the loopback proxy (Windows, and Linux with a client patched
   with `--aws-proxy`).
 - `bins/launcher/testdata/proxy-tls.crt` and `proxy-tls-key.pem`: the proxy's own

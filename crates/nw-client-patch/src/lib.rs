@@ -22,6 +22,8 @@ mod zip_writer;
 
 #[cfg(feature = "builder")]
 pub mod builder;
+#[cfg(feature = "builder")]
+pub mod mods;
 
 pub use apply::{
     ApplyError, FileOutcome, FileReport, Plan, Report, STATE_FILE_NAME, apply, plan, revert, update,

@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- Project Undying: weapon mastery presets in the mastery tree window.
 -- Module at a NEW path, lyshineui/undying/masterypresets.luac (the launcher registers it in the
--- optimized asset catalog). MasteryTreeWindow:UpdateRespecButton (patched by presets.toml, made
--- by make_presets_toml.py) calls Update(window). README.md says how to build the bundle.
+-- optimized asset catalog). MasteryTreeWindow:UpdateRespecButton (patched by this mod's part,
+-- made by make_presets_toml.py) calls Update(window). README.md says how to build the bundle.
 --
 -- Everything is in the window; the player never types in chat.
 --   * The window's title bar: three preset tabs (copies of the skills screen's horizontal tab,

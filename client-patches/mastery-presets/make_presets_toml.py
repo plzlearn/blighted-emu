@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Writes the mastery presets patch description (presets.toml) from your own client.
+"""Writes the mastery presets mod's part of the patch description from your own client.
 
 The patch puts a hook at the start of MasteryTreeWindow:UpdateRespecButton (function main/29 of
 lyshineui/skills/masterytreewindow.luac) and keeps the rest of the function as shipped. The
 shipped body comes from a disassembly listing of your own install, so this repository never
-holds the game's code; the presets.toml written here does, so keep it out of git (local-data/).
+holds the game's code; the part written here does, so keep it out of git (local-data/).
 
-Usage: make_presets_toml.py <listing.txt> <out.toml> [serial]
-  listing.txt  undying-client-patch lua <assets> DataStrm-part3.pak \\
-                 lyshineui/skills/masterytreewindow.luac > listing.txt
-  out.toml     where to write the description, e.g. local-data/client-patch/presets.toml
-  serial       the bundle serial (default 1); raise it for each bundle you serve
+`undying-client-patch mods build` runs this script (mod.toml, [generator]) as
+  make_presets_toml.py <out.toml> <listing.txt>
+  out.toml     where to write the part (local-data/client-patch/mods/mastery-presets/patch.toml)
+  listing.txt  the disassembly of lyshineui/skills/masterytreewindow.luac, as
+               `undying-client-patch lua <assets> DataStrm-part3.pak <entry>` prints it
+The part has no serial or title: the build gives the merged bundle those.
 """
 import os
 import re
@@ -56,23 +57,20 @@ def shipped_body(listing_path):
 
 
 def main():
-    if len(sys.argv) not in (3, 4):
+    if len(sys.argv) != 3:
         sys.exit(__doc__)
-    listing, out = sys.argv[1], sys.argv[2]
-    serial = int(sys.argv[3]) if len(sys.argv) == 4 else 1
+    out, listing = sys.argv[1], sys.argv[2]
     body = shipped_body(listing)
     if body[EARLY - 1] != "RETURN 0 1" or body[EARLY - 2] != "JMP 1":
         sys.exit(f"{FUNCTION} does not start as expected (another client build?): {body[:EARLY]}")
     registers = [int(n) for line in body for n in re.findall(r"^\w+ (\d+)", line)]
     max_stack = max(max(registers) + 3, 8)
-    # The builder reads `source` relative to the description.
+    # The builder reads `source` relative to the part.
     source = os.path.relpath(MODULE, os.path.dirname(os.path.abspath(out))).replace(os.sep, "/")
     early = "\n".join(body[:EARLY])
     rest = "\n".join(body[EARLY:])
     toml = f'''# Weapon mastery presets: client-patches/mastery-presets (README.md there).
 # Made by make_presets_toml.py from your own client; holds shipped code, so never commit it.
-serial = {serial}
-title = "Mastery tree presets"
 client_build = "{CLIENT_BUILD}"
 
 [[new_file]]
@@ -94,7 +92,7 @@ code = """
 '''
     with open(out, "w", encoding="utf-8", newline="\n") as file:
         file.write(toml)
-    print(f"{out}: {len(body)} shipped lines, max_stack {max_stack}, serial {serial}")
+    print(f"{out}: {len(body)} shipped lines, max_stack {max_stack}")
 
 
 if __name__ == "__main__":
