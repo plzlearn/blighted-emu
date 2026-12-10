@@ -172,7 +172,124 @@ pub(super) struct PresetSwitch {
     pub(super) skipped: usize,
 }
 
+/// Undying: the longest name a preset tab takes, in characters.
+pub(super) const PRESET_NAME_MAX: usize = 10;
+
+/// Undying: what the mastery window shows of a tree's preset tabs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PresetView {
+    /// The weapon mastery of the tree.
+    pub(super) mastery: String,
+    /// The tab the tree is on.
+    pub(super) active: u8,
+    /// The azoth a switch costs now: the weapon's respec, or 0 when the tree has no point.
+    pub(super) cost: u32,
+    /// Each tab's name; empty for the default name.
+    pub(super) names: [String; PRESET_TABS as usize],
+    /// Each tab's points (the active tab's: the live tree), as point crcs.
+    pub(super) points: [Vec<u32>; PRESET_TABS as usize],
+    /// Each tab's mapped slots, as ability crcs (0 empty).
+    pub(super) slots: [[u32; MAX_MAPPED_SLOTS]; PRESET_TABS as usize],
+}
+
+/// Undying: `name` as a preset tab takes it: trimmed, inner runs of spaces as one, at most
+/// [`PRESET_NAME_MAX`] characters, letters, digits, spaces and `-_'.!` only. Empty asks for the
+/// default name; `None` when a character is not allowed or it is too long.
+pub(super) fn preset_name(name: &str) -> Option<String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let allowed = |c: char| c.is_alphanumeric() || " -_'.!".contains(c);
+    (name.chars().count() <= PRESET_NAME_MAX && name.chars().all(allowed)).then_some(name)
+}
+
 impl Masteries {
+    /// Undying: the preset tabs of the tree at position `table` of the ability state the client
+    /// has; `None` when it is no weapon tree.
+    pub(super) fn preset_view(&self, progression: &Progression, table: u16) -> Option<PresetView> {
+        let pool = Self::weapon_table(progression, table)?;
+        let mastery = progression.mastery_by_crc(pool)?;
+        let id = mastery.id.clone();
+        let active = self.active_tab(&id);
+        let live: Vec<u32> = self
+            .points
+            .iter()
+            .filter(|point| point.pool == pool && point.level > 0)
+            .map(|point| point.crc)
+            .collect();
+        let cost = if live.is_empty() {
+            0
+        } else {
+            let rank = self
+                .position(mastery)
+                .and_then(|index| self.wire_entry(progression, index))
+                .map_or(0, |entry| entry.rank);
+            progression.respec_cost(rank)
+        };
+        let crc_of = |point: &str| progression.points.point_by_id(point).map(|rule| rule.crc);
+        let mut view = PresetView {
+            mastery: id.clone(),
+            active,
+            cost,
+            names: Default::default(),
+            points: Default::default(),
+            slots: [[0; MAX_MAPPED_SLOTS]; PRESET_TABS as usize],
+        };
+        for (mastery, tab, name) in &self.presets.names {
+            if *mastery == id && *tab < PRESET_TABS {
+                view.names[usize::from(*tab)] = name.clone();
+            }
+        }
+        for (mastery, tab, point, _) in &self.presets.points {
+            if *mastery == id
+                && *tab < PRESET_TABS
+                && *tab != active
+                && let Some(crc) = crc_of(point)
+            {
+                view.points[usize::from(*tab)].push(crc);
+            }
+        }
+        for (mastery, tab, slot, ability) in &self.presets.slots {
+            if *mastery == id
+                && *tab < PRESET_TABS
+                && *tab != active
+                && usize::from(*slot) < MAX_MAPPED_SLOTS
+                && let Some(crc) = crc_of(ability)
+            {
+                view.slots[usize::from(*tab)][usize::from(*slot)] = crc;
+            }
+        }
+        view.points[usize::from(active)] = live;
+        if let Some(slots) = self.slots.get(&pool) {
+            view.slots[usize::from(active)] = *slots;
+        }
+        Some(view)
+    }
+
+    /// Undying: names tab `tab` of the tree at position `table` `name` ([`preset_name`] made it;
+    /// empty gives the tab its default name back).
+    pub(super) fn rename_preset(
+        &mut self,
+        progression: &Progression,
+        table: u16,
+        tab: u8,
+        name: String,
+    ) -> Result<(), PresetRefusal> {
+        let pool = Self::weapon_table(progression, table).ok_or(PresetRefusal::UnknownTable)?;
+        let id = progression
+            .mastery_by_crc(pool)
+            .ok_or(PresetRefusal::UnknownTable)?
+            .id
+            .clone();
+        if tab >= PRESET_TABS {
+            return Err(PresetRefusal::UnknownTab);
+        }
+        let names = &mut self.presets.names;
+        names.retain(|(mastery, known, _)| !(*mastery == id && *known == tab));
+        if !name.is_empty() {
+            names.push((id, tab, name));
+        }
+        Ok(())
+    }
+
     /// The ids of the weapon progression points with points in them: each is the `AbilityID` of
     /// the ability (or upgrade) it unlocks.
     pub(super) fn spent_points(&self) -> impl Iterator<Item = &str> + '_ {
@@ -487,15 +604,6 @@ impl Masteries {
         self.presets.clone()
     }
 
-    /// Undying: the weapon mastery and the tab of the tree at position `table` of the ability
-    /// state the client has.
-    pub(super) fn preset_tab(&self, progression: &Progression, table: u16) -> Option<(String, u8)> {
-        let pool = Self::weapon_table(progression, table)?;
-        let mastery = progression.mastery_by_crc(pool)?.id.clone();
-        let tab = self.active_tab(&mastery);
-        Some((mastery, tab))
-    }
-
     fn active_tab(&self, mastery: &str) -> u8 {
         self.presets
             .active
@@ -564,12 +672,12 @@ impl Masteries {
             .map(|(_, _, slot, ability)| (*slot, ability.clone()))
             .collect();
         let of_tab = |mastery: &String, tab: &u8, wanted: u8| *mastery == id && *tab == wanted;
-        presets
-            .points
-            .retain(|(mastery, tab, _, _)| !of_tab(mastery, tab, from) && !of_tab(mastery, tab, to));
-        presets
-            .slots
-            .retain(|(mastery, tab, _, _)| !of_tab(mastery, tab, from) && !of_tab(mastery, tab, to));
+        presets.points.retain(|(mastery, tab, _, _)| {
+            !of_tab(mastery, tab, from) && !of_tab(mastery, tab, to)
+        });
+        presets.slots.retain(|(mastery, tab, _, _)| {
+            !of_tab(mastery, tab, from) && !of_tab(mastery, tab, to)
+        });
         presets.points.extend(leaving);
         presets.slots.extend(leaving_slots);
         presets.active.retain(|(mastery, _)| *mastery != id);
@@ -607,13 +715,16 @@ impl Masteries {
         }
         let skipped = target.len() - known + waiting.len();
         for (slot, ability) in target_slots {
-            let Some(crc) = progression.points.point_by_id(&ability).map(|rule| rule.crc) else {
+            let Some(crc) = progression
+                .points
+                .point_by_id(&ability)
+                .map(|rule| rule.crc)
+            else {
                 continue;
             };
-            let unlocked = self
-                .points
-                .iter()
-                .any(|point| point.crc == crc && point.pool == pool && point.active && point.level > 0);
+            let unlocked = self.points.iter().any(|point| {
+                point.crc == crc && point.pool == pool && point.active && point.level > 0
+            });
             if unlocked && usize::from(slot) < MAX_MAPPED_SLOTS {
                 self.slots.entry(pool).or_default()[usize::from(slot)] = crc;
             }
@@ -2145,10 +2256,11 @@ mod tests {
         masteries
             .change_mapped(&progression, SWORD_TABLE_INDEX, 2, crc(COMBO))
             .expect("move");
-        assert_eq!(
-            masteries.preset_tab(&progression, SWORD_TABLE_INDEX),
-            Some((SWORD.to_owned(), 0))
-        );
+        let view = masteries
+            .preset_view(&progression, SWORD_TABLE_INDEX)
+            .expect("a tree");
+        assert_eq!((view.mastery.as_str(), view.active, view.cost), (SWORD, 0, 50));
+        assert!(view.points[1].is_empty());
         assert_eq!(
             masteries.switch_preset(&progression, SWORD_TABLE_INDEX, 0),
             Err(PresetRefusal::SameTab)
@@ -2167,7 +2279,12 @@ mod tests {
             .switch_preset(&progression, SWORD_TABLE_INDEX, 1)
             .expect("to tab 2");
         assert_eq!((to_fresh.cost, to_fresh.points), (50, 0));
-        assert!(masteries.carried_points().iter().all(|(_, level)| *level == 0));
+        assert!(
+            masteries
+                .carried_points()
+                .iter()
+                .all(|(_, level)| *level == 0)
+        );
         assert_eq!(sword_slots(&mut masteries, &progression), [0, 0, 0]);
         // The fresh tree takes one point; back to tab 1 costs the respec again.
         masteries
@@ -2184,22 +2301,48 @@ mod tests {
             [0, crc(SLAM), crc(COMBO)],
             "the tab's slots come back"
         );
-        assert_eq!(
-            masteries.preset_tab(&progression, SWORD_TABLE_INDEX),
-            Some((SWORD.to_owned(), 0))
-        );
+        // The window sees tab 2's tree without switching to it, and names a tab.
+        let view = masteries
+            .preset_view(&progression, SWORD_TABLE_INDEX)
+            .expect("a tree");
+        assert_eq!(view.active, 0);
+        assert_eq!(view.points[1], [crc(SLAM)]);
+        assert_eq!(view.slots[1], [crc(SLAM), 0, 0]);
+        assert_eq!(view.slots[0], [0, crc(SLAM), crc(COMBO)]);
+        masteries
+            .rename_preset(&progression, SWORD_TABLE_INDEX, 1, "Big Tank".to_owned())
+            .expect("named");
+        let names = masteries
+            .preset_view(&progression, SWORD_TABLE_INDEX)
+            .expect("a tree")
+            .names;
+        assert_eq!(names, [String::new(), "Big Tank".to_owned(), String::new()]);
+        masteries
+            .rename_preset(&progression, SWORD_TABLE_INDEX, 1, String::new())
+            .expect("default name");
+        masteries
+            .rename_preset(&progression, SWORD_TABLE_INDEX, 2, "Healer".to_owned())
+            .expect("named");
+        assert_eq!(preset_name("  Big   Tank "), Some("Big Tank".to_owned()));
+        assert_eq!(preset_name("a|b"), None);
+        assert_eq!(preset_name(&"x".repeat(PRESET_NAME_MAX + 1)), None);
         // The saved presets hold tab 2's tree, and a later login keeps them.
         let carried = masteries.carried_presets();
         assert_eq!(carried.active, []);
         assert_eq!(carried.points, [(SWORD.to_owned(), 1, SLAM.to_owned(), 1)]);
         assert_eq!(carried.slots, [(SWORD.to_owned(), 1, 0, SLAM.to_owned())]);
+        assert_eq!(carried.names, [(SWORD.to_owned(), 2, "Healer".to_owned())]);
         let mut later = Masteries::of(&saved, &progression, (0, 0)).with_presets(&carried);
         later.first_states(&progression);
         later.gain(&azoth, u32::MAX);
         let again = later
             .switch_preset(&progression, SWORD_TABLE_INDEX, 1)
             .expect("to tab 2 after a login");
-        assert_eq!((again.cost, again.points), (0, 1), "an empty tree switches for free");
+        assert_eq!(
+            (again.cost, again.points),
+            (0, 1),
+            "an empty tree switches for free"
+        );
         assert_eq!(sword_slots(&mut later, &progression), [crc(SLAM), 0, 0]);
     }
 

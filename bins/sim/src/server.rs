@@ -3123,6 +3123,7 @@ fn saved_progression(progression: &PlayerProgression, taken_at_ms: u64) -> Saved
             active: progression.mastery_presets.active.clone(),
             points: progression.mastery_presets.points.clone(),
             slots: progression.mastery_presets.slots.clone(),
+            names: progression.mastery_presets.names.clone(),
         },
     }
 }

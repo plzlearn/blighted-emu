@@ -759,6 +759,7 @@ fn player_progression(saved: SavedProgression, now_ns: u64) -> PlayerProgression
             active: saved.mastery_presets.active,
             points: saved.mastery_presets.points,
             slots: saved.mastery_presets.slots,
+            names: saved.mastery_presets.names,
         },
     }
 }
@@ -1337,6 +1338,7 @@ mod tests {
                     1,
                 )],
                 slots: Vec::new(),
+                names: vec![("GreatSwordAbilityTable".to_owned(), 0, "Tank".to_owned())],
             },
         };
         assert_eq!(
@@ -1484,6 +1486,7 @@ mod tests {
                         1,
                     )],
                     slots: Vec::new(),
+                    names: vec![("GreatSwordAbilityTable".to_owned(), 0, "Tank".to_owned())],
                 },
             }
         );

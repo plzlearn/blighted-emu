@@ -825,6 +825,10 @@ pub struct PlayerMasteryPresets {
     /// The mapped slots of the tabs: mastery, tab, slot (0 to 2) and the ability's
     /// `ProgressionPointId`.
     pub slots: Vec<(String, u8, u8, String)>,
+    /// The names given to tabs (world migration 0057): mastery, tab and name; a tab not listed
+    /// has its default name.
+    #[serde(default)]
+    pub names: Vec<(String, u8, String)>,
 }
 
 /// A player's season pass state (world migration 0041), as a join, a handoff and a save carry
@@ -2318,6 +2322,7 @@ mod tests {
                     2,
                     "Ability_Greatsword_Combo".to_owned(),
                 )],
+                names: vec![("GreatSwordAbilityTable".to_owned(), 1, "Tank".to_owned())],
             },
         }
     }
