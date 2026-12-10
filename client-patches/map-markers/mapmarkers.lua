@@ -1,0 +1,741 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- Project Undying: named map markers on the world map.
+-- Module at a NEW path, lyshineui/undying/mapmarkers.luac (the launcher registers it in the
+-- optimized asset catalog). This mod's part (made by make_markers_toml.py) hooks two functions
+-- of lyshineui/worldmap/magicmap.luac:
+--   MagicMap:SetIsVisible(isVisible) calls SetVisible(map, isVisible) first;
+--   MagicMap:MapRightClick() calls RightClick(map) first, and skips the game's waypoint code
+--   when it returns true.
+--
+-- On the map:
+--   * Each saved marker is a map icon (a copy of the markers layer's IconPrototype, as the game
+--     makes its own icons) with the marker's icon, colour and name as its label.
+--   * An "Add Marker" button: after it, a right-click on the map opens the marker popup there
+--     instead of setting the waypoint.
+--   * A right-click on one of our markers opens the popup for it: name, colour, icon, Save,
+--     Set Waypoint and Delete. Elsewhere a right-click sets the waypoint as always.
+-- The module talks to the sim with hidden lines, as the mastery presets do: it sends
+-- "!marker ..." through the chat system (the sim takes them and never shows them) and the sim
+-- answers on the group alert channel (Chat.GroupAlertMessage), which the chat window never
+-- shows; the module reads the answer and puts the value back as it was.
+local Markers = {}
+
+local ANSWER_PATH = "Chat.GroupAlertMessage"
+local ANSWER_PREFIX = "[Marker]"
+local OTHER_PREFIX = "[Preset]"     -- the mastery presets' answers: never kept as the alert
+local CHAT_CANVAS = "LyShineUI/HUD/Chat/Chat.uicanvas"
+local POPUP_CANVAS = "LyShineUI/Popup/Popup.uicanvas"
+local ICON_TYPE = "PersonalPin"     -- MapTypes.iconTypes.PersonalPin
+local NAME_MAX = 24                 -- as the sim (map_markers::marker_name)
+local MAX_MARKERS = 50
+local WAIT_SECONDS = 5
+local PAGE_DELAY = 0.4              -- between list requests: the client throttles rapid sends
+local CLICK_RADIUS = 28             -- viewport pixels: a right-click this near a marker edits it
+local NAME_GOOD_ICON = "lyshineui/images/charactercreation/validationicongood.dds"
+local CROSS_ICON = "lyshineui/images/charactercreation/validationiconbad.dds"
+-- Buttons of the map's own canvas to copy (a copy of a button of another canvas does not
+-- press): the first one found.
+local BUTTON_SOURCES = { "RedeemTokensButton", "CenterPlayer", "MapButton" }
+
+-- Indexes 0.. as the sim stores them.
+local COLORS = {
+  { name = "White", r = 1.00, g = 1.00, b = 1.00 },
+  { name = "Red", r = 0.93, g = 0.27, b = 0.27 },
+  { name = "Orange", r = 1.00, g = 0.60, b = 0.20 },
+  { name = "Yellow", r = 1.00, g = 0.88, b = 0.30 },
+  { name = "Green", r = 0.40, g = 0.85, b = 0.40 },
+  { name = "Cyan", r = 0.35, g = 0.85, b = 0.95 },
+  { name = "Blue", r = 0.35, g = 0.55, b = 1.00 },
+  { name = "Purple", r = 0.75, g = 0.45, b = 1.00 },
+}
+local ICONS = {
+  { name = "Pin", path = "lyshineui/images/map/icon/icon_pin.dds" },
+  { name = "Chest", path = "lyshineui/images/map/icon/gatherables/chestall.dds" },
+  { name = "Fight", path = "lyshineui/images/map/icon/icon_crossedswords_white.dds" },
+  { name = "House", path = "lyshineui/images/map/icon/icon_map_house.dds" },
+  { name = "Ore", path = "lyshineui/images/map/icon/gatherables/iron_compass.dds" },
+  { name = "Herb", path = "lyshineui/images/map/icon/gatherables/herb_compass.dds" },
+  { name = "Wood", path = "lyshineui/images/map/icon/gatherables/ironwood_compass.dds" },
+  { name = "Hunt", path = "lyshineui/images/map/icon/npcs/wolf_compass.dds" },
+  { name = "Inn", path = "lyshineui/images/map/icon/icon_inn.dds" },
+  { name = "Storage", path = "lyshineui/images/map/icon/icon_storage.dds" },
+}
+
+-- The popup's size and rows (offsets from its centre, y down).
+local POPUP_W = 760
+local POPUP_H = 560
+local SWATCH = 48
+local SWATCH_GAP = 12
+local ICON_GAP = 8
+
+local map = nil              -- the MagicMap element table
+local root = nil             -- the map canvas's top element: our button and popup go there
+local addButton = nil
+local popup = nil            -- { parts, field, mark, title, save, waypoint, delete, swatches, icons }
+local markers = {}           -- id -> { id, x, y, color, icon, name }
+local icons = {}             -- id -> icon entity id on the map
+local loaded = false         -- the whole list arrived
+local listing = nil          -- { page, pages, at }: the next page to ask for, and when
+local placing = false
+local editing = nil          -- { id = nil for a new one, x, y, color, icon }
+local waiting = false
+local waitedAt = 0
+local lastAlert = ""
+local observing = false
+local broken = false
+local built = false
+local waitToken = 0
+-- The game's timer (the map's own click delay uses it): a module's own tick never ran (the
+-- mastery presets' README). Each purpose has its own owner, as a new delay of an owner may
+-- replace its last.
+local timing = nil
+local pageOwner = {}
+local waitOwner = {}
+
+local CENTER = nil
+local STRETCH = nil
+
+local function now()
+  local ok, t = pcall(function() return os.clock() end)
+  if ok and t then return t end
+  return 0
+end
+
+-- Runs `fn` after `seconds` through the game's timer; at once without one.
+local function later(owner, seconds, fn)
+  if timing == nil then
+    pcall(function() timing = RequireScript("LyShineUI._Common.TimingUtils") end)
+  end
+  local ok = timing ~= nil and pcall(function() timing:Delay(seconds, owner, function() pcall(fn) end) end)
+  if not ok then pcall(fn) end
+end
+
+local function send(line)
+  pcall(function()
+    ChatComponentBus.Broadcast.SendChatMessage(eChatMessageType_Global, line, "", vector_ItemDescriptor())
+  end)
+end
+
+local function notify(text)
+  if text == nil or text == "" then return end
+  pcall(function()
+    local data = NotificationData()
+    data.type = "Minor"
+    data.text = text
+    UiNotificationsBus.Broadcast.EnqueueNotification(data)
+  end)
+end
+
+local function split(text, separator)
+  local parts = {}
+  local from = 1
+  while true do
+    local at = string.find(text, separator, from, true)
+    if at == nil then
+      table.insert(parts, string.sub(text, from))
+      return parts
+    end
+    table.insert(parts, string.sub(text, from, at - 1))
+    from = at + 1
+  end
+end
+
+local function enable(id, on)
+  if id ~= nil then pcall(function() UiElementBus.Event.SetIsEnabled(id, on) end) end
+end
+
+local function place(id, anchors, left, top, right, bottom)
+  UiTransform2dBus.Event.SetAnchors(id, anchors, false, false)
+  UiTransform2dBus.Event.SetOffsets(id, UiOffsets(left, top, right, bottom))
+end
+
+local function count()
+  local n = 0
+  for _ in pairs(markers) do n = n + 1 end
+  return n
+end
+
+local function colorOf(index)
+  local c = COLORS[(index or 0) + 1] or COLORS[1]
+  return Color(c.r, c.g, c.b)
+end
+
+local function iconOf(index)
+  local i = ICONS[(index or 0) + 1] or ICONS[1]
+  return i.path
+end
+
+-- Whether `name` is a name the sim takes: spaces trimmed and runs of them made one, 1 to
+-- NAME_MAX characters of letters, digits, spaces and -_'.!?#&()+:
+local function tidyName(name)
+  name = string.gsub(string.gsub(name or "", "^%s+", ""), "%s+$", "")
+  return (string.gsub(name, "%s+", " "))
+end
+
+local function validName(name)
+  name = tidyName(name)
+  local length = string.len(name)
+  return length >= 1 and length <= NAME_MAX and string.find(name, "^[%w '%.!_%-%?#&%(%)%+:]+$") ~= nil
+end
+
+-- "<id>,<x>,<y>,<color>,<icon>,<name>"
+local function readMarker(field)
+  local id, x, y, color, icon, name = string.match(field or "", "^(%d+),(%-?%d+),(%-?%d+),(%d+),(%d+),(.*)$")
+  if id == nil then return nil end
+  return { id = tonumber(id), x = tonumber(x), y = tonumber(y), color = tonumber(color),
+    icon = tonumber(icon), name = name }
+end
+
+---------------------------------------------------------------------------------------------
+-- The icons on the map.
+
+local function layer()
+  return map and map.MarkersLayer
+end
+
+local function removeIcon(id)
+  local icon = icons[id]
+  icons[id] = nil
+  if icon ~= nil then pcall(function() UiElementBus.Event.DestroyElement(icon) end) end
+end
+
+local function removeAllIcons()
+  for id in pairs(icons) do removeIcon(id) end
+end
+
+-- One marker as a map icon: a copy of the layer's icon prototype, given its data as the
+-- layer's own UpdateRegionLabels gives a region's (positionalicon.luac SetData).
+local function drawIcon(marker)
+  removeIcon(marker.id)
+  local l = layer()
+  if l == nil then return end
+  local position = Vector3(marker.x, marker.y, 0)
+  local inBounds = true
+  pcall(function() inBounds = map:IsWorldPositionInBounds(position) end)
+  if inBounds == false then return end
+  local clone = UiCanvasBus.Event.CloneElement(l.canvasId, l.Properties.IconPrototype, l.entityId, EntityId())
+  if clone == nil or not clone:IsValid() then return end
+  icons[marker.id] = clone
+  local icon = l.registrar:GetEntityTable(clone)
+  if icon == nil then return end
+  local iconType = ICON_TYPE
+  pcall(function() iconType = l.iconTypes[ICON_TYPE] or ICON_TYPE end)
+  local data = {
+    index = "undying-marker-" .. marker.id,
+    iconType = iconType,
+    dataManagerId = l.entityId,
+    parentEntity = l.entityId,
+    sourceType = l.sourceType,
+    anchors = l:WorldPositionToAnchors(position),
+    imageFGColor = colorOf(marker.color),
+    imageFGPath = iconOf(marker.icon),
+    scalesWithZoom = true,
+    scale = 1,
+    minScale = 1,
+    maxScale = 1.5,
+    label = marker.name,
+    titleText = marker.name,
+    descriptionText = "Your marker. Right-click to change it.",
+  }
+  pcall(function() icon:SetData(data) end)
+  pcall(function() UiElementBus.Event.SetIsEnabled(clone, true) end)
+  -- Clicks go through to the map, so a right-click on the marker reaches MapRightClick.
+  pcall(function()
+    local area = icon.Properties.InteractArea
+    if area ~= nil and area:IsValid() then UiInteractableBus.Event.SetIsHandlingEvents(area, false) end
+  end)
+end
+
+local function drawAll()
+  removeAllIcons()
+  for _, marker in pairs(markers) do pcall(drawIcon, marker) end
+end
+
+---------------------------------------------------------------------------------------------
+-- Buttons and the popup.
+
+local function findButtonSource()
+  for _, name in ipairs(BUTTON_SOURCES) do
+    local id = UiCanvasBus.Event.FindElementByName(map.canvasId, name)
+    if id ~= nil and id:IsValid() then return id end
+  end
+  return nil
+end
+
+local buttonSource = nil
+
+local function cloneButton(parent, anchors, left, top, width, height, text, callback)
+  if buttonSource == nil then return nil end
+  local id = UiCanvasBus.Event.CloneElement(map.canvasId, buttonSource, parent, EntityId())
+  if id == nil or not id:IsValid() then return nil end
+  UiElementBus.Event.SetIsEnabled(id, true)
+  place(id, anchors, left, top, left + width, top + height)
+  local button = map.registrar:GetEntityTable(id)
+  if button == nil then return nil end
+  pcall(function() button:SetAnimPositionDuration(0) end)
+  pcall(function() button:SetSize(width, height) end)
+  pcall(function() button:SetButtonStyle(button.BUTTON_STYLE_DEFAULT) end)
+  pcall(function() button:SetTextAlignment(button.TEXT_ALIGN_CENTER) end)
+  pcall(function() button:SetText(text or "") end)
+  pcall(function() button:SetCallback(callback, Markers) end)
+  return button
+end
+
+-- An invisible button over `id`-sized place: takes the click for an image that does not press.
+local function overlay(parent, anchors, left, top, width, height, tooltip, callback)
+  local over = cloneButton(parent, anchors, left, top, width, height, "", callback)
+  if over == nil then return nil end
+  pcall(function() UiFaderBus.Event.SetFadeValue(over.entityId, 0) end)
+  if tooltip ~= nil then pcall(function() over:SetTooltip(tooltip) end) end
+  return over
+end
+
+-- A copy of element `name` of loaded canvas `path` (or of the map canvas when nil).
+local function cloneFrom(path, name, parent)
+  local canvas = map.canvasId
+  if path ~= nil then canvas = UiCanvasManagerBus.Broadcast.FindLoadedCanvasByPathName(path) end
+  if canvas == nil or not canvas:IsValid() then return nil end
+  local source = UiCanvasBus.Event.FindElementByName(canvas, name)
+  if source == nil or not source:IsValid() then return nil end
+  local id = UiCanvasBus.Event.CloneElement(map.canvasId, source, parent, EntityId())
+  if id == nil or not id:IsValid() then return nil end
+  UiElementBus.Event.SetIsEnabled(id, true)
+  return id
+end
+
+-- A plain image under `parent` (a copy of the popup's close icon, given `path`).
+local function image(parent, anchors, left, top, right, bottom, path)
+  local id = cloneFrom(POPUP_CANVAS, "CloseButtonIcon", parent)
+  if id == nil then return nil end
+  place(id, anchors, left, top, right, bottom)
+  pcall(function() UiImageBus.Event.SetSpritePathname(id, path) end)
+  return id
+end
+
+local function setAddText()
+  if addButton == nil then return end
+  pcall(function()
+    if placing then
+      addButton:SetText("Right-click the map (cancel)")
+    else
+      addButton:SetText("Add Marker (" .. count() .. "/" .. MAX_MARKERS .. ")")
+    end
+  end)
+end
+
+local function refreshPopup()
+  if popup == nil or editing == nil then return end
+  for index, swatch in ipairs(popup.swatches) do
+    pcall(function()
+      UiImageBus.Event.SetColor(swatch, colorOf(index - 1))
+      UiImageBus.Event.SetAlpha(swatch, (editing.color == index - 1) and 1 or 0.35)
+    end)
+  end
+  for index, icon in ipairs(popup.icons) do
+    pcall(function()
+      UiImageBus.Event.SetColor(icon, colorOf(editing.color))
+      UiImageBus.Event.SetAlpha(icon, (editing.icon == index - 1) and 1 or 0.35)
+    end)
+  end
+  local isNew = editing.id == nil
+  pcall(function()
+    UiTextBus.Event.SetText(popup.title, isNew and "NEW MARKER" or "EDIT MARKER")
+  end)
+  enable(popup.delete and popup.delete.entityId, not isNew)
+  enable(popup.waypoint and popup.waypoint.entityId, not isNew)
+  pcall(function()
+    -- A new marker's Save sits in the middle; an old one's at the left of the three.
+    local left = isNew and -90 or -290
+    place(popup.save.entityId, CENTER, left, POPUP_H / 2 - 90, left + 180, POPUP_H / 2 - 40)
+  end)
+end
+
+local lastChecked = nil
+local function checkName(typed)
+  if popup == nil or editing == nil then return end
+  local name = typed
+  if type(name) ~= "string" then
+    name = ""
+    pcall(function() name = UiTextInputBus.Event.GetText(popup.field) or "" end)
+  end
+  if name == lastChecked then return end
+  lastChecked = name
+  local ok = validName(name)
+  if popup.mark ~= nil then
+    pcall(function() UiImageBus.Event.SetSpritePathname(popup.mark, ok and NAME_GOOD_ICON or CROSS_ICON) end)
+  end
+  pcall(function() popup.save:SetEnabled(ok and not waiting) end)
+end
+
+local function showPopup(visible)
+  if popup == nil then return end
+  for _, id in ipairs(popup.parts) do enable(id, visible) end
+  pcall(function() SetActionmapsForTextInput(map.canvasId, visible) end)
+  if visible then
+    refreshPopup()
+    pcall(function()
+      local marker = editing.id and markers[editing.id]
+      UiTextInputBus.Event.SetText(popup.field, marker and marker.name or "")
+      UiCanvasBus.Event.SetActiveInteractable(map.canvasId, popup.field, true)
+      UiTextInputBus.Event.BeginEdit(popup.field)
+    end)
+    lastChecked = nil
+    checkName()
+  end
+end
+
+local function closePopup()
+  if editing == nil then return end
+  editing = nil
+  showPopup(false)
+end
+
+local function startWait(line)
+  waiting = true
+  waitedAt = now()
+  waitToken = waitToken + 1
+  local token = waitToken
+  send(line)
+  -- No answer in WAIT_SECONDS: buttons work again.
+  later(waitOwner, WAIT_SECONDS, function()
+    if waiting and waitToken == token then waiting = false end
+  end)
+end
+
+local function onSave()
+  if editing == nil or waiting then return end
+  local name = ""
+  pcall(function() name = UiTextInputBus.Event.GetText(popup.field) or "" end)
+  if not validName(name) then return end
+  name = tidyName(name)
+  local e = editing
+  closePopup()
+  if e.id == nil then
+    startWait("!marker add " .. e.x .. " " .. e.y .. " " .. e.color .. " " .. e.icon .. " " .. name)
+  else
+    startWait("!marker edit " .. e.id .. " " .. e.color .. " " .. e.icon .. " " .. name)
+  end
+end
+
+local function onDelete()
+  if editing == nil or editing.id == nil or waiting then return end
+  local id = editing.id
+  closePopup()
+  startWait("!marker del " .. id)
+end
+
+local function onWaypoint()
+  if editing == nil or editing.id == nil then return end
+  local marker = markers[editing.id]
+  closePopup()
+  if marker == nil then return end
+  pcall(function() WaypointsRequestBus.Broadcast.RequestSetWaypoint(Vector3(marker.x, marker.y, 0)) end)
+end
+
+local function pickColor(index)
+  if editing == nil then return end
+  editing.color = index
+  refreshPopup()
+end
+
+local function pickIcon(index)
+  if editing == nil then return end
+  editing.icon = index
+  refreshPopup()
+end
+
+local function buildPopup()
+  local made = { parts = {}, swatches = {}, icons = {} }
+  local function keep(id)
+    if id ~= nil then table.insert(made.parts, id) end
+    return id
+  end
+  -- An invisible full-screen button takes the clicks behind the popup; the scrim darkens.
+  local blocker = overlay(root, STRETCH, -2000, -2000, 4000, 4000, nil, function() end)
+  if blocker ~= nil then
+    place(blocker.entityId, STRETCH, -2000, -2000, 2000, 2000)
+    keep(blocker.entityId)
+  end
+  local scrim = keep(cloneFrom(POPUP_CANVAS, "PopupScrim", root))
+  if scrim ~= nil then place(scrim, STRETCH, -2000, -2000, 2000, 2000) end
+  local frame = cloneFrom(POPUP_CANVAS, "FrameMultiBg", root)
+  if frame == nil then return nil end
+  keep(frame)
+  place(frame, CENTER, -POPUP_W / 2, -POPUP_H / 2, POPUP_W / 2, POPUP_H / 2)
+  local top = -POPUP_H / 2
+  local title = cloneFrom(POPUP_CANVAS, "Title", frame)
+  if title ~= nil then
+    place(title, CENTER, -POPUP_W / 2 + 40, top + 30, POPUP_W / 2 - 40, top + 80)
+    pcall(function() UiTextBus.Event.SetHorizontalTextAlignment(title, eUiHAlign_Center) end)
+    made.title = title
+  end
+  local divider = cloneFrom(POPUP_CANVAS, "Divider", frame)
+  if divider ~= nil then place(divider, CENTER, -POPUP_W / 2 + 30, top + 92, POPUP_W / 2 - 30, top + 98) end
+  local close = cloneFrom(POPUP_CANVAS, "ButtonClose", frame)
+  if close ~= nil then
+    place(close, CENTER, POPUP_W / 2 - 40, top - 20, POPUP_W / 2 + 24, top + 44)
+    -- The X presses only through its own canvas's script: ours over it closes the popup.
+    overlay(frame, CENTER, POPUP_W / 2 - 40, top - 20, 64, 64, nil, closePopup)
+  end
+  -- The name box: a copy of the chat window's whisper box.
+  local field = cloneFrom(CHAT_CANVAS, "WhisperTextField", frame)
+  if field == nil then return nil end
+  place(field, CENTER, -290, top + 130, 290, top + 182)
+  for _, name in ipairs({ "AnimationSpinner", "WhisperTextTip" }) do
+    pcall(function()
+      local child = UiElementBus.Event.FindChildByName(field, name)
+      if child ~= nil and child:IsValid() then UiElementBus.Event.SetIsEnabled(child, false) end
+    end)
+  end
+  pcall(function()
+    local hint = UiElementBus.Event.FindChildByName(field, "WhisperPlaceholderText")
+    if hint ~= nil and hint:IsValid() then
+      UiTextBus.Event.SetText(hint, "")
+      UiElementBus.Event.SetIsEnabled(hint, false)
+    end
+  end)
+  pcall(function() UiTextInputBus.Event.SetMaxStringLength(field, NAME_MAX + 1) end)
+  pcall(function()
+    local mark = cloneFrom(POPUP_CANVAS, "CloseButtonIcon", field)
+    if mark ~= nil then
+      place(mark, UiAnchors(1, 0.5, 1, 0.5), -36, -12, -12, 12)
+      made.mark = mark
+    end
+  end)
+  pcall(function()
+    made.enter = UiTextInputNotificationBus.Connect({
+      OnTextInputEnter = function() pcall(onSave) end,
+      OnTextInputChange = function(a, b)
+        local text = type(b) == "string" and b or (type(a) == "string" and a or nil)
+        pcall(checkName, text)
+      end,
+      OnTextInputEndEdit = function() pcall(checkName) end,
+    }, field)
+  end)
+  made.field = field
+  -- The colours: the pin, tinted, each with an invisible button over it.
+  local colorsWidth = #COLORS * SWATCH + (#COLORS - 1) * SWATCH_GAP
+  for index, color in ipairs(COLORS) do
+    local left = -colorsWidth / 2 + (index - 1) * (SWATCH + SWATCH_GAP)
+    local swatch = image(frame, CENTER, left, top + 220, left + SWATCH, top + 220 + SWATCH, ICONS[1].path)
+    if swatch ~= nil then made.swatches[index] = swatch end
+    overlay(frame, CENTER, left, top + 220, SWATCH, SWATCH, color.name, function() pickColor(index - 1) end)
+  end
+  -- The icons, in the chosen colour.
+  local iconsWidth = #ICONS * SWATCH + (#ICONS - 1) * ICON_GAP
+  for index, icon in ipairs(ICONS) do
+    local left = -iconsWidth / 2 + (index - 1) * (SWATCH + ICON_GAP)
+    local id = image(frame, CENTER, left, top + 300, left + SWATCH, top + 300 + SWATCH, icon.path)
+    if id ~= nil then made.icons[index] = id end
+    overlay(frame, CENTER, left, top + 300, SWATCH, SWATCH, icon.name, function() pickIcon(index - 1) end)
+  end
+  -- Save, Set Waypoint and Delete.
+  local buttonsTop = POPUP_H / 2 - 90
+  made.save = cloneButton(frame, CENTER, -290, buttonsTop, 180, 50, "Save", onSave)
+  if made.save == nil then return nil end
+  pcall(function() made.save:SetButtonStyle(made.save.BUTTON_STYLE_CTA) end)
+  made.waypoint = cloneButton(frame, CENTER, -90, buttonsTop, 180, 50, "Set Waypoint", onWaypoint)
+  made.delete = cloneButton(frame, CENTER, 110, buttonsTop, 180, 50, "Delete", onDelete)
+  made.root = frame
+  for _, id in ipairs(made.parts) do enable(id, false) end
+  return made
+end
+
+local function onAdd()
+  if not loaded then
+    notify("Your markers are still loading.")
+  elseif placing then
+    placing = false
+  elseif count() >= MAX_MARKERS then
+    notify("You can keep at most " .. MAX_MARKERS .. " map markers.")
+  else
+    placing = true
+    notify("Right-click the map where the marker goes.")
+  end
+  setAddText()
+end
+
+-- The top element of the map canvas.
+local function topOf(id)
+  local top = id
+  for _ = 1, 64 do
+    local parent = nil
+    pcall(function() parent = UiElementBus.Event.GetParent(top) end)
+    if parent == nil or not parent:IsValid() then return top end
+    top = parent
+  end
+  return top
+end
+
+local function build()
+  CENTER = UiAnchors(0.5, 0.5, 0.5, 0.5)
+  STRETCH = UiAnchors(0, 0, 1, 1)
+  buttonSource = findButtonSource()
+  if buttonSource == nil then return false end
+  root = topOf(map.entityId)
+  -- The button: bottom centre of the map screen.
+  addButton = cloneButton(root, UiAnchors(0.5, 1, 0.5, 1), -170, -120, 340, 50, "Add Marker", onAdd)
+  if addButton == nil then return false end
+  pcall(function() addButton:SetTooltip("Place a named marker: then right-click the map") end)
+  local ok, made = pcall(buildPopup)
+  if ok then popup = made end
+  return true
+end
+
+---------------------------------------------------------------------------------------------
+-- Answers.
+
+-- "[Marker] <serial> <kind> <ok> <a> <b>|<marker>|...|<text>"
+local function onAnswer(text)
+  local kind, ok, a, b, rest = string.match(text, "^%[Marker%] %d+ (%a+) (%d) (%d+) (%d+)|(.*)$")
+  if kind == nil then return end
+  local fields = split(rest, "|")
+  local said = fields[#fields] or ""
+  if kind == "list" then
+    local page, pages = tonumber(a), tonumber(b)
+    if page == 1 then markers = {} end
+    for at = 1, #fields - 1 do
+      local marker = readMarker(fields[at])
+      if marker ~= nil then markers[marker.id] = marker end
+    end
+    if page < pages then
+      local nextPage = page + 1
+      listing = { page = nextPage }
+      later(pageOwner, PAGE_DELAY, function() send("!marker list " .. nextPage) end)
+    else
+      listing = nil
+      loaded = true
+      drawAll()
+    end
+  else
+    waiting = false
+    if ok == "1" then
+      local id = tonumber(a)
+      if kind == "del" then
+        markers[id] = nil
+        removeIcon(id)
+      else
+        local marker = readMarker(fields[1])
+        if marker ~= nil then
+          markers[marker.id] = marker
+          pcall(drawIcon, marker)
+        end
+      end
+    end
+    notify(said)
+  end
+  setAddText()
+end
+
+local function observeAnswers()
+  if observing then return end
+  observing = true
+  pcall(function()
+    local current = map.dataLayer:GetDataFromNode(ANSWER_PATH)
+    if type(current) == "string" and string.sub(current, 1, 8) ~= ANSWER_PREFIX
+      and string.sub(current, 1, 8) ~= OTHER_PREFIX then
+      lastAlert = current
+    end
+  end)
+  map.dataLayer:RegisterDataObserver(Markers, ANSWER_PATH, function(_, value)
+    if type(value) ~= "string" then return end
+    local head = string.sub(value, 1, 8)
+    if head ~= ANSWER_PREFIX then
+      if head ~= OTHER_PREFIX then lastAlert = value end
+      return
+    end
+    pcall(onAnswer, value)
+    -- Put the group alert back, so the group window never shows our line.
+    pcall(function() LyShineDataLayerBus.Broadcast.SetData(ANSWER_PATH, lastAlert) end)
+  end)
+end
+
+---------------------------------------------------------------------------------------------
+-- The hooks.
+
+local function isWorldMap(m)
+  local ok, yes = pcall(function()
+    return m.sourceType == m.sourceTypes.Map and not m.Properties.IsRespawnMap
+  end)
+  return ok and yes
+end
+
+local function setVisible(m, visible)
+  if not isWorldMap(m) then return end
+  map = m
+  if not visible then
+    placing = false
+    closePopup()
+    setAddText()
+    return
+  end
+  if broken then return end
+  if not built then
+    local ok, made = pcall(build)
+    if not ok or not made then
+      broken = true
+      return
+    end
+    built = true
+    observeAnswers()
+  end
+  if loaded then
+    drawAll()
+  elseif listing == nil then
+    listing = { page = 1 }
+    send("!marker list 1")
+  end
+  setAddText()
+end
+
+-- MagicMap:SetIsVisible(isVisible), before the game's code.
+function Markers.SetVisible(m, visible)
+  local ok = pcall(setVisible, m, visible)
+  if not ok then broken = true end
+end
+
+-- The marker of ours nearest the cursor, within CLICK_RADIUS viewport pixels.
+local function markerAtCursor()
+  local cursor = CursorBus.Broadcast.GetCursorPosition()
+  local best, bestDistance = nil, CLICK_RADIUS
+  for id, icon in pairs(icons) do
+    local ok, at = pcall(function() return UiTransformBus.Event.GetViewportPosition(icon) end)
+    if ok and at ~= nil then
+      local dx, dy = at.x - cursor.x, at.y - cursor.y
+      local distance = math.sqrt(dx * dx + dy * dy)
+      if distance <= bestDistance then
+        best, bestDistance = id, distance
+      end
+    end
+  end
+  return best
+end
+
+local function rightClick(m)
+  if not isWorldMap(m) or not built or broken then return false end
+  map = m
+  if editing ~= nil then return true end
+  if placing then
+    local position = m:GetCursorWorldPosition()
+    placing = false
+    setAddText()
+    if popup == nil then return true end
+    editing = { x = math.floor(position.x + 0.5), y = math.floor(position.y + 0.5), color = 0, icon = 0 }
+    showPopup(true)
+    return true
+  end
+  local id = markerAtCursor()
+  if id == nil or markers[id] == nil or popup == nil then return false end
+  local marker = markers[id]
+  editing = { id = id, x = marker.x, y = marker.y, color = marker.color, icon = marker.icon }
+  showPopup(true)
+  return true
+end
+
+-- MagicMap:MapRightClick(), before the game's code: true skips the game's waypoint.
+function Markers.RightClick(m)
+  local ok, handled = pcall(rightClick, m)
+  return ok and handled == true
+end
+
+return Markers

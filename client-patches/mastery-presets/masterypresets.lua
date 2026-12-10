@@ -464,12 +464,16 @@ local function observeAnswers(w)
   observing = true
   pcall(function()
     local current = w.dataLayer:GetDataFromNode(ANSWER_PATH)
-    if type(current) == "string" and string.sub(current, 1, 8) ~= "[Preset]" then lastAlert = current end
+    if type(current) == "string" and string.sub(current, 1, 8) ~= "[Preset]"
+      and string.sub(current, 1, 8) ~= "[Marker]" then
+      lastAlert = current
+    end
   end)
   w.dataLayer:RegisterDataObserver(Presets, ANSWER_PATH, function(_, value)
     if type(value) ~= "string" then return end
     if string.sub(value, 1, 8) ~= "[Preset]" then
-      lastAlert = value
+      -- The map markers' answers are not the group's alert either.
+      if string.sub(value, 1, 8) ~= "[Marker]" then lastAlert = value end
       return
     end
     pcall(onAnswer, value)

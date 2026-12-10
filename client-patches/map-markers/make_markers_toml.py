@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Writes the map markers mod's part of the patch description from your own client.
+
+The patch puts a hook at the start of two functions of lyshineui/worldmap/magicmap.luac and
+keeps the rest of each as shipped:
+  main/8   MagicMap:SetIsVisible(isVisible): MapMarkers.SetVisible(self, isVisible) first, so
+           the module builds its markers and button when the map opens and closes its popup
+           when the map closes;
+  main/48  MagicMap:MapRightClick(): MapMarkers.RightClick(self) first; when it returns true
+           (placing a marker, or a click on one of ours) the shipped waypoint code is skipped.
+The shipped bodies come from a disassembly listing of your own install, so this repository
+never holds the game's code; the part written here does, so keep it out of git (local-data/).
+
+`undying-client-patch mods build` runs this script (mod.toml, [generator]) as
+  make_markers_toml.py <out.toml> <listing.txt>
+  out.toml     where to write the part (local-data/client-patch/mods/map-markers/patch.toml)
+  listing.txt  the disassembly of lyshineui/worldmap/magicmap.luac, as
+               `undying-client-patch lua <assets> DataStrm-part3.pak <entry>` prints it
+"""
+import os
+import re
+import sys
+
+CLIENT_BUILD = "25810808"
+ENTRY = "lyshineui/worldmap/magicmap.luac"
+MODULE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mapmarkers.lua")
+REQUIRE = "LyShineUI.Undying.MapMarkers"
+
+# function -> (what it must start with, the hook). The hooks use only registers the shipped
+# code writes before it reads them (SetIsVisible's first free register is 2, MapRightClick's
+# shipped code starts at 3).
+SET_VISIBLE = "main/8"
+RIGHT_CLICK = "main/48"
+EXPECT = {
+    SET_VISIBLE: ["SETTABLE 0 'isVisible' 1", "SELF 2 0 'SetZoomEnabled'"],
+    RIGHT_CLICK: ["GETGLOBAL 3 'SpectatorUIRequestBus'", "GETTABLE 3 3 'Broadcast'"],
+}
+HOOKS = {
+    SET_VISIBLE: f"""-- (hook) local ok, m = pcall(RequireScript, '{REQUIRE}')
+GETGLOBAL 2 'pcall'
+GETGLOBAL 3 'RequireScript'
+LOADK 4 '{REQUIRE}'
+CALL 2 3 3
+-- if ok then pcall(m.SetVisible, self, isVisible) end
+TEST 2 0
+JMP 5
+GETGLOBAL 4 'pcall'
+GETTABLE 5 3 'SetVisible'
+MOVE 6 0
+MOVE 7 1
+CALL 4 4 1
+-- the shipped SetIsVisible
+""",
+    RIGHT_CLICK: f"""-- (hook) local ok, m = pcall(RequireScript, '{REQUIRE}')
+GETGLOBAL 3 'pcall'
+GETGLOBAL 4 'RequireScript'
+LOADK 5 '{REQUIRE}'
+CALL 3 3 3
+TEST 3 0
+JMP 9
+-- local done, handled = pcall(m.RightClick, self); if done and handled then return end
+GETGLOBAL 5 'pcall'
+GETTABLE 6 4 'RightClick'
+MOVE 7 0
+CALL 5 3 3
+TEST 5 0
+JMP 3
+TEST 6 0
+JMP 1
+RETURN 0 1
+-- the shipped MapRightClick
+""",
+}
+# The hooks' highest register.
+HOOK_TOP = 7
+
+
+def shipped_body(lines, function):
+    start = lines.index(f"== function {function}") + 1
+    end = start
+    while end < len(lines) and not lines[end].startswith("== function"):
+        end += 1
+    return [line.strip() for line in lines[start:end] if line.strip()]
+
+
+def edit(lines, function):
+    body = shipped_body(lines, function)
+    expected = EXPECT[function]
+    if body[: len(expected)] != expected:
+        sys.exit(f"{function} does not start as expected (another client build?): {body[:len(expected)]}")
+    registers = [int(n) for line in body for n in re.findall(r"^\w+ (\d+)", line)]
+    max_stack = max(max(registers) + 3, HOOK_TOP + 3, 8)
+    code = HOOKS[function] + "\n".join(body)
+    return f'''[[file.edit]]
+kind = "lua_function"
+function = "{function}"
+max_stack = {max_stack}
+code = """
+{code}
+"""
+''', len(body)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    out, listing = sys.argv[1], sys.argv[2]
+    lines = open(listing, encoding="utf-8").read().splitlines()
+    # The builder reads `source` relative to the part.
+    source = os.path.relpath(MODULE, os.path.dirname(os.path.abspath(out))).replace(os.sep, "/")
+    visible, visible_lines = edit(lines, SET_VISIBLE)
+    click, click_lines = edit(lines, RIGHT_CLICK)
+    toml = f'''# Map markers: client-patches/map-markers (README.md there).
+# Made by make_markers_toml.py from your own client; holds shipped code, so never commit it.
+client_build = "{CLIENT_BUILD}"
+
+[[new_file]]
+path = "lyshineui/undying/mapmarkers.luac"
+source = "{source}"
+
+[[file]]
+pak = "DataStrm-part3.pak"
+entry = "{ENTRY}"
+{visible}
+{click}'''
+    with open(out, "w", encoding="utf-8", newline="\n") as file:
+        file.write(toml)
+    print(f"{out}: SetIsVisible {visible_lines} and MapRightClick {click_lines} shipped lines")
+
+
+if __name__ == "__main__":
+    main()
