@@ -10,10 +10,11 @@
 -- On the map:
 --   * Each saved marker is a map icon (a copy of the markers layer's IconPrototype, as the game
 --     makes its own icons) with the marker's icon, colour and name as its label.
---   * An "Add Marker" button: after it, a right-click on the map opens the marker popup there
---     instead of setting the waypoint.
---   * A right-click on one of our markers opens the popup for it: name, colour, icon, Save,
---     Set Waypoint and Delete. Elsewhere a right-click sets the waypoint as always.
+--   * A right-click on the map opens a small menu at the cursor: "Ping" (the game's own
+--     right-click: the waypoint there) and "Add Custom Marker" (the marker popup for that spot).
+--     On one of our markers the second is "Edit Marker" (the popup for it: name, colour, icon,
+--     Save, Set Waypoint and Delete). A right-click on the waypoint itself still removes it, and
+--     a spectator's right-click is the game's.
 -- The module talks to the sim with hidden lines, as the mastery presets do: it sends
 -- "!marker ..." through the chat system (the sim takes them and never shows them) and the sim
 -- answers on the group alert channel (Chat.GroupAlertMessage), which the chat window never
@@ -31,6 +32,10 @@ local MAX_MARKERS = 50
 local WAIT_SECONDS = 5
 local PAGE_DELAY = 0.4              -- between list requests: the client throttles rapid sends
 local CLICK_RADIUS = 28             -- viewport pixels: a right-click this near a marker edits it
+local NAME_POLL = 0.2               -- seconds between name checks while the popup is open
+local MENU_W = 300                  -- the right-click menu
+local MENU_ROW = 54
+local MENU_H = 12 + 2 * MENU_ROW + 6
 local NAME_GOOD_ICON = "lyshineui/images/charactercreation/validationicongood.dds"
 local CROSS_ICON = "lyshineui/images/charactercreation/validationiconbad.dds"
 -- Buttons of the map's own canvas to copy (a copy of a button of another canvas does not
@@ -70,13 +75,13 @@ local ICON_GAP = 8
 
 local map = nil              -- the MagicMap element table
 local root = nil             -- the map canvas's top element: our button and popup go there
-local addButton = nil
+local menu = nil             -- { parts, frame, ping, add }: the right-click menu
+local menuAt = nil           -- { position, marker }: what the open menu is for
 local popup = nil            -- { parts, field, mark, title, save, waypoint, delete, swatches, icons }
 local markers = {}           -- id -> { id, x, y, color, icon, name }
 local icons = {}             -- id -> icon entity id on the map
 local loaded = false         -- the whole list arrived
 local listing = nil          -- { page, pages, at }: the next page to ask for, and when
-local placing = false
 local editing = nil          -- { id = nil for a new one, x, y, color, icon }
 local waiting = false
 local waitedAt = 0
@@ -91,6 +96,7 @@ local waitToken = 0
 local timing = nil
 local pageOwner = {}
 local waitOwner = {}
+local nameOwner = {}
 
 local CENTER = nil
 local STRETCH = nil
@@ -172,10 +178,20 @@ local function tidyName(name)
   return (string.gsub(name, "%s+", " "))
 end
 
-local function validName(name)
+-- Why the sim would refuse `name`, or nil when it takes it.
+local function nameProblem(name)
   name = tidyName(name)
   local length = string.len(name)
-  return length >= 1 and length <= NAME_MAX and string.find(name, "^[%w '%.!_%-%?#&%(%)%+:]+$") ~= nil
+  if length == 0 then return "Give the marker a name." end
+  if length > NAME_MAX then return "A name has at most " .. NAME_MAX .. " characters." end
+  if string.find(name, "^[%w '%.!_%-%?#&%(%)%+:]+$") == nil then
+    return "Use letters, digits, spaces and - _ ' . ! ? # & ( ) + : only."
+  end
+  return nil
+end
+
+local function validName(name)
+  return nameProblem(name) == nil
 end
 
 -- "<id>,<x>,<y>,<color>,<icon>,<name>"
@@ -312,17 +328,6 @@ local function image(parent, anchors, left, top, right, bottom, path)
   return id
 end
 
-local function setAddText()
-  if addButton == nil then return end
-  pcall(function()
-    if placing then
-      addButton:SetText("Right-click the map (cancel)")
-    else
-      addButton:SetText("Add Marker (" .. count() .. "/" .. MAX_MARKERS .. ")")
-    end
-  end)
-end
-
 local function refreshPopup()
   if popup == nil or editing == nil then return end
   for index, swatch in ipairs(popup.swatches) do
@@ -350,21 +355,41 @@ local function refreshPopup()
   end)
 end
 
+local function fieldText()
+  local name = ""
+  pcall(function() name = UiTextInputBus.Event.GetText(popup.field) or "" end)
+  return name
+end
+
+-- Shows whether the typed name is one the sim takes: the mark, the reason under the box, and
+-- Save. Runs on the box's change events and on a timer while the popup is open (the events
+-- alone did not reach us in game).
 local lastChecked = nil
 local function checkName(typed)
   if popup == nil or editing == nil then return end
   local name = typed
-  if type(name) ~= "string" then
-    name = ""
-    pcall(function() name = UiTextInputBus.Event.GetText(popup.field) or "" end)
-  end
+  if type(name) ~= "string" then name = fieldText() end
   if name == lastChecked then return end
   lastChecked = name
-  local ok = validName(name)
+  local problem = nameProblem(name)
+  local ok = problem == nil
   if popup.mark ~= nil then
     pcall(function() UiImageBus.Event.SetSpritePathname(popup.mark, ok and NAME_GOOD_ICON or CROSS_ICON) end)
   end
+  if popup.hint ~= nil then
+    -- An empty box is not an error yet: say what to do only once something is typed.
+    local text = problem or ""
+    if name == "" then text = "" end
+    pcall(function() UiTextBus.Event.SetText(popup.hint, text) end)
+  end
   pcall(function() popup.save:SetEnabled(ok and not waiting) end)
+end
+
+local nameTimer = 0
+local function pollName(token)
+  if editing == nil or token ~= nameTimer then return end
+  checkName()
+  later(nameOwner, NAME_POLL, function() pollName(token) end)
 end
 
 local function showPopup(visible)
@@ -381,6 +406,9 @@ local function showPopup(visible)
     end)
     lastChecked = nil
     checkName()
+    nameTimer = nameTimer + 1
+    local token = nameTimer
+    later(nameOwner, NAME_POLL, function() pollName(token) end)
   end
 end
 
@@ -404,9 +432,14 @@ end
 
 local function onSave()
   if editing == nil or waiting then return end
-  local name = ""
-  pcall(function() name = UiTextInputBus.Event.GetText(popup.field) or "" end)
-  if not validName(name) then return end
+  local name = fieldText()
+  local problem = nameProblem(name)
+  if problem ~= nil then
+    lastChecked = nil
+    checkName(name)
+    notify(problem)
+    return
+  end
   name = tidyName(name)
   local e = editing
   closePopup()
@@ -513,21 +546,31 @@ local function buildPopup()
     }, field)
   end)
   made.field = field
+  -- Why the name is refused, under the box: a copy of the popup's description text.
+  local hint = cloneFrom(POPUP_CANVAS, "Description", frame)
+  if hint ~= nil then
+    place(hint, CENTER, -290, top + 186, 290, top + 216)
+    pcall(function() UiTextBus.Event.SetFontSize(hint, 22) end)
+    pcall(function() UiTextBus.Event.SetColor(hint, Color(1.0, 0.45, 0.4)) end)
+    pcall(function() UiTextBus.Event.SetHorizontalTextAlignment(hint, eUiHAlign_Center) end)
+    pcall(function() UiTextBus.Event.SetText(hint, "") end)
+    made.hint = hint
+  end
   -- The colours: the pin, tinted, each with an invisible button over it.
   local colorsWidth = #COLORS * SWATCH + (#COLORS - 1) * SWATCH_GAP
   for index, color in ipairs(COLORS) do
     local left = -colorsWidth / 2 + (index - 1) * (SWATCH + SWATCH_GAP)
-    local swatch = image(frame, CENTER, left, top + 220, left + SWATCH, top + 220 + SWATCH, ICONS[1].path)
+    local swatch = image(frame, CENTER, left, top + 236, left + SWATCH, top + 236 + SWATCH, ICONS[1].path)
     if swatch ~= nil then made.swatches[index] = swatch end
-    overlay(frame, CENTER, left, top + 220, SWATCH, SWATCH, color.name, function() pickColor(index - 1) end)
+    overlay(frame, CENTER, left, top + 236, SWATCH, SWATCH, color.name, function() pickColor(index - 1) end)
   end
   -- The icons, in the chosen colour.
   local iconsWidth = #ICONS * SWATCH + (#ICONS - 1) * ICON_GAP
   for index, icon in ipairs(ICONS) do
     local left = -iconsWidth / 2 + (index - 1) * (SWATCH + ICON_GAP)
-    local id = image(frame, CENTER, left, top + 300, left + SWATCH, top + 300 + SWATCH, icon.path)
+    local id = image(frame, CENTER, left, top + 316, left + SWATCH, top + 316 + SWATCH, icon.path)
     if id ~= nil then made.icons[index] = id end
-    overlay(frame, CENTER, left, top + 300, SWATCH, SWATCH, icon.name, function() pickIcon(index - 1) end)
+    overlay(frame, CENTER, left, top + 316, SWATCH, SWATCH, icon.name, function() pickIcon(index - 1) end)
   end
   -- Save, Set Waypoint and Delete.
   local buttonsTop = POPUP_H / 2 - 90
@@ -541,18 +584,92 @@ local function buildPopup()
   return made
 end
 
-local function onAdd()
-  if not loaded then
+---------------------------------------------------------------------------------------------
+-- The right-click menu.
+
+local function closeMenu()
+  menuAt = nil
+  if menu == nil then return end
+  for _, id in ipairs(menu.parts) do enable(id, false) end
+end
+
+-- The game's own right-click: the waypoint at `position` (or off, when it is on the waypoint).
+local function onPing()
+  local at = menuAt
+  closeMenu()
+  if at == nil or map == nil then return end
+  local position = at.position
+  local marker = at.marker and markers[at.marker]
+  if marker ~= nil then position = Vector3(marker.x, marker.y, 0) end
+  pcall(function() map:SetOrRemoveWaypoint(position) end)
+end
+
+local function onAddOrEdit()
+  local at = menuAt
+  closeMenu()
+  if at == nil or popup == nil then return end
+  local marker = at.marker and markers[at.marker]
+  if marker ~= nil then
+    editing = { id = marker.id, x = marker.x, y = marker.y, color = marker.color, icon = marker.icon }
+  elseif not loaded then
     notify("Your markers are still loading.")
-  elseif placing then
-    placing = false
+    return
   elseif count() >= MAX_MARKERS then
     notify("You can keep at most " .. MAX_MARKERS .. " map markers.")
+    return
   else
-    placing = true
-    notify("Right-click the map where the marker goes.")
+    editing = { x = math.floor(at.position.x + 0.5), y = math.floor(at.position.y + 0.5), color = 0, icon = 0 }
   end
-  setAddText()
+  showPopup(true)
+end
+
+local function buildMenu()
+  local made = { parts = {} }
+  -- An invisible full-screen button behind the menu: a click elsewhere closes it.
+  local blocker = overlay(root, STRETCH, 0, 0, 10, 10, nil, closeMenu)
+  if blocker ~= nil then
+    place(blocker.entityId, STRETCH, -2000, -2000, 2000, 2000)
+    table.insert(made.parts, blocker.entityId)
+  end
+  local frame = cloneFrom(POPUP_CANVAS, "FrameMultiBg", root)
+  if frame == nil then return nil end
+  table.insert(made.parts, frame)
+  local corner = UiAnchors(0, 0, 0, 0)
+  place(frame, corner, 0, 0, MENU_W, MENU_H)
+  made.frame = frame
+  made.ping = cloneButton(frame, corner, 12, 12, MENU_W - 24, MENU_ROW - 6, "Ping", onPing)
+  made.add = cloneButton(frame, corner, 12, 12 + MENU_ROW, MENU_W - 24, MENU_ROW - 6, "Add Custom Marker", onAddOrEdit)
+  if made.ping == nil or made.add == nil then return nil end
+  for _, id in ipairs(made.parts) do enable(id, false) end
+  return made
+end
+
+-- The menu's top left at the cursor, kept on the screen.
+local function placeMenu()
+  local x, y = nil, nil
+  pcall(function()
+    local cursor = CursorBus.Broadcast.GetCursorPosition()
+    local point = UiTransformBus.Event.ViewportPointToLocalPoint(root, cursor)
+    local width = UiTransform2dBus.Event.GetLocalWidth(root)
+    local height = UiTransform2dBus.Event.GetLocalHeight(root)
+    x, y = point.x + 6, point.y + 6
+    if x + MENU_W > width then x = point.x - MENU_W - 6 end
+    if y + MENU_H > height then y = point.y - MENU_H - 6 end
+  end)
+  if x == nil then
+    place(menu.frame, CENTER, -MENU_W / 2, -MENU_H / 2, MENU_W / 2, MENU_H / 2)
+  else
+    place(menu.frame, UiAnchors(0, 0, 0, 0), x, y, x + MENU_W, y + MENU_H)
+  end
+end
+
+local function openMenu(position, marker)
+  if menu == nil then return false end
+  menuAt = { position = position, marker = marker }
+  pcall(function() menu.add:SetText(marker ~= nil and "Edit Marker" or "Add Custom Marker") end)
+  placeMenu()
+  for _, id in ipairs(menu.parts) do enable(id, true) end
+  return true
 end
 
 -- The top element of the map canvas.
@@ -573,12 +690,11 @@ local function build()
   buttonSource = findButtonSource()
   if buttonSource == nil then return false end
   root = topOf(map.entityId)
-  -- The button: bottom centre of the map screen.
-  addButton = cloneButton(root, UiAnchors(0.5, 1, 0.5, 1), -170, -120, 340, 50, "Add Marker", onAdd)
-  if addButton == nil then return false end
-  pcall(function() addButton:SetTooltip("Place a named marker: then right-click the map") end)
   local ok, made = pcall(buildPopup)
   if ok then popup = made end
+  local menuOk, menuMade = pcall(buildMenu)
+  if not menuOk or menuMade == nil then return false end
+  menu = menuMade
   return true
 end
 
@@ -624,7 +740,6 @@ local function onAnswer(text)
     end
     notify(said)
   end
-  setAddText()
 end
 
 local function observeAnswers()
@@ -664,9 +779,8 @@ local function setVisible(m, visible)
   if not isWorldMap(m) then return end
   map = m
   if not visible then
-    placing = false
+    closeMenu()
     closePopup()
-    setAddText()
     return
   end
   if broken then return end
@@ -685,7 +799,6 @@ local function setVisible(m, visible)
     listing = { page = 1 }
     send("!marker list 1")
   end
-  setAddText()
 end
 
 -- MagicMap:SetIsVisible(isVisible), before the game's code.
@@ -711,24 +824,44 @@ local function markerAtCursor()
   return best
 end
 
+-- Whether the cursor is on the waypoint's icon: the game's right-click there removes it
+-- (MagicMap:SetOrRemoveWaypoint does the same test).
+local function onWaypointIcon(m)
+  local on = false
+  pcall(function()
+    local position = m.dataLayer:GetDataFromNode("Hud.LocalPlayer.WaypointPosition")
+    if position == nil or not position:IsFinite() or (position.x <= 0 and position.y <= 0) then return end
+    local icon = m.dataLayer:GetDataFromNode("Hud.LocalPlayer.WayPointEntityId")
+    if not icon then return end
+    local cursor = CursorBus.Broadcast.GetCursorPosition()
+    local point = UiTransformBus.Event.ViewportPointToLocalPoint(icon, cursor)
+    local width = UiTransform2dBus.Event.GetLocalWidth(icon)
+    local height = UiTransform2dBus.Event.GetLocalHeight(icon)
+    local y = point.y + height / 2
+    on = point.x >= 0 and point.x <= width and y >= 0 and y <= height
+  end)
+  return on
+end
+
+local function isSpectating()
+  local ok, yes = pcall(function() return SpectatorUIRequestBus.Broadcast.IsInSpectatorMode() end)
+  return ok and yes == true
+end
+
 local function rightClick(m)
   if not isWorldMap(m) or not built or broken then return false end
   map = m
   if editing ~= nil then return true end
-  if placing then
-    local position = m:GetCursorWorldPosition()
-    placing = false
-    setAddText()
-    if popup == nil then return true end
-    editing = { x = math.floor(position.x + 0.5), y = math.floor(position.y + 0.5), color = 0, icon = 0 }
-    showPopup(true)
-    return true
+  if isSpectating() or onWaypointIcon(m) then
+    closeMenu()
+    return false
   end
+  local position = m:GetCursorWorldPosition()
   local id = markerAtCursor()
-  if id == nil or markers[id] == nil or popup == nil then return false end
-  local marker = markers[id]
-  editing = { id = id, x = marker.x, y = marker.y, color = marker.color, icon = marker.icon }
-  showPopup(true)
+  if id ~= nil and markers[id] == nil then id = nil end
+  if not openMenu(position, id) then return false end
+  -- As the game's right-click ends.
+  pcall(function() m:OnCameraReleased(m.Properties.RotateCameraHitzone) end)
   return true
 end
 
