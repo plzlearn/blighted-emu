@@ -19,10 +19,8 @@
 --     On one of our markers the second is "Edit Marker" (the popup for it: name, colour, icon,
 --     Save, Set Waypoint and Delete). A right-click on the waypoint itself still removes it, and
 --     a spectator's right-click is the game's.
--- The module talks to the sim with hidden lines, as the mastery presets do: it sends
--- "!marker ..." through the chat system (the sim takes them and never shows them) and the sim
--- answers on the group alert channel (Chat.GroupAlertMessage), which the chat window never
--- shows; the module reads the answer and puts the value back as it was.
+-- The module talks to the sim through the shared hidden channel (client-patches/shared/
+-- hidden-channel.lua): it sends "!marker ..." and reads the "[Marker] " answers.
 --
 -- On the compass (lyshineui/compass/compass.luac: CacheAnimations, which its OnInit calls once,
 -- calls CompassReady(compass) first), each shown marker is a point of interest within
@@ -41,9 +39,9 @@
 --     the same channel ("show").
 local Markers = {}
 
-local ANSWER_PATH = "Chat.GroupAlertMessage"
+local Channel = RequireScript("LyShineUI.Undying.Shared.HiddenChannel")
+local ANSWER_PATH = Channel.PATH
 local ANSWER_PREFIX = "[Marker]"
-local OTHER_PREFIX = "[Preset]"     -- the mastery presets' answers: never kept as the alert
 local CHAT_CANVAS = "LyShineUI/HUD/Chat/Chat.uicanvas"
 local POPUP_CANVAS = "LyShineUI/Popup/Popup.uicanvas"
 local ICON_TYPE = "PersonalPin"     -- MapTypes.iconTypes.PersonalPin
@@ -119,16 +117,13 @@ local onCompass = {}         -- marker id -> true: on the compass
 local editing = nil          -- { id = nil for a new one, x, y, color, icon }
 local waiting = false
 local waitedAt = 0
-local lastAlert = ""
 local observed = setmetatable({}, { __mode = "k" })  -- elements whose data layer we watch
 local lastSerial = nil       -- the serial of the last answer handled
 local broken = false
 local built = false
 local waitToken = 0
--- The game's timer (the map's own click delay uses it): a module's own tick never ran (the
--- mastery presets' README). Each purpose has its own owner, as a new delay of an owner may
--- replace its last.
-local timing = nil
+-- The game's timer (Channel.Later). Each purpose has its own owner, as a new delay of an
+-- owner may replace its last.
 local pageOwner = {}
 local waitOwner = {}
 local nameOwner = {}
@@ -144,30 +139,9 @@ local function now()
   return 0
 end
 
--- Runs `fn` after `seconds` through the game's timer; at once without one.
-local function later(owner, seconds, fn)
-  if timing == nil then
-    pcall(function() timing = RequireScript("LyShineUI._Common.TimingUtils") end)
-  end
-  local ok = timing ~= nil and pcall(function() timing:Delay(seconds, owner, function() pcall(fn) end) end)
-  if not ok then pcall(fn) end
-end
-
-local function send(line)
-  pcall(function()
-    ChatComponentBus.Broadcast.SendChatMessage(eChatMessageType_Global, line, "", vector_ItemDescriptor())
-  end)
-end
-
-local function notify(text)
-  if text == nil or text == "" then return end
-  pcall(function()
-    local data = NotificationData()
-    data.type = "Minor"
-    data.text = text
-    UiNotificationsBus.Broadcast.EnqueueNotification(data)
-  end)
-end
+local later = Channel.Later
+local send = Channel.Send
+local notify = Channel.Notify
 
 local function split(text, separator)
   local parts = {}
@@ -1050,40 +1024,16 @@ local RESTORE_DELAY = 0.1
 local function observeAnswers(element, atOnce)
   if element == nil or observed[element] then return end
   observed[element] = true
-  pcall(function()
-    local current = element.dataLayer:GetDataFromNode(ANSWER_PATH)
-    if type(current) == "string" and string.sub(current, 1, 8) ~= ANSWER_PREFIX
-      and string.sub(current, 1, 8) ~= OTHER_PREFIX then
-      lastAlert = current
-    end
-  end)
-  element.dataLayer:RegisterDataObserver(Markers, ANSWER_PATH, function(_, value)
-    if type(value) ~= "string" then return end
-    local head = string.sub(value, 1, 8)
-    if head ~= ANSWER_PREFIX then
-      if head ~= OTHER_PREFIX then lastAlert = value end
-      return
-    end
+  Channel.Watch(element, Markers, ANSWER_PREFIX .. " ", function(value)
     local serial = string.match(value, "^%[Marker%] (%d+) ")
     if serial == nil or serial ~= lastSerial then
       lastSerial = serial
-      pcall(onAnswer, value)
+      onAnswer(value)
     end
-    -- Put the group alert back, so the group window never shows our line. A "show" line (ours)
-    -- is always put back later: the copy that wrote it watches it too.
-    local function restore()
-      pcall(function() LyShineDataLayerBus.Broadcast.SetData(ANSWER_PATH, lastAlert) end)
-    end
-    if atOnce and string.match(value, "^%[Marker%] %d+ show ") == nil then
-      restore()
-    else
-      later({}, RESTORE_DELAY, function()
-        -- Only while our line is still there: a newer value is not ours to replace.
-        local current = nil
-        pcall(function() current = element.dataLayer:GetDataFromNode(ANSWER_PATH) end)
-        if current == nil or current == value then restore() end
-      end)
-    end
+  end, function(value)
+    -- A "show" line (ours) is always put back later: the copy that wrote it watches it too.
+    if atOnce and string.match(value, "^%[Marker%] %d+ show ") == nil then return nil end
+    return RESTORE_DELAY
   end)
 end
 

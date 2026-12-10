@@ -72,7 +72,8 @@ nothing saves.
   `isLabelValid`. Every 0.1 s while the map is open, the module turns on the label of the
   marker under the cursor.
 - **Talking to the sim.** The module sends `!marker list|add|edit|del ...` lines through the
-  chat system. The sim answers on the group alert channel, as for the presets. The list comes
+  chat system. The sim answers on the group alert channel, as for the presets, through the
+  shared `client-patches/shared/hidden-channel.lua`. The list comes
   in pages of 10, asked for one after another 0.4 s apart through the game's `TimingUtils`
   timer: the client throttles rapid sends, and a module's own tick never ran.
 - **The Filters pane row.** The pane (`mapfilterspanel.luac`) lays out copies of

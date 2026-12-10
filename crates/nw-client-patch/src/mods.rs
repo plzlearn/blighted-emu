@@ -10,6 +10,10 @@
 //! [`build_mods`] builds each enabled mod on its own against the real files, refuses mods that
 //! change the same thing ([`conflicts`]), then merges them into one [`Description`] and builds
 //! that, so the bundle proves the mods also fit together.
+//!
+//! Lua that several mods use lives once in the mods folder's [`SHARED_DIR`]: a mod names the
+//! files it uses (`shared = ["hidden-channel"]`), each goes into the bundle at
+//! [`SHARED_PREFIX`]`<name>.luac` once, and two mods adding the same shared file is no conflict.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +33,11 @@ pub const PYTHON_ENV: &str = "UNDYING_PYTHON";
 const DEFAULT_PYTHON: &str = "python3";
 /// The file a generator writes, in the mod's work folder.
 pub const GENERATED_PART: &str = "patch.toml";
+/// The folder, next to the mods, of Lua that several mods use (`<name>.lua`).
+pub const SHARED_DIR: &str = "shared";
+/// Where a shared file goes in the bundle: `RequireScript("LyShineUI.Undying.Shared.<Name>")`
+/// loads `<name>.luac` there (the game lower-cases the path).
+pub const SHARED_PREFIX: &str = "lyshineui/undying/shared/";
 
 /// A mod's `mod.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,6 +62,15 @@ pub struct ModInfo {
     /// A script that writes the part from the player's own client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<Generator>,
+    /// The shared Lua files it uses: names of `<mods folder>/`[`SHARED_DIR`]`/<name>.lua`
+    /// (lower-case letters, digits and `-`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<String>,
+}
+
+/// Where shared file `name` goes in the bundle.
+pub fn shared_path(name: &str) -> String {
+    format!("{SHARED_PREFIX}{}.luac", name.replace('-', ""))
 }
 
 /// How a mod's part is written from the player's own client.
@@ -145,6 +163,12 @@ pub fn read_mod(dir: &Path) -> Result<Mod, String> {
     if info.patch.is_some() == info.generator.is_some() {
         return Err(format!(
             "{}: give exactly one of `patch` and `[generator]`",
+            path.display()
+        ));
+    }
+    if let Some(name) = info.shared.iter().find(|name| !valid_id(name)) {
+        return Err(format!(
+            "{}: shared file `{name}` must be lower-case letters, digits and `-`",
             path.display()
         ));
     }
@@ -268,7 +292,32 @@ pub fn prepare(module: &Mod, assets_dir: &Path, work_dir: &Path) -> Result<ModPa
     };
     let text =
         std::fs::read_to_string(&path).map_err(|e| fail(format!("{}: {e}", path.display())))?;
-    let fragment = toml::from_str(&text).map_err(|e| fail(format!("{}: {e}", path.display())))?;
+    let mut fragment: Fragment =
+        toml::from_str(&text).map_err(|e| fail(format!("{}: {e}", path.display())))?;
+    let shared_dir = module
+        .dir
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(SHARED_DIR);
+    for name in &module.info.shared {
+        let source = shared_dir.join(format!("{name}.lua"));
+        if !source.is_file() {
+            return Err(fail(format!(
+                "shared file `{name}`: {} not found",
+                source.display()
+            )));
+        }
+        fragment.new_files.push(NewFileDescription {
+            path: shared_path(name),
+            source: Some(
+                std::path::absolute(&source)
+                    .unwrap_or(source)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            file: None,
+        });
+    }
     Ok(ModPart {
         id: id.clone(),
         fragment,
@@ -315,14 +364,14 @@ impl Target {
 }
 
 /// Everything two different mods both change, one line each: the same new path (a new file
-/// or a `copy_to`), the same edit target in the same entry (a function, a function inside
+/// or a `copy_to`; a shared file of the same bytes is no conflict), the same edit target in the same entry (a function, a function inside
 /// it, a localization key, a canvas element), or different client builds. Takes each mod's
 /// manifest as built on its own, so element names are resolved to ids.
 pub fn conflicts(mods: &[(String, Manifest)]) -> Vec<String> {
     let mut found = Vec::new();
     let mut builds: Vec<(&str, &str)> = Vec::new();
-    // Lower-case new path -> mod.
-    let mut new_paths: BTreeMap<String, &str> = BTreeMap::new();
+    // Lower-case new path -> (mod, the shared file's sha256).
+    let mut new_paths: BTreeMap<String, (&str, Option<String>)> = BTreeMap::new();
     // (lower-case output path, target, mod).
     let mut targets: Vec<(String, Target, &str)> = Vec::new();
     for (id, manifest) in mods {
@@ -336,24 +385,30 @@ pub fn conflicts(mods: &[(String, Manifest)]) -> Vec<String> {
             ));
         }
         builds.push((id, &manifest.client_build));
-        let mut claim = |path: &str| {
+        let mut claim = |path: &str, shared: Option<String>| {
             let key = path.to_ascii_lowercase();
             match new_paths.get(&key) {
-                Some(other) if *other != id.as_str() => {
+                Some((_, Some(theirs))) if shared.as_deref() == Some(theirs.as_str()) => {}
+                Some((other, _)) if *other != id.as_str() => {
                     found.push(format!("{other} and {id} both add {path}"));
                 }
                 _ => {
-                    new_paths.insert(key, id);
+                    new_paths.insert(key, (id, shared));
                 }
             }
         };
         for file in &manifest.files {
             if let Some(copy_to) = &file.copy_to {
-                claim(copy_to);
+                claim(copy_to, None);
             }
         }
         for file in &manifest.new_files {
-            claim(&file.path);
+            let shared = file
+                .path
+                .to_ascii_lowercase()
+                .starts_with(SHARED_PREFIX)
+                .then(|| file.sha256.clone());
+            claim(&file.path, shared);
         }
         for file in &manifest.files {
             let output = file.output_path().to_ascii_lowercase();
@@ -390,7 +445,8 @@ fn rebase(path: &str, base_dir: &Path) -> String {
 }
 
 /// One description from every part, in order: the edits of one entry (and one `copy_to`) go
-/// into one `[[file]]`, and `source`/`file` paths become absolute.
+/// into one `[[file]]`, a new path (a shared file several mods use) comes once, and
+/// `source`/`file` paths become absolute.
 pub fn merge(parts: &[ModPart], serial: u64, title: &str) -> Description {
     let mut files: Vec<FileDescription> = Vec::new();
     let mut new_files = Vec::new();
@@ -409,6 +465,13 @@ pub fn merge(parts: &[ModPart], serial: u64, title: &str) -> Description {
             }
         }
         for file in &part.fragment.new_files {
+            let path = file.path.to_ascii_lowercase();
+            if new_files
+                .iter()
+                .any(|f: &NewFileDescription| f.path.to_ascii_lowercase() == path)
+            {
+                continue;
+            }
             new_files.push(NewFileDescription {
                 path: file.path.clone(),
                 source: file.source.as_deref().map(|p| rebase(p, &part.base_dir)),
@@ -691,6 +754,97 @@ file = "extra.loc.xml"
     }
 
     #[test]
+    fn a_shared_file_comes_once_and_is_no_conflict() {
+        let file = |id: &str, path: &str, bytes: &[u8]| {
+            (
+                id.to_owned(),
+                Manifest {
+                    serial: 1,
+                    title: id.into(),
+                    client_build: "test".into(),
+                    files: Vec::new(),
+                    new_files: vec![crate::bundle::NewFile::new(path, bytes)],
+                },
+            )
+        };
+        let shared = shared_path("hidden-channel");
+        assert_eq!(shared, "lyshineui/undying/shared/hiddenchannel.luac");
+        assert!(conflicts(&[file("a", &shared, b"x"), file("b", &shared, b"x")]).is_empty());
+        assert_eq!(
+            conflicts(&[file("a", &shared, b"x"), file("b", &shared, b"y")]),
+            [format!("a and b both add {shared}")]
+        );
+        let own = "lyshineui/undying/a.luac";
+        assert_eq!(
+            conflicts(&[file("a", own, b"x"), file("b", own, b"x")]),
+            [format!("a and b both add {own}")],
+            "only shared files may be added twice"
+        );
+
+        let new_file = |path: &str| NewFileDescription {
+            path: path.into(),
+            source: Some("s.lua".into()),
+            file: None,
+        };
+        let with = |id: &str, files: Vec<NewFileDescription>| ModPart {
+            id: id.into(),
+            fragment: Fragment {
+                client_build: "test".into(),
+                files: Vec::new(),
+                new_files: files,
+            },
+            base_dir: PathBuf::from("."),
+        };
+        let merged = merge(
+            &[
+                with("a", vec![new_file(&shared), new_file(own)]),
+                with("b", vec![new_file(&shared)]),
+            ],
+            1,
+            "t",
+        );
+        assert_eq!(merged.new_files.len(), 2);
+    }
+
+    #[test]
+    fn a_mod_names_its_shared_files() {
+        let root = tempfile::tempdir().expect("dir");
+        let mods_dir = root.path().join("mods");
+        let dir = mods_dir.join("uses-shared");
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("patch.toml"), "client_build = \"test\"\n").expect("write");
+        let info = |shared: &str| {
+            format!(
+                "id = \"uses-shared\"\ntitle = \"T\"\nversion = \"1\"\ndescription = \"D\"\npatch = \"patch.toml\"\nshared = [{shared}]\n"
+            )
+        };
+        std::fs::write(dir.join(MOD_FILE), info("\"Bad_Name\"")).expect("write");
+        assert!(read_mod(&dir).is_err(), "names are checked");
+        std::fs::write(dir.join(MOD_FILE), info("\"hidden-channel\"")).expect("write");
+        let module = read_mod(&dir).expect("read");
+        let install = install();
+        assert!(
+            prepare(&module, install.path(), root.path()).is_err(),
+            "a missing shared file is refused"
+        );
+        std::fs::create_dir_all(mods_dir.join(SHARED_DIR)).expect("dir");
+        std::fs::write(
+            mods_dir.join(SHARED_DIR).join("hidden-channel.lua"),
+            "return {}\n",
+        )
+        .expect("write");
+        let part = prepare(&module, install.path(), root.path()).expect("prepared");
+        assert_eq!(part.fragment.new_files.len(), 1);
+        assert_eq!(
+            part.fragment.new_files[0].path,
+            "lyshineui/undying/shared/hiddenchannel.luac"
+        );
+        assert!(Path::new(part.fragment.new_files[0].source.as_deref().unwrap()).is_absolute());
+        // The shared folder is no mod.
+        assert_eq!(discover(&mods_dir).expect("found").len(), 1);
+    }
+
+    #[test]
     fn titles_stay_short() {
         let module = |id: &str| Mod {
             info: ModInfo {
@@ -701,6 +855,7 @@ file = "extra.loc.xml"
                 server_feature: None,
                 patch: Some("p.toml".into()),
                 generator: None,
+                shared: Vec::new(),
             },
             dir: PathBuf::new(),
         };

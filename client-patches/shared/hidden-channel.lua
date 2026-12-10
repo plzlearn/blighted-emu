@@ -1,0 +1,96 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- Project Undying: the hidden channel between our client mods and the sim, shared by the mods
+-- that list it in their mod.toml (`shared = ["hidden-channel"]`). It is shipped once, as
+-- lyshineui/undying/shared/hiddenchannel.luac:
+--   local Channel = RequireScript("LyShineUI.Undying.Shared.HiddenChannel")
+--
+-- A mod sends "!<command> ..." through the chat system. The sim takes such lines and never
+-- shows them, and answers on the group alert channel (Chat.GroupAlertMessage), which the chat
+-- window never shows. A mod's answers start with its own prefix, "[Word] " ("[Preset] ",
+-- "[Marker] "). The mod reads its answer and puts the group alert back as it was, so the group
+-- window never shows our line.
+--
+-- Each canvas's script loads modules in its own Lua environment, so every mod (and every copy
+-- of a mod: the map markers run one for the map and one for the compass) has its own copy of
+-- this module and its own idea of the group alert. A copy that sees another mod's line leaves
+-- it alone: that mod puts the alert back.
+local Channel = {}
+
+Channel.PATH = "Chat.GroupAlertMessage"
+
+local timing = nil
+
+-- Whether `value` is one of our hidden lines, of any mod: "[Word] ...".
+function Channel.IsHidden(value)
+  return type(value) == "string" and string.match(value, "^%[%a+%] ") ~= nil
+end
+
+-- Sends `line` to the sim through the chat system (the sim never shows it).
+function Channel.Send(line)
+  pcall(function()
+    ChatComponentBus.Broadcast.SendChatMessage(eChatMessageType_Global, line, "", vector_ItemDescriptor())
+  end)
+end
+
+-- A minor notification (the sim's answer text, a refusal), when there is text.
+function Channel.Notify(text)
+  if text == nil or text == "" then return end
+  pcall(function()
+    local data = NotificationData()
+    data.type = "Minor"
+    data.text = text
+    UiNotificationsBus.Broadcast.EnqueueNotification(data)
+  end)
+end
+
+-- Runs `fn` after `seconds` through the game's timer (a module's own tick never ran); at once
+-- without one. A new delay of an owner may replace its last, so give each purpose its owner.
+function Channel.Later(owner, seconds, fn)
+  if timing == nil then
+    pcall(function() timing = RequireScript("LyShineUI._Common.TimingUtils") end)
+  end
+  local ok = timing ~= nil and pcall(function() timing:Delay(seconds, owner, function() pcall(fn) end) end)
+  if not ok then pcall(fn) end
+end
+
+-- Watches the answers starting with `prefix` through `element`'s data layer, registered as
+-- `owner` (the mod's table). `onLine(line)` gets each one; then the group alert is put back.
+-- `restoreDelay(line)` (optional) gives seconds to wait first, or nil for at once: a copy that
+-- shares the channel with another copy of the same mod waits, so the other still sees the line.
+-- A delayed put-back is skipped when a newer value came meanwhile.
+function Channel.Watch(element, owner, prefix, onLine, restoreDelay)
+  local lastAlert = ""
+  pcall(function()
+    local current = element.dataLayer:GetDataFromNode(Channel.PATH)
+    if type(current) == "string" and not Channel.IsHidden(current) then lastAlert = current end
+  end)
+  local size = string.len(prefix)
+  element.dataLayer:RegisterDataObserver(owner, Channel.PATH, function(_, value)
+    if type(value) ~= "string" then return end
+    if string.sub(value, 1, size) ~= prefix then
+      -- Another mod's line is not the group's alert; a real alert is kept to put back.
+      if not Channel.IsHidden(value) then lastAlert = value end
+      return
+    end
+    pcall(onLine, value)
+    local function restore()
+      pcall(function() LyShineDataLayerBus.Broadcast.SetData(Channel.PATH, lastAlert) end)
+    end
+    local delay = nil
+    if restoreDelay ~= nil then
+      local ok, seconds = pcall(restoreDelay, value)
+      if ok then delay = seconds end
+    end
+    if delay == nil then
+      restore()
+    else
+      Channel.Later({}, delay, function()
+        local current = nil
+        pcall(function() current = element.dataLayer:GetDataFromNode(Channel.PATH) end)
+        if current == nil or current == value then restore() end
+      end)
+    end
+  end)
+end
+
+return Channel

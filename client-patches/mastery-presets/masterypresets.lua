@@ -28,7 +28,7 @@ local PENCIL = 40
 -- The tab row's top, from the level bar's bottom offset (measured from screenshots: the bar's
 -- offset is not its drawn edge; -39 drew the row 10 units too high, over the level line).
 local ROW_BELOW_BAR = -29
-local ANSWER_PATH = "Chat.GroupAlertMessage"
+local Channel = RequireScript("LyShineUI.Undying.Shared.HiddenChannel")
 local AZOTH_PATH = "Hud.LocalPlayer.Currency.AzothAmount"
 local CHAT_CANVAS = "LyShineUI/HUD/Chat/Chat.uicanvas"
 local POPUP_CANVAS = "LyShineUI/Popup/Popup.uicanvas"
@@ -83,7 +83,6 @@ local previewTab = nil   -- the tab the tree shows when it is not the live tree
 local renameTab = nil    -- the tab the rename popup names, while it is open
 local waiting = false
 local waitedAt = 0
-local lastAlert = ""     -- the group alert text that is not ours, put back after each answer
 local broken = false
 local observing = false
 local ticking = nil
@@ -94,21 +93,8 @@ local function now()
   return 0
 end
 
-local function send(line)
-  pcall(function()
-    ChatComponentBus.Broadcast.SendChatMessage(eChatMessageType_Global, line, "", vector_ItemDescriptor())
-  end)
-end
-
-local function notify(text)
-  if text == nil or text == "" then return end
-  pcall(function()
-    local data = NotificationData()
-    data.type = "Minor"
-    data.text = text
-    UiNotificationsBus.Broadcast.EnqueueNotification(data)
-  end)
-end
+local send = Channel.Send
+local notify = Channel.Notify
 
 -- A crc as a number, whether the game gives a number or a Crc32 value.
 local function number(value)
@@ -462,24 +448,7 @@ end
 local function observeAnswers(w)
   if observing then return end
   observing = true
-  pcall(function()
-    local current = w.dataLayer:GetDataFromNode(ANSWER_PATH)
-    if type(current) == "string" and string.sub(current, 1, 8) ~= "[Preset]"
-      and string.sub(current, 1, 8) ~= "[Marker]" then
-      lastAlert = current
-    end
-  end)
-  w.dataLayer:RegisterDataObserver(Presets, ANSWER_PATH, function(_, value)
-    if type(value) ~= "string" then return end
-    if string.sub(value, 1, 8) ~= "[Preset]" then
-      -- The map markers' answers are not the group's alert either.
-      if string.sub(value, 1, 8) ~= "[Marker]" then lastAlert = value end
-      return
-    end
-    pcall(onAnswer, value)
-    -- Put the group alert back, so the group window never shows our line.
-    pcall(function() LyShineDataLayerBus.Broadcast.SetData(ANSWER_PATH, lastAlert) end)
-  end)
+  Channel.Watch(w, Presets, "[Preset] ", onAnswer)
 end
 
 -- Where the rows go: under the level bar (the parent of ProgressBarFill), as wide as the bar,
