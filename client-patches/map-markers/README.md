@@ -46,9 +46,10 @@ nothing saves.
      the popup to change it, delete it or set the waypoint on it.
   4. A right-click on the waypoint itself still removes it, without the menu, and a
      spectator's right-click is the game's.
-  5. A marker's name shows only while the cursor is on it. The **Custom Markers** button
-     (bottom centre) shows or hides all of them. Hidden markers take no right-clicks, and
-     adding or changing one shows them again. The choice lasts until the game restarts.
+  5. A marker's name shows only while the cursor is on it. The **Custom Markers** checkbox,
+     at the end of the map's Filters pane under its own header, shows or hides all of them.
+     Hidden markers take no right-clicks, and adding or changing one shows them again. The
+     choice lasts until the game restarts.
 - **The icons.** Each marker is a copy of the markers layer's `IconPrototype`, given its data
   the way the layer's own `UpdateRegionLabels` gives a region's:
   - anchors from `WorldPositionToAnchors`;
@@ -67,6 +68,14 @@ nothing saves.
   chat system. The sim answers on the group alert channel, as for the presets. The list comes
   in pages of 10, asked for one after another 0.4 s apart through the game's `TimingUtils`
   timer: the client throttles rapid sends, and a module's own tick never ran.
+- **The Filters pane row.** The pane (`mapfilterspanel.luac`) lays out copies of
+  `FiltersListItem` in the `FiltersList` column, under headers such as
+  `InfluenceHeaderContainer`. The module adds a copy of that header (renamed Custom Markers)
+  and of that row, made in the map's own canvas so the checkbox presses. It then sets the
+  row's checkbox callback to its own: once at once, and again 0.3 s later in case the copy's
+  own script sets its callback when it starts. Each time the map opens, the two are moved to
+  the end of the list. If the pane's elements are not found, a Custom Markers button at the
+  bottom centre does the same.
 - **The name check.** It runs on the name box's change events and also every 0.2 s while the
   popup is open, because the events alone did not update it in game. Save refuses a bad name
   with a notification saying why.
