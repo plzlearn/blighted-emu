@@ -50,6 +50,8 @@ local ARROW_SIZE = 24
 local BORDER = 3
 local MARGIN_LEFT = 40              -- the default place: middle left
 local ICON_POOL = 64                -- icon images on the map
+local ROUTE_POOL = 96               -- route line images on the map (the map routes mod)
+local ROUTE_LINE = 3                -- pixels
 local ICON_SIZE = 20
 -- The heading's sign on screen (Hud.LocalPlayer.PlayerHeading, radians; the compass uses
 -- -heading). Flip here should the arrow or map turn the wrong way.
@@ -62,6 +64,7 @@ local NODES = { show = "Show", square = "Square", rotate = "Rotate", size = "Siz
 
 local settings = nil
 local drawIcons            -- below draw's helpers
+local drawRoutes
 local toRim
 
 -- A trace of the compass copy's start, saved to UndyingMinimapLog_<account>.json next to the
@@ -360,6 +363,20 @@ local function customMarkers()
   end
   if not markersModule then return {} end
   local ok, list = pcall(markersModule.MinimapList)
+  return ok and list or {}
+end
+
+-- Route lines: the map routes mod's copy in this canvas (the map markers' compass hook hands it
+-- the compass), when that mod is installed: { x1, y1, x2, y2, color (Color) } in metres.
+local routesModule = nil
+local function routeLines()
+  if routesModule == nil then
+    local ok, m = pcall(RequireScript, "LyShineUI.Undying.MapRoutes")
+    routesModule = (ok and type(m) == "table" and m.MinimapLines ~= nil) and m or false
+    trace("map routes mod: " .. (routesModule and "found" or "not found"))
+  end
+  if not routesModule then return {} end
+  local ok, list = pcall(routesModule.MinimapLines)
   return ok and list or {}
 end
 
@@ -673,6 +690,59 @@ drawIcons = function(px, py, mpp, size, mapTurn)
   end
 end
 
+-- The segment (x1, y1)-(x2, y2) cut to the square of half side `l` about the centre
+-- (Liang-Barsky); nil when none of it is inside.
+local function clip(x1, y1, x2, y2, l)
+  local dx, dy = x2 - x1, y2 - y1
+  local t0, t1 = 0, 1
+  local edges = { { -dx, x1 + l }, { dx, l - x1 }, { -dy, y1 + l }, { dy, l - y1 } }
+  for _, edge in ipairs(edges) do
+    local p, q = edge[1], edge[2]
+    if p == 0 then
+      if q < 0 then return nil end
+    else
+      local t = q / p
+      if p < 0 then
+        if t > t1 then return nil end
+        if t > t0 then t0 = t end
+      else
+        if t < t0 then return nil end
+        if t < t1 then t1 = t end
+      end
+    end
+  end
+  return x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy
+end
+
+-- The map routes' lines, in the rotor under the icons: each a thin image from one end to the
+-- other, turned along it. They turn with the map, and the mask cuts them to its circle or
+-- square as it does the tiles.
+drawRoutes = function(px, py, mpp, size)
+  local used = 0
+  local pool = ui.routes or {}
+  -- The square the rotor can show when turned, and some more.
+  local reach = size * 0.75
+  for _, line in ipairs(routeLines()) do
+    if used >= #pool then break end
+    local x1, y1, x2, y2 = clip((line.x1 - px) / mpp, -(line.y1 - py) / mpp,
+      (line.x2 - px) / mpp, -(line.y2 - py) / mpp, reach)
+    if x1 ~= nil then
+      local dx, dy = x2 - x1, y2 - y1
+      local length = math.sqrt(dx * dx + dy * dy)
+      if length >= 1 then
+        used = used + 1
+        local id = pool[used]
+        local cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        pcall(function() UiImageBus.Event.SetColor(id, line.color or Color(1, 1, 1, 0.9)) end)
+        place(id, CENTER, cx - length / 2, cy - ROUTE_LINE / 2, cx + length / 2, cy + ROUTE_LINE / 2)
+        rotate(id, math.deg(math.atan2(dy, dx)))
+        enable(id, true)
+      end
+    end
+  end
+  for at = used + 1, #pool do enable(pool[at], false) end
+end
+
 local draws = 0
 local function draw()
   if ui == nil then return end
@@ -741,6 +811,7 @@ local function draw()
   local mapTurn = settings.rotate and -degrees or 0
   rotate(ui.rotor, mapTurn)
   rotate(ui.arrow, settings.rotate and 0 or degrees)
+  pcall(drawRoutes, px, py, mpp, size)
   drawIcons(px, py, mpp, size, mapTurn)
   -- The north mark, on the edge where north is: the circle's, or the square's (out along the
   -- same direction until it meets a side).
@@ -843,6 +914,14 @@ local function build(c)
     local id = image(imageSource, made.rotor)
     enable(id, false)
     made.tiles[at] = { id = id, key = nil, exists = false }
+  end
+  -- Route lines, between the tiles and the icons; each turns about its centre.
+  made.routes = {}
+  for at = 1, ROUTE_POOL do
+    local id = image(imageSource, made.rotor)
+    pcall(function() UiTransformBus.Event.SetPivot(id, Vector2(0.5, 0.5)) end)
+    enable(id, false)
+    made.routes[at] = id
   end
   made.icons = {}
   for at = 1, ICON_POOL do
