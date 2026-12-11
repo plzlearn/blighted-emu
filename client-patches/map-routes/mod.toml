@@ -1,0 +1,12 @@
+# The map routes mod (README.md here; docs/client-patch.md, "Client mods").
+id = "map-routes"
+title = "Map routes"
+version = "0.1.0"
+description = "Routes through waypoints drawn on the world map and the minimap, saved on the server and shared with other players."
+server_feature = "map routes in the sim (bins/sim/src/world/map_routes.rs, migration 0059)"
+# Talks to the sim through client-patches/shared/hidden-channel.lua.
+shared = ["hidden-channel"]
+
+# Only our own module: the map markers mod hooks the shipped functions and hands them on to
+# it, and the minimap mod draws its lines. Enable both with this one.
+patch = "patch.toml"
