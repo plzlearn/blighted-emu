@@ -380,6 +380,14 @@ local function routeLines()
   return ok and list or {}
 end
 
+-- The map routes' waypoint icons: { x, y, icon (sprite path), size } in metres.
+local function routeIcons()
+  routeLines()
+  if not routesModule or routesModule.MinimapIcons == nil then return {} end
+  local ok, list = pcall(routesModule.MinimapIcons)
+  return ok and list or {}
+end
+
 -- The map's other icons. Each source reads what the world map reads (minimap-map-icons notes:
 -- the map's layers use data-layer paths, MapComponentBus getters and broadcast buses, all
 -- reachable from this canvas), and follows the map's Filters pane where the map does
@@ -615,7 +623,7 @@ local function bossMarkers()
 end
 
 -- Drawn in this order: later ones on top.
-local SOURCES = { landmarkMarkers, compassMarkers, bossMarkers, customMarkers, playerMarkers }
+local SOURCES = { routeIcons, landmarkMarkers, compassMarkers, bossMarkers, customMarkers, playerMarkers }
 local REFRESH = 0.5           -- seconds between reading the sources again
 local items_ = {}
 local readAt = -100
