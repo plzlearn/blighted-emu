@@ -131,6 +131,7 @@ mod item_calls;
 mod kill_rewards;
 pub(crate) mod land_claims;
 mod map_markers;
+mod map_routes;
 mod presets;
 mod level_assets;
 mod level_boards;
@@ -1130,6 +1131,10 @@ struct Player {
     masteries: progression::Masteries,
     /// Undying: the named markers on its world map, by id ([`map_markers`]).
     map_markers: Vec<nw_bus::PlayerMapMarker>,
+    /// Undying: the routes on its world map, by id, and the routes other players offered it
+    /// that it did not take or turn down yet ([`map_routes`]; offers are not saved).
+    map_routes: Vec<nw_bus::PlayerMapRoute>,
+    route_offers: Vec<map_routes::RouteOffer>,
     /// Its attribute points.
     attributes: points::Attributes,
     /// Its meta achievements.
@@ -1397,6 +1402,7 @@ impl Player {
             community_goals: self.community_goals.clone(),
             mastery_presets: self.masteries.carried_presets(),
             map_markers: self.map_markers.clone(),
+            map_routes: self.map_routes.clone(),
         }
     }
 
@@ -1644,7 +1650,8 @@ pub struct SimWorld {
     /// Hit, death and facet messages since the last [`SimWorld::take_messages`].
     combat_messages: Vec<Outgoing>,
     /// Undying: the serial of the last hidden answer, of the mastery presets ([`presets`]) and
-    /// the map markers ([`map_markers`]): each answer differs from the last.
+    /// the map markers ([`map_markers`]) and the map routes ([`map_routes`]): each answer differs
+    /// from the last.
     preset_serial: u32,
     /// The players the AFK rule removes, until the server loop takes them ([`afk`]).
     afk_removals: Vec<u64>,
@@ -6488,6 +6495,8 @@ impl SimWorld {
                     )
                     .with_presets(&arrival.progression.mastery_presets),
                     map_markers: arrival.progression.map_markers.clone(),
+                    map_routes: arrival.progression.map_routes.clone(),
+                    route_offers: Vec::new(),
                     attributes: points::Attributes::of(
                         &arrival.progression.attributes,
                         arrival.attribute_version,

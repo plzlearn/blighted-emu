@@ -799,6 +799,26 @@ pub struct PlayerProgression {
     /// Undying: the named markers on its world map (world migration 0058), by id.
     #[serde(default)]
     pub map_markers: Vec<PlayerMapMarker>,
+    /// Undying: the routes on its world map (world migration 0059), by id.
+    #[serde(default)]
+    pub map_routes: Vec<PlayerMapRoute>,
+}
+
+/// Undying: one route a player drew on its world map (world migration 0059).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerMapRoute {
+    /// Its id, 1 or more, unique per player.
+    pub id: u16,
+    /// Its name.
+    pub name: String,
+    /// Its colour, an index into the client mod's list.
+    pub color: u8,
+    /// Whether its last waypoint joins its first.
+    pub looped: bool,
+    /// Whether it is drawn.
+    pub shown: bool,
+    /// Its waypoints in order, in whole metres on the map.
+    pub points: Vec<(i32, i32)>,
 }
 
 /// Undying: one named marker a player placed on its world map (world migration 0058).
@@ -2351,6 +2371,14 @@ mod tests {
                 color: u8::MAX,
                 icon: u8::MAX,
                 name: "Iron vein".to_owned(),
+            }],
+            map_routes: vec![PlayerMapRoute {
+                id: u16::MAX,
+                name: "Iron run".to_owned(),
+                color: u8::MAX,
+                looped: true,
+                shown: false,
+                points: vec![(i32::MIN, i32::MAX), (0, 1)],
             }],
         }
     }
