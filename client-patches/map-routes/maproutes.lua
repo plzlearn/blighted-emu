@@ -8,23 +8,26 @@
 --   MagicMap:MapRightClick()          -> Routes.RightClick(map), before its own menu; true
 --                                        means the click was ours
 --   CompassScreen:CacheAnimations()   -> Routes.CompassReady(compass)
--- and the minimap mod (client-patches/minimap) draws Routes.MinimapLines() in its rotor.
+-- and the minimap mod (client-patches/minimap) draws Routes.MinimapLines() and
+-- Routes.MinimapIcons() in its rotor.
 --
 -- A route is a name, one of 8 colours, whether its last waypoint joins its first, whether it
 -- is drawn, and up to MAX_POINTS waypoints in order (whole metres on the map).
 --
 -- On the map:
---   * A "Routes" button at the bottom right opens the routes panel: New Route, then a row a
---     route (Show/Hide, Edit, Share, Delete; Delete asks again), routes shared with the player
+--   * A Routes tab in the map's side bar (between Wars and Filters) slides out the routes
+--     panel where the game's panels slide out: New Route, then a route a row (Show/Hide, Edit, Share, Delete; Delete asks again), routes shared with the player
 --     first (Accept, Decline), ROWS rows a page.
 --   * Edit mode (New Route or Edit): a bar at the top with the name, the colours, Loop, Undo,
 --     Save and Cancel. A right-click on the map adds a waypoint at the end (or after the one
 --     picked with Insert After); a right-click on a waypoint opens a menu: Move (the next
---     right-click puts it there), Insert After, Remove. Nothing reaches the sim before Save;
---     Cancel or closing the map drops the changes.
+--     right-click puts it there), Insert After, Use Picked Icon, Remove. A row of icons in the
+--     bar picks the icon new waypoints get (a plain dot or a map marker icon). Nothing reaches
+--     the sim before Save; Cancel or closing the map drops the changes.
 --   * Share: the group's members as buttons, or a typed name. The other player is told, and
 --     finds the route at the top of the panel.
---   * Each shown route is drawn as lines through its waypoints, with a dot on each.
+--   * Each shown route is drawn as lines through its waypoints, with a dot (or its icon) on
+--     each.
 -- The module talks to the sim through the shared hidden channel (client-patches/shared/
 -- hidden-channel.lua): it sends "!route ..." and reads the "[Route] " answers
 -- (bins/sim/src/world/map_routes.rs has the lines).
@@ -43,22 +46,30 @@ local POPUP_CANVAS = "LyShineUI/Popup/Popup.uicanvas"
 local NAME_MAX = 24                 -- as the sim (map_markers::marker_name)
 local MAX_ROUTES = 20               -- as the sim (map_routes.rs)
 local MAX_POINTS = 100
-local POINTS_PER_LINE = 16          -- waypoints a "pts" line: a chat line has 256 characters
+local POINTS_PER_LINE = 12          -- waypoints a "pts" line: a chat line has 256 characters
 local MAP_EXTENT = 100000
-local SEND_GAP = 0.45               -- seconds between lines: the client throttles rapid sends
-local WAIT_SECONDS = 8              -- no answer to a save in this long a chunk: give up
+local SEND_GAP = 0.9                -- seconds between lines: the client throttles rapid sends ("Sending
+                                    -- too many messages"), counting the map markers' lines too
+local WAIT_SECONDS = 8              -- no answer to a part of a save in this long: it is sent again
+local PART_TRIES = 3                -- sends of one part before the save gives up
 local LIST_RETRY = 8                -- seconds without an answer before the list is asked again
 local LIST_TRIES = 6
 local COMPASS_START_DELAY = 6       -- seconds after the compass starts before the list is asked
+local MAP_START_DELAY = 2.5         -- seconds after the map first opens: the map markers ask first
+local GET_RETRY = 8                 -- seconds without an answer before waypoints are asked again
+local GET_TRIES = 3
 local CHECK_DELAY = 1.5             -- seconds after a route changed before its waypoints are checked
 local POLL = 0.15                   -- seconds between zoom checks while the map is open
 local CLICK_RADIUS = 22             -- viewport pixels: a right-click this near a waypoint picks it
 local CONFIRM_SECONDS = 4
-local ROWS = 8                      -- panel rows a page
-local LINE_PX = 4                   -- canvas pixels, whatever the zoom
+local ROWS = 7                      -- panel rows a page
+local LINE_PX = 4                   -- UI pixels (of a 1080-high screen), whatever the zoom
+local UI_HEIGHT = 1080
 local DOT_PX = 9
 local START_DOT_PX = 13
 local EDIT_DOT_PX = 16
+local ICON_PX = 24                  -- a waypoint's icon
+local EDIT_ICON_PX = 30
 local LINE_ALPHA = 0.9
 local CIRCLE_SPRITE = "lyshineui/images/common/circle_64x64.dds"
 -- Buttons of the map's own canvas to copy (a copy of a button of another canvas does not
@@ -77,17 +88,33 @@ local COLORS = {
   { name = "Purple", r = 0.75, g = 0.45, b = 1.00 },
 }
 
--- The panel (offsets from its centre-right anchor) and the edit bar.
-local PANEL_W = 820
-local ROW_H = 56
-local PANEL_H = 150 + ROWS * ROW_H + 80
+-- A waypoint's icon: 0 a plain dot, 1.. these (the map markers' icons, as the sim stores them).
+local ICONS = {
+  { name = "Pin", path = "lyshineui/images/map/icon/icon_pin.dds" },
+  { name = "Chest", path = "lyshineui/images/map/icon/gatherables/chestall.dds" },
+  { name = "Fight", path = "lyshineui/images/map/icon/icon_crossedswords_white.dds" },
+  { name = "House", path = "lyshineui/images/map/icon/icon_map_house.dds" },
+  { name = "Ore", path = "lyshineui/images/map/icon/gatherables/iron_compass.dds" },
+  { name = "Herb", path = "lyshineui/images/map/icon/gatherables/herb_compass.dds" },
+  { name = "Wood", path = "lyshineui/images/map/icon/gatherables/ironwood_compass.dds" },
+  { name = "Hunt", path = "lyshineui/images/map/icon/npcs/wolf_compass.dds" },
+  { name = "Inn", path = "lyshineui/images/map/icon/icon_inn.dds" },
+  { name = "Storage", path = "lyshineui/images/map/icon/icon_storage.dds" },
+}
+
+local function iconPath(icon)
+  local entry = ICONS[icon or 0]
+  return entry and entry.path or nil
+end
+
+-- The edit bar, the waypoint menu and the popup (the panel's sizes are with its code).
 local BAR_W = 1240
-local BAR_H = 190
+local BAR_H = 250
 local SWATCH = 40
 local SWATCH_GAP = 10
 local MENU_W = 280
 local MENU_ROW = 54
-local MENU_H = 12 + 3 * MENU_ROW + 6
+local MENU_H = 12 + 4 * MENU_ROW + 6
 local POPUP_W = 760
 local POPUP_H = 470
 
@@ -122,7 +149,7 @@ local confirmDelete = nil    -- the route id whose Delete was pressed once
 local draft = nil            -- the route being edited (see startEdit)
 local menuIndex = nil        -- the waypoint the open waypoint menu is for
 local popupMode = nil        -- { kind = "rename" | "share", route }
-local saving = nil           -- { id, left, name, token }: a save under way
+local saving = nil           -- { id, lines, ends, at, tries, restarted, name, token }: a save under way
 local pendingNew = nil       -- { points, name }: a new route waiting for its id
 local pendingAccept = {}     -- offer ids this copy accepted
 
@@ -176,7 +203,7 @@ end
 
 local function copyPoints(points)
   local list = {}
-  for i, p in ipairs(points) do list[i] = { x = p.x, y = p.y } end
+  for i, p in ipairs(points) do list[i] = { x = p.x, y = p.y, icon = p.icon or 0 } end
   return list
 end
 
@@ -263,10 +290,16 @@ local function askList(listPage, tries)
   end)
 end
 
-local function askPoints(id, from)
-  if asking[id] == from then return end
+-- A throttled line is lost, so waypoints not answered in GET_RETRY seconds are asked again.
+local function askPoints(id, from, tries)
+  if asking[id] == from and tries == nil then return end
   asking[id] = from
   enqueue("!route get " .. id .. " " .. from)
+  -- The lines ahead of it in the queue go first.
+  later({}, GET_RETRY + #queue * SEND_GAP, function()
+    if asking[id] ~= from then return end
+    if (tries or 0) < GET_TRIES then askPoints(id, from, (tries or 0) + 1) else asking[id] = nil end
+  end)
 end
 
 local redraw = nil           -- the map's copy: draws the routes and the panel again
@@ -299,7 +332,11 @@ local function finishSave(ok)
   if saving == nil then return end
   local done = saving
   saving = nil
-  if ok then notify("Saved the route " .. done.name .. ".") end
+  if ok then
+    notify("Saved the route " .. done.name .. ".")
+  else
+    notify("Could not save the route " .. done.name .. ". Edit it and save again.")
+  end
   local route = routes[done.id]
   if route ~= nil and not ok then
     route.stale = true
@@ -307,31 +344,69 @@ local function finishSave(ok)
   end
 end
 
--- Sends `points` of route `id` in parts; this copy keeps them as the route's.
+-- Sends part `saving.at` of the save. A part has no answer when its line or the answer was
+-- lost (the client drops lines sent too fast): it is sent again, at most PART_TRIES times.
+-- Sending the same part twice is harmless: the sim cuts the route back to the part's start.
+local function sendPart()
+  local s = saving
+  if s == nil then return end
+  local at, tries = s.at, s.tries + 1
+  s.tries = tries
+  ask("pts", s.lines[at])
+  later({}, WAIT_SECONDS + #queue * SEND_GAP, function()
+    if saving ~= s or s.at ~= at or s.tries ~= tries then return end
+    if tries < PART_TRIES then sendPart() else finishSave(false) end
+  end)
+end
+
+-- Answer to a part of the save: the route now has `count` waypoints.
+local function partSaved(count)
+  local s = saving
+  if count ~= s.ends[s.at] then return end -- a late answer to a part sent twice
+  s.at = s.at + 1
+  s.tries = 0
+  if s.at > #s.lines then finishSave(true) else sendPart() end
+end
+
+-- A part refused: the sim did not have the parts before it (a line lost on the way). The save
+-- starts over once.
+local function partRefused()
+  local s = saving
+  if s.restarted then
+    finishSave(false)
+    return
+  end
+  s.restarted = true
+  s.at, s.tries = 1, 0
+  sendPart()
+end
+
+-- Sends `points` of route `id` one part after the other; this copy keeps them as the route's.
 local function sendPoints(id, points, name)
-  local lines = {}
+  local lines, ends = {}, {}
   if #points == 0 then
     table.insert(lines, "!route pts " .. id .. " 0")
+    table.insert(ends, 0)
   end
   for start = 0, #points - 1, POINTS_PER_LINE do
     local words = {}
-    for i = start + 1, math.min(#points, start + POINTS_PER_LINE) do
-      table.insert(words, points[i].x .. "," .. points[i].y)
+    local last = math.min(#points, start + POINTS_PER_LINE)
+    for i = start + 1, last do
+      local p = points[i]
+      local word = p.x .. "," .. p.y
+      if (p.icon or 0) > 0 then word = word .. "," .. p.icon end
+      table.insert(words, word)
     end
     table.insert(lines, "!route pts " .. id .. " " .. start .. " " .. table.concat(words, " "))
+    table.insert(ends, last)
   end
-  local token = {}
-  saving = { id = id, left = #lines, name = name, token = token }
+  saving = { id = id, lines = lines, ends = ends, at = 1, tries = 0, name = name }
   local route = routes[id]
   if route ~= nil then
     route.points = copyPoints(points)
     route.stale = false
   end
-  for _, line in ipairs(lines) do ask("pts", line) end
-  -- Lost answers must not keep the save open.
-  later({}, WAIT_SECONDS + #lines * SEND_GAP, function()
-    if saving ~= nil and saving.token == token then finishSave(false) end
-  end)
+  sendPart()
   changed()
 end
 
@@ -386,10 +461,10 @@ local function onGet(id, from, fields)
   if from == 0 then route.points = {} end
   local at = from
   for word in string.gmatch(fields[1] or "", "%S+") do
-    local x, y = string.match(word, "^(%-?%d+),(%-?%d+)$")
+    local x, y, icon = string.match(word, "^(%-?%d+),(%-?%d+),?(%d*)$")
     if x ~= nil then
       at = at + 1
-      route.points[at] = { x = tonumber(x), y = tonumber(y) }
+      route.points[at] = { x = tonumber(x), y = tonumber(y), icon = tonumber(icon) or 0 }
     end
   end
   while #route.points > route.count do table.remove(route.points) end
@@ -449,8 +524,7 @@ local function onAnswer(text)
         if route ~= nil then
           if kind == "pts" then
             if mine and saving ~= nil and saving.id == route.id then
-              saving.left = saving.left - 1
-              if saving.left <= 0 then finishSave(true) end
+              partSaved(b)
             else
               -- Another copy saved it: this copy's waypoints are old.
               route.stale = true
@@ -469,11 +543,13 @@ local function onAnswer(text)
           checkPoints(route.id)
         end
       end
+    elseif mine and kind == "pts" and saving ~= nil then
+      partRefused()
     else
       if mine then notify(said) end
       if mine and kind == "new" then pendingNew = nil end
       if mine and kind == "accept" then table.remove(pendingAccept, 1) end
-      if mine and (kind == "pts" or kind == "set") and saving ~= nil then finishSave(false) end
+      if mine and kind == "set" and saving ~= nil then finishSave(false) end
       if mine and kind == "show" then
         -- The optimistic show/hide is wrong: ask the list again.
         askList(1)
@@ -532,6 +608,29 @@ function Routes.MinimapLines()
   end
   minimapLines = list
   minimapVersion = version
+  return list
+end
+
+local MINIMAP_ICON_PX = 20
+local minimapIconsVersion = -1
+local minimapIcons = {}
+
+-- The shown routes' waypoint icons for the minimap: { x, y, icon (sprite path), size }.
+function Routes.MinimapIcons()
+  if minimapIconsVersion == version then return minimapIcons end
+  local list = {}
+  for _, route in pairs(routes) do
+    if route.shown then
+      for _, p in ipairs(route.points) do
+        local path = iconPath(p.icon)
+        if path ~= nil then
+          table.insert(list, { x = p.x, y = p.y, icon = path, size = MINIMAP_ICON_PX })
+        end
+      end
+    end
+  end
+  minimapIcons = list
+  minimapIconsVersion = version
   return list
 end
 
@@ -600,7 +699,7 @@ end
 local function makeContainer()
   local l = layer()
   if l == nil then return nil end
-  local made = { lines = {}, dots = {}, placed = {}, w = 0, h = 0, scale = 0 }
+  local made = { lines = {}, dots = {}, icons = {}, placed = {}, w = 0, h = 0, scale = 0 }
   made.container = image(l.entityId, "")
   if made.container == nil then return nil end
   place(made.container, STRETCH, 0, 0, 0, 0)
@@ -613,20 +712,33 @@ local function makeContainer()
       UiElementBus.Event.Reparent(made.container, l.entityId, first)
     end
   end)
+  -- Lines and dots in one layer, the waypoints' icons in one over it.
+  local function sublayer()
+    local id = image(made.container, "")
+    if id == nil then return nil end
+    place(id, STRETCH, 0, 0, 0, 0)
+    pcall(function() UiImageBus.Event.SetAlpha(id, 0) end)
+    return id
+  end
+  made.lineLayer = sublayer() or made.container
+  made.iconLayer = sublayer() or made.container
   -- Two invisible points at the container's top corners: their viewport distance over its
   -- width is the zoom.
-  -- The same two on the canvas's top element: viewport pixels a canvas pixel.
-  local function probe(parent, x)
+  -- Two on the canvas's top element, at its top and bottom: the screen's height in viewport
+  -- pixels. (That element is 100 units wide in game, whatever the screen, so its own size says
+  -- nothing.)
+  local function probe(parent, x, y)
     local id = image(parent, "")
     if id == nil then return nil end
-    place(id, UiAnchors(x, 0, x, 0), 0, 0, 0, 0)
+    y = y or 0
+    place(id, UiAnchors(x, y, x, y), 0, 0, 0, 0)
     pcall(function() UiImageBus.Event.SetAlpha(id, 0) end)
     return id
   end
   made.probeA = probe(made.container, 0)
   made.probeB = probe(made.container, 1)
-  made.rootA = probe(root, 0)
-  made.rootB = probe(root, 1)
+  made.rootA = probe(root, 0, 0)
+  made.rootB = probe(root, 0, 1)
   if made.probeA == nil or made.probeB == nil then return nil end
   return made
 end
@@ -639,12 +751,12 @@ local function measure()
     h = UiTransform2dBus.Event.GetLocalHeight(draw.container)
     local a = UiTransformBus.Event.GetViewportPosition(draw.probeA)
     local b = UiTransformBus.Event.GetViewportPosition(draw.probeB)
+    -- Viewport pixels a UI pixel: the game's UI is laid out 1080 high, whatever the screen.
     local viewportPerCanvas = 1
     pcall(function()
-      local rootWidth = UiTransform2dBus.Event.GetLocalWidth(root)
       local ra = UiTransformBus.Event.GetViewportPosition(draw.rootA)
       local rb = UiTransformBus.Event.GetViewportPosition(draw.rootB)
-      if rootWidth > 0 and rb.x - ra.x > 0 then viewportPerCanvas = (rb.x - ra.x) / rootWidth end
+      if rb.y - ra.y > 0 then viewportPerCanvas = (rb.y - ra.y) / UI_HEIGHT end
     end)
     if w > 0 then scale = (b.x - a.x) / w / viewportPerCanvas end
   end)
@@ -685,10 +797,10 @@ local function inBounds(p)
 end
 
 -- The pooled element `n` of `pool` (made when missing).
-local function pooled(pool, n, path)
+local function pooled(pool, n, path, parent)
   local id = pool[n]
   if id == nil then
-    id = image(draw.container, path)
+    id = image(parent or draw.lineLayer or draw.container, path)
     if id == nil then return nil end
     pool[n] = id
   end
@@ -722,7 +834,7 @@ local function drawMap()
   draw.w, draw.h, draw.scale = measure()
   draw.placed = {}
   draw.editDots = {}
-  local lines, dots = 0, 0
+  local lines, dots, icons = 0, 0, 0
   for _, route in ipairs(drawnRoutes()) do
     local points = route.points
     local anchors = {}
@@ -762,11 +874,23 @@ local function drawMap()
           pcall(function() UiImageBus.Event.SetColor(id, color) end)
           table.insert(draw.placed, { kind = "dot", id = id, ax = at.x, ay = at.y, px = px })
         end
+        local path = iconPath(points[i].icon)
+        if path ~= nil then
+          icons = icons + 1
+          local iconId = pooled(draw.icons, icons, path, draw.iconLayer)
+          if iconId ~= nil then
+            pcall(function() UiImageBus.Event.SetSpritePathname(iconId, path) end)
+            pcall(function() UiImageBus.Event.SetColor(iconId, Color(1, 1, 1, 1)) end)
+            local size = route.edit and EDIT_ICON_PX or ICON_PX
+            table.insert(draw.placed, { kind = "icon", id = iconId, ax = at.x, ay = at.y, px = size })
+          end
+        end
       end
     end
   end
   for n = lines + 1, #draw.lines do enable(draw.lines[n], false) end
   for n = dots + 1, #draw.dots do enable(draw.dots[n], false) end
+  for n = icons + 1, #draw.icons do enable(draw.icons[n], false) end
   layoutAll()
 end
 
@@ -774,13 +898,20 @@ local function hideMap()
   if draw == nil then return end
   for _, id in ipairs(draw.lines) do enable(id, false) end
   for _, id in ipairs(draw.dots) do enable(id, false) end
+  for _, id in ipairs(draw.icons) do enable(id, false) end
 end
 
 -- While the map is open: placed again when the zoom changed.
 local pollToken = 0
 local pollOwner = {}
+local onPoll = nil           -- set below: keeps our side bar tab in place
 local function poll(token)
-  if token ~= pollToken or not visible or draw == nil then return end
+  if token ~= pollToken or not visible then return end
+  if onPoll ~= nil then pcall(onPoll) end
+  if draw == nil then
+    later(pollOwner, POLL, function() poll(token) end)
+    return
+  end
   local w, h, scale = measure()
   local function moved(x, y) return math.abs(x - y) > math.max(0.005 * math.abs(y), 0.001) end
   if moved(w, draw.w) or moved(h, draw.h) or moved(scale, draw.scale) then
@@ -1047,7 +1178,7 @@ local function hint()
   if draft.insertAt ~= nil then
     return "Adding after waypoint " .. draft.insertAt .. ". Right-click the last waypoint and pick Insert After to add at the end again."
   end
-  return "Right-click the map to add a waypoint. Right-click a waypoint to move it, add after it or remove it."
+  return "Right-click the map to add a waypoint. Right-click a waypoint to move it, add after it, change its icon or remove it."
 end
 
 refreshBar = function()
@@ -1064,10 +1195,20 @@ refreshBar = function()
       UiImageBus.Event.SetAlpha(swatch, (draft.color == index - 1) and 1 or 0.35)
     end)
   end
+  setLabel(b.iconLabel, "Icon for new waypoints:")
+  for icon, swatch in pairs(b.icons or {}) do
+    pcall(function()
+      if icon == 0 then UiImageBus.Event.SetColor(swatch, colorOf(draft.color)) end
+      UiImageBus.Event.SetAlpha(swatch, (draft.icon == icon) and 1 or 0.35)
+    end)
+  end
   setText(b.loop, draft.looped and "Loop: On" or "Loop: Off")
   pcall(function() b.undo:SetEnabled(#draft.undo > 0) end)
 end
 
+-- Edit mode's helpers; only these five leave the block.
+local endEdit, startEdit, buildBar, buildMenu, editRightClick
+do
 local function pushUndo()
   table.insert(draft.undo, copyPoints(draft.points))
   if #draft.undo > 50 then table.remove(draft.undo, 1) end
@@ -1078,14 +1219,14 @@ local function editChanged()
   drawMap()
 end
 
-local function endEdit()
+function endEdit()
   draft = nil
   closeMenu()
   closePopup()
   if refreshBar ~= nil then refreshBar() end
 end
 
-local function startEdit(route)
+function startEdit(route)
   closeMenu()
   if route == nil then
     if routeCount() >= MAX_ROUTES then
@@ -1096,17 +1237,18 @@ local function startEdit(route)
     local n, taken = 1, {}
     for _, r in pairs(routes) do taken[r.name] = true end
     while taken["Route " .. n] do n = n + 1 end
-    draft = { id = nil, name = "Route " .. n, color = n % #COLORS, looped = false, points = {}, undo = {} }
+    draft = { id = nil, name = "Route " .. n, color = n % #COLORS, looped = false, points = {}, undo = {}, icon = 0 }
   else
     if #route.points ~= route.count then
       notify("That route is still loading.")
       return
     end
-    draft = { id = route.id, name = route.name, color = route.color, looped = route.looped,
+    draft = { id = route.id, name = route.name, color = route.color, looped = route.looped, icon = 0,
       shown = route.shown, points = copyPoints(route.points), undo = {} }
   end
   if ui.panel ~= nil then showParts(ui.panel.parts, false) end
   ui.panelOpen = false
+  if ui.tab ~= nil then pcall(function() ui.tab:SetUnselected() end) end
   editChanged()
 end
 
@@ -1125,8 +1267,17 @@ local function onSave()
   local points = copyPoints(d.points)
   local loop = d.looped and 1 or 0
   if d.id == nil then
-    pendingNew = { points = points, name = d.name }
+    local pending = { points = points, name = d.name }
+    pendingNew = pending
     ask("new", "!route new " .. d.color .. " " .. loop .. " " .. d.name)
+    -- A lost line must not keep the save open.
+    later({}, WAIT_SECONDS + #queue * SEND_GAP, function()
+      if pendingNew == pending then
+        pendingNew = nil
+        notify("Could not save the route " .. d.name .. ". Try again.")
+        askList(1)
+      end
+    end)
   else
     local route = routes[d.id]
     if route == nil then
@@ -1170,7 +1321,13 @@ local function pickColor(index)
   editChanged()
 end
 
-local function buildBar()
+local function pickIcon(icon)
+  if draft == nil then return end
+  draft.icon = icon
+  editChanged()
+end
+
+function buildBar()
   local made = { parts = {}, swatches = {} }
   local f = frame(root, UiAnchors(0.5, 0, 0.5, 0), -BAR_W / 2, 20, BAR_W / 2, 20 + BAR_H)
   if f == nil then return nil end
@@ -1187,6 +1344,21 @@ local function buildBar()
       made.swatches[index] = swatch
     end
     overlay(f, anchor, left, 116, SWATCH, SWATCH, color.name, function() pickColor(index - 1) end)
+  end
+  -- The icon new waypoints get: a dot, then the icons.
+  made.iconLabel = text(f, "Description", anchor, 30, 182, 330, 222, 22)
+  setLabel(made.iconLabel, "Icon for new waypoints:")
+  made.icons = {}
+  for icon = 0, #ICONS do
+    local left = 340 + icon * (SWATCH + SWATCH_GAP)
+    local swatch = image(f, iconPath(icon) or CIRCLE_SPRITE)
+    if swatch ~= nil then
+      local inset = (icon == 0) and 10 or 0
+      place(swatch, anchor, left + inset, 180 + inset, left + SWATCH - inset, 180 + SWATCH - inset)
+      made.icons[icon] = swatch
+    end
+    local label = (icon == 0) and "Dot" or ICONS[icon].name
+    overlay(f, anchor, left, 180, SWATCH, SWATCH, label, function() pickIcon(icon) end)
   end
   local x = 30 + #COLORS * (SWATCH + SWATCH_GAP) + 20
   made.rename = cloneButton(f, anchor, x, 112, 150, 48, "Rename", onRename)
@@ -1220,6 +1392,15 @@ local function onInsertAfter()
   editChanged()
 end
 
+local function onSetIcon()
+  local index = menuIndex
+  closeMenu()
+  if draft == nil or index == nil or draft.points[index] == nil then return end
+  pushUndo()
+  draft.points[index].icon = draft.icon or 0
+  editChanged()
+end
+
 local function onRemove()
   local index = menuIndex
   closeMenu()
@@ -1233,7 +1414,7 @@ local function onRemove()
   editChanged()
 end
 
-local function buildMenu()
+function buildMenu()
   local made = { parts = {} }
   local blocker = overlay(root, STRETCH, 0, 0, 10, 10, nil, function()
     closeMenu()
@@ -1251,7 +1432,8 @@ local function buildMenu()
   made.frame = f
   made.move = cloneButton(f, corner, 12, 12, MENU_W - 24, MENU_ROW - 6, "Move", onMove)
   made.insert = cloneButton(f, corner, 12, 12 + MENU_ROW, MENU_W - 24, MENU_ROW - 6, "Insert After", onInsertAfter)
-  made.remove = cloneButton(f, corner, 12, 12 + 2 * MENU_ROW, MENU_W - 24, MENU_ROW - 6, "Remove", onRemove)
+  made.icon = cloneButton(f, corner, 12, 12 + 2 * MENU_ROW, MENU_W - 24, MENU_ROW - 6, "Use Picked Icon", onSetIcon)
+  made.remove = cloneButton(f, corner, 12, 12 + 3 * MENU_ROW, MENU_W - 24, MENU_ROW - 6, "Remove", onRemove)
   if made.move == nil or made.remove == nil then return nil end
   showParts(made.parts, false)
   return made
@@ -1300,16 +1482,17 @@ local function cursorPoint(m)
   local position = m:GetCursorWorldPosition()
   if position == nil then return nil end
   local function clamp(v) return math.max(0, math.min(MAP_EXTENT, math.floor(v + 0.5))) end
-  local p = { x = clamp(position.x), y = clamp(position.y) }
+  local p = { x = clamp(position.x), y = clamp(position.y), icon = 0 }
   if not inBounds(p) then return nil end
   return p
 end
 
-local function editRightClick(m)
+function editRightClick(m)
   local p = cursorPoint(m)
   if draft.moving ~= nil then
     if p ~= nil then
       pushUndo()
+      p.icon = draft.points[draft.moving].icon or 0
       draft.points[draft.moving] = p
     end
     draft.moving = nil
@@ -1327,6 +1510,7 @@ local function editRightClick(m)
     return
   end
   pushUndo()
+  p.icon = draft.icon or 0
   if draft.insertAt ~= nil then
     table.insert(draft.points, draft.insertAt + 1, p)
     draft.insertAt = draft.insertAt + 1
@@ -1334,6 +1518,7 @@ local function editRightClick(m)
     table.insert(draft.points, p)
   end
   editChanged()
+end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1414,20 +1599,60 @@ local function onRowButton(row, which)
   end
 end
 
-refreshPanel = function()
-  if ui == nil then return end
-  if ui.button ~= nil then setText(ui.button, "Routes (" .. routeCount() .. ")") end
-  local p = ui.panel
-  if p == nil then return end
-  if not ui.panelOpen or draft ~= nil then
-    showParts(p.parts, false)
+-- The game's slide for its map panels (TerritoryStandingsPane SetVisibility): in from x -600
+-- over 0.3 s, fading in; out over 0.5 s, fading out in 0.2 s, then hidden.
+local function slidePanel(p, open)
+  local tweener = nil
+  pcall(function() tweener = ui.tab.ScriptedEntityTweener end)
+  local home = ui.navbarWidth or 0
+  if tweener == nil then
+    showParts(p.parts, open)
+    pcall(function() UiTransformBus.Event.SetLocalPositionX(p.frame, home) end)
     return
   end
-  showParts(p.parts, true)
+  if open then
+    showParts(p.parts, true)
+    pcall(function()
+      tweener:Play(p.frame, 0.3, { opacity = 0 }, { opacity = 1, ease = "QuadOut" })
+      tweener:Play(p.frame, 0.3, { x = -600 }, { x = home, ease = "QuadOut" })
+    end)
+  else
+    -- The game's panel fades out in 0.2 s while it slides. Ours can fade only with a fader;
+    -- without one it slides out in those 0.2 s instead, so it is gone as soon.
+    local fades = false
+    pcall(function() fades = UiFaderBus.Event.GetFadeValue(p.frame) ~= nil end)
+    local ok = pcall(function()
+      if fades then
+        tweener:Play(p.frame, 0.2, { opacity = 1 }, { opacity = 0, ease = "QuadOut" })
+      end
+      tweener:Play(p.frame, fades and 0.5 or 0.2, { x = home }, { x = -600, ease = "QuadOut",
+        onComplete = function()
+          if not p.shown then showParts(p.parts, false) end
+        end })
+    end)
+    if not ok then showParts(p.parts, false) end
+  end
+end
+
+refreshPanel = function()
+  if ui == nil then return end
+  if ui.tab ~= nil then
+    pcall(function() ui.tab:SetTooltip("Routes (" .. routeCount() .. "/" .. MAX_ROUTES .. ")") end)
+  end
+  local p = ui.panel
+  if p == nil then return end
+  local open = ui.panelOpen and draft == nil
+  if open ~= (p.shown or false) then
+    p.shown = open
+    -- Into edit mode it goes at once, so the map is clear to draw on.
+    if not open and draft ~= nil then showParts(p.parts, false) else slidePanel(p, open) end
+  end
+  if not open then return end
   local list = panelItems()
   local pages = pageCount(list)
   page = math.max(1, math.min(page, pages))
   setLabel(p.title, "ROUTES (" .. routeCount() .. "/" .. MAX_ROUTES .. ")")
+  setLabel(p.sub, "Lines through waypoints for your node and chest runs. Share them with your group.")
   setLabel(p.empty, (#list == 0) and (loaded and "No routes yet. Press New Route." or "Loading your routes...") or "")
   for row, made in ipairs(p.rows) do
     local item = list[(page - 1) * ROWS + row]
@@ -1445,48 +1670,315 @@ refreshPanel = function()
   enable(p.pageText, pages > 1)
 end
 
-local function togglePanel()
-  if draft ~= nil then return end
-  ui.panelOpen = not ui.panelOpen
-  if ui.panelOpen then
-    -- Shared routes may have come while the map was shut.
+local build                  -- below: makes the tab, the panel, the bar, the menu and the popup
+
+-- The side bar tab and the panel; only `build` and `onPoll` leave this block.
+do
+local PANEL_W = 546                 -- as the map's slide-out panels (FiltersContainer)
+local ROW_H = 80                    -- a route's name, then its buttons
+local NEW_TOP = 248                 -- under the divider, where the Territories list starts
+local ROWS_TOP = 306
+local TAB_STEP = 96                 -- the side bar's tabs are this far apart (MapMenu:UpdateButtons)
+local PANEL_TYPE = "UndyingRoutes"  -- our panel's type in the map's OnShowPanel
+local paintGlyph               -- below: colours the tab's drawn icon
+
+-- The copied background (FrameMultiBg) in the game's side panel style, as its panels set theirs
+-- (TerritoryStandingsPane: SetFrameStyle(FRAME_STYLE_SIDE_PANEL_LEFT)). Its OnInit sets its
+-- default style, so this is done again each time the panel opens.
+local function styleFrame(id)
+  if id == nil then return end
+  pcall(function()
+    local frameBg = map.registrar:GetEntityTable(id)
+    frameBg:SetFrameStyle(frameBg.FRAME_STYLE_SIDE_PANEL_LEFT)
+  end)
+end
+
+-- Our panel shown or hidden, and our tab marked to match. The game's panels and tabs follow
+-- the map's own OnShowPanel, which onShowPanel below hears too.
+local function setPanelOpen(on)
+  if ui == nil then return end
+  if on and draft ~= nil then return end
+  if on and not ui.panelOpen then
+    -- Routes shared with the player may have come while the panel was shut.
     enqueue("!route offers")
   end
+  ui.panelOpen = on
+  if on and ui.panel ~= nil then styleFrame(ui.panel.frameBg) end
+  -- MapMenuButton: SetSelected() takes no argument and always selects; SetUnselected() lets go.
+  if ui.tab ~= nil then
+    pcall(function() if on then ui.tab:SetSelected() else ui.tab:SetUnselected() end end)
+  end
+  if not on and ui.tab ~= nil then
+    -- A selected tab skips its hover end (MapMenuButton OnUnfocus), and SetUnselected()
+    -- leaves the hover glow: the glow goes here, and our icon's hover with it.
+    ui.tabHover = false
+    pcall(function()
+      local glow = ui.tab.Properties.ButtonFocusGlow
+      local ok = pcall(function()
+        ui.tab.ScriptedEntityTweener:Play(glow, 0.12, { opacity = 0, ease = "QuadIn" })
+      end)
+      if not ok then UiFaderBus.Event.SetFadeValue(glow, 0) end
+    end)
+  end
+  if paintGlyph ~= nil then paintGlyph() end
   refreshPanel()
 end
 
-local function buildPanel()
+local function onTab()
+  -- As the game's tabs: pressing the open panel's tab again does nothing; the < diamond or
+  -- another tab closes it.
+  if ui.panelOpen then return end
+  -- The game's panels close and their tabs let go, as when one of theirs opens.
+  local sent = pcall(function() DynamicBus.Map.Broadcast.OnShowPanel(PANEL_TYPE) end)
+  if not sent or not ui.mapBus then setPanelOpen(true) end
+end
+
+-- The map's DynamicBus.Map handler: another panel opened (or ours, through onTab).
+local mapHandler = {}
+function mapHandler:OnShowPanel(panelType)
+  pcall(setPanelOpen, panelType == PANEL_TYPE)
+end
+
+-- The game's panels, by name: ours closes when one of them shows (in case the map's
+-- OnShowPanel does not reach us).
+local GAME_PANELS = { "ObjectivesLocationListContainer", "CompaniesAtWarContainer",
+  "SettlementWarsContainer", "TerritoryStandingsContainer", "FiltersContainer" }
+
+-- One that turns on while ours is open; one still fading out as ours opens does not count.
+local function closeIfOtherPanel()
+  if ui == nil or ui.gamePanels == nil then return end
+  ui.panelWasOn = ui.panelWasOn or {}
+  for _, id in ipairs(ui.gamePanels) do
+    local ok, on = pcall(function() return UiElementBus.Event.IsEnabled(id) end)
+    on = ok and on
+    local key = tostring(id)
+    if on and not ui.panelWasOn[key] and ui.panelOpen then setPanelOpen(false) end
+    ui.panelWasOn[key] = on
+  end
+end
+
+-- The side bar's elements: { bar, wars, filters, model }, found by name; `model` is the
+-- Territories panel, which ours looks like (the Filters panel when there is none).
+local function sideBar()
+  local found = {}
+  pcall(function()
+    local menu = UiCanvasBus.Event.FindElementByName(map.canvasId, "MapMenuContainer")
+    if menu == nil or not menu:IsValid() then return end
+    local bar = UiElementBus.Event.FindDescendantByName(menu, "ButtonContainer")
+    if bar == nil or not bar:IsValid() then return end
+    found.bar = bar
+    found.wars = UiElementBus.Event.FindChildByName(bar, "CompaniesAtWarButton")
+    found.filters = UiElementBus.Event.FindChildByName(bar, "FilterButton")
+    found.panels = {}
+    for _, name in ipairs(GAME_PANELS) do
+      local id = UiElementBus.Event.FindDescendantByName(menu, name)
+      if id ~= nil and id:IsValid() then table.insert(found.panels, id) end
+    end
+    found.model = UiElementBus.Event.FindDescendantByName(menu, "TerritoryStandingsContainer")
+    if found.model == nil or not found.model:IsValid() then
+      found.model = UiElementBus.Event.FindDescendantByName(menu, "FiltersContainer")
+    end
+  end)
+  return found
+end
+
+local function valid(id)
+  return id ~= nil and id:IsValid()
+end
+
+-- Our tab sits where the game puts the Filters tab, and the Filters tab one step lower.
+-- MapMenu:UpdateButtons() lays the bar out again from time to time; this undoes it.
+local function placeTab()
+  if ui == nil or ui.tab == nil or not valid(ui.filtersTab) then return end
+  pcall(function()
+    -- Filters not where we last put it: the game laid the bar out (or this is the first
+    -- time), so its place is ours and Filters goes a step lower.
+    local filtersY = UiTransformBus.Event.GetLocalPositionY(ui.filtersTab)
+    if ui.movedFiltersY ~= nil and math.abs(filtersY - ui.movedFiltersY) <= 0.5 then return end
+    UiTransformBus.Event.SetLocalPositionY(ui.tab.entityId, filtersY)
+    UiTransformBus.Event.SetLocalPositionY(ui.filtersTab, filtersY + TAB_STEP)
+    ui.movedFiltersY = filtersY + TAB_STEP
+  end)
+end
+
+-- A copy of the Wars tab, between it and Filters: the game's own tab, so it looks and presses
+-- like the others.
+-- The tab's icon, drawn: a route (a line through four dots) in the tab's icon colour, sharp at
+-- any size. The game has no route icon, and the bundle cannot add images.
+local GLYPH_POINTS = { { -22, 16 }, { -7, -8 }, { 8, 8 }, { 23, -16 } }
+local GLYPH_LINE = 4
+local GLYPH_DOT = 11
+
+local function glyphColor(focus)
+  local c = nil
+  pcall(function() c = focus and ui.tab.iconColorFocus or ui.tab.iconColorUnfocus end)
+  return c or (focus and Color(0.93, 0.86, 0.71, 1) or Color(0.7, 0.62, 0.5, 1))
+end
+
+paintGlyph = function()
+  if ui == nil or ui.glyph == nil then return end
+  local c = glyphColor(ui.panelOpen or ui.tabHover)
+  for _, id in ipairs(ui.glyph) do pcall(function() UiImageBus.Event.SetColor(id, c) end) end
+end
+
+local function buildGlyph(parent)
+  local parts = {}
+  for i = 1, #GLYPH_POINTS - 1 do
+    local a, b = GLYPH_POINTS[i], GLYPH_POINTS[i + 1]
+    local dx, dy = b[1] - a[1], b[2] - a[2]
+    local length = math.sqrt(dx * dx + dy * dy)
+    local id = image(parent, "")
+    if id ~= nil then
+      local mx, my = (a[1] + b[1]) / 2, (a[2] + b[2]) / 2
+      place(id, CENTER, mx - length / 2, my - GLYPH_LINE / 2, mx + length / 2, my + GLYPH_LINE / 2)
+      pcall(function() UiTransformBus.Event.SetZRotation(id, math.deg(math.atan2(dy, dx))) end)
+      table.insert(parts, id)
+    end
+  end
+  for i, p in ipairs(GLYPH_POINTS) do
+    local id = image(parent, CIRCLE_SPRITE)
+    if id ~= nil then
+      local half = (i == 1 or i == #GLYPH_POINTS) and (GLYPH_DOT + 3) / 2 or GLYPH_DOT / 2
+      place(id, CENTER, p[1] - half, p[2] - half, p[1] + half, p[2] + half)
+      table.insert(parts, id)
+    end
+  end
+  return parts
+end
+
+onPoll = function()
+  placeTab()
+  closeIfOtherPanel()
+end
+
+local function buildTab(bar)
+  if not valid(bar.bar) or not valid(bar.wars) or not valid(bar.filters) then return nil end
+  local id = UiCanvasBus.Event.CloneElement(map.canvasId, bar.wars, bar.bar, bar.filters)
+  if not valid(id) then return nil end
+  UiElementBus.Event.SetIsEnabled(id, true)
+  local tab = map.registrar:GetEntityTable(id)
+  if tab == nil then return nil end
+  -- Its own icon off; ours drawn in its place.
+  pcall(function() UiElementBus.Event.SetIsEnabled(tab.Properties.ButtonIcon, false) end)
+  ui.glyph = buildGlyph(id)
+  pcall(function()
+    tab:SetHoverStartCallback(function() ui.tabHover = true; paintGlyph() end, Routes)
+    tab:SetHoverEndCallback(function() ui.tabHover = false; paintGlyph() end, Routes)
+  end)
+  pcall(function() tab:ShowCounter(false) end)
+  pcall(function() tab:SetTooltip("Routes") end)
+  pcall(function() tab:SetCallback(function() pcall(onTab) end, Routes) end)
+  pcall(function() tab:SetUnselected() end)
+  return tab
+end
+
+-- The Territories panel's look for ours, copied: its background (FrameMultiBg), its title, its
+-- line of text, its divider, its overlay and its close diamond. Returns the copies' title and text.
+local function panelLook(f, model)
+  local parts = { FrameMultiBg = true, TitleContainer = true, SubText = true,
+    DividerContainer = true, Overlay = true, ButtonClose = true }
+  local title, sub, frameBg = nil, nil, nil
+  if not valid(model) then return nil, nil, nil end
+  pcall(function()
+    local count = UiElementBus.Event.GetNumChildElements(model)
+    for at = 0, count - 1 do
+      local child = UiElementBus.Event.GetChild(model, at)
+      local name = UiElementBus.Event.GetName(child)
+      -- The panel has two SubTexts, one over the other: the first only.
+      if parts[name] and not (name == "SubText" and sub ~= nil) then
+        local copy = UiCanvasBus.Event.CloneElement(map.canvasId, child, f, EntityId())
+        if valid(copy) then
+          UiElementBus.Event.SetIsEnabled(copy, true)
+          if name == "TitleContainer" then
+            title = UiElementBus.Event.FindDescendantByName(copy, "TitleText")
+          elseif name == "FrameMultiBg" then
+            frameBg = copy
+            styleFrame(copy)
+          elseif name == "SubText" then
+            sub = copy
+          elseif name == "ButtonClose" then
+            pcall(function()
+              local button = map.registrar:GetEntityTable(copy)
+              pcall(function() button:SetButtonStyle(button.BUTTON_STYLE_DIAMOND_BACK) end)
+              button:SetCallback(function() setPanelOpen(false) end, Routes)
+            end)
+          end
+        end
+      end
+    end
+  end)
+  return title, sub, frameBg
+end
+
+local function buildPanel(bar)
   local made = { parts = {}, rows = {} }
-  local anchors = UiAnchors(1, 0.5, 1, 0.5)
-  local left = -PANEL_W - 60
-  local f = frame(root, anchors, left, -PANEL_H / 2, left + PANEL_W, PANEL_H / 2)
+  local parent = root
+  local model = bar.model
+  pcall(function()
+    if valid(model) then parent = UiElementBus.Event.GetParent(model) end
+  end)
+  -- The frame: where the game's panels slide out, with the Territories panel's place, size and
+  -- background. Its pivot too, since the panels are put in place by their local position.
+  local f = image(parent, "")
   if f == nil then return nil end
+  made.frame = f
   table.insert(made.parts, f)
+  -- Under the side bar, as the game's panels are (they come before ButtonContainer), so the
+  -- tabs and their "new" diamonds are drawn over it.
+  pcall(function()
+    if valid(bar.bar) and UiElementBus.Event.GetParent(bar.bar) == parent then
+      UiElementBus.Event.Reparent(f, parent, bar.bar)
+    end
+  end)
+  local copied = false
+  pcall(function()
+    if not valid(model) then return end
+    UiTransformBus.Event.SetPivot(f, UiTransformBus.Event.GetPivot(model))
+    UiTransform2dBus.Event.SetAnchors(f, UiTransform2dBus.Event.GetAnchors(model), false, false)
+    UiTransform2dBus.Event.SetOffsets(f, UiTransform2dBus.Event.GetOffsets(model))
+    local sprite = UiImageBus.Event.GetSpritePathname(model)
+    if sprite ~= nil and sprite ~= "" then
+      UiImageBus.Event.SetSpritePathname(f, sprite)
+      UiImageBus.Event.SetImageType(f, UiImageBus.Event.GetImageType(model))
+      UiImageBus.Event.SetColor(f, UiImageBus.Event.GetColor(model))
+      UiImageBus.Event.SetAlpha(f, UiImageBus.Event.GetAlpha(model))
+    else
+      UiImageBus.Event.SetAlpha(f, 0)
+    end
+    copied = true
+  end)
+  if not copied then
+    pcall(function() UiTransformBus.Event.SetPivot(f, Vector2(0, 0.5)) end)
+    place(f, UiAnchors(0, 0, 0, 1), 0, 0, PANEL_W, 0)
+    local back = frame(f, STRETCH, 0, 0, 0, 0)
+    if back == nil then return nil end
+  end
   local corner = UiAnchors(0, 0, 0, 0)
-  made.title = text(f, "Title", corner, 30, 20, PANEL_W - 30, 70, 32)
-  made.new = cloneButton(f, corner, 30, 84, 220, 48, "New Route", function() startEdit(nil) end)
-  made.close = cloneButton(f, corner, PANEL_W - 170, 84, 140, 48, "Close", togglePanel)
-  made.empty = text(f, "Description", corner, 30, 150, PANEL_W - 30, 200, 24)
-  local widths = { 100, 100, 100, 110 }
+  made.title, made.sub, made.frameBg = panelLook(f, model)
+  if made.title == nil then made.title = text(f, "Title", corner, 50, 104, 496, 140, 30, eUiHAlign_Left) end
+  if made.sub == nil then made.sub = text(f, "Description", corner, 50, 162, 496, 211, 22, eUiHAlign_Left) end
+  made.new = cloneButton(f, corner, 50, NEW_TOP, 220, 44, "New Route", function() startEdit(nil) end)
+  made.empty = text(f, "Description", corner, 50, ROWS_TOP, 496, ROWS_TOP + 50, 24, eUiHAlign_Left)
+  local widths = { 104, 104, 104, 104 }
   for row = 1, ROWS do
-    local top = 150 + (row - 1) * ROW_H
+    local top = ROWS_TOP + (row - 1) * ROW_H
     local line = { buttons = {} }
-    line.label = text(f, "Description", corner, 30, top + 4, 330, top + ROW_H - 8, 24, eUiHAlign_Left)
-    local x = 340
+    line.label = text(f, "Description", corner, 50, top, 496, top + 30, 24, eUiHAlign_Left)
+    local x = 50
     for which = 1, 4 do
-      local button = cloneButton(f, corner, x, top + 4, widths[which], ROW_H - 10, "", function() onRowButton(row, which) end)
+      local button = cloneButton(f, corner, x, top + 32, widths[which], 40, "", function() onRowButton(row, which) end)
       if button ~= nil then table.insert(line.buttons, button) end
-      x = x + widths[which] + 8
+      x = x + widths[which] + 10
     end
     table.insert(made.rows, line)
   end
-  local bottom = 150 + ROWS * ROW_H + 14
-  made.prev = cloneButton(f, corner, PANEL_W / 2 - 200, bottom, 100, 46, "<", function()
+  local bottom = ROWS_TOP + ROWS * ROW_H + 4
+  made.prev = cloneButton(f, corner, 73, bottom, 100, 44, "<", function()
     page = page - 1
     refreshPanel()
   end)
-  made.pageText = text(f, "Description", corner, PANEL_W / 2 - 90, bottom + 6, PANEL_W / 2 + 90, bottom + 40, 24)
-  made.next = cloneButton(f, corner, PANEL_W / 2 + 100, bottom, 100, 46, ">", function()
+  made.pageText = text(f, "Description", corner, 183, bottom + 6, 363, bottom + 40, 24)
+  made.next = cloneButton(f, corner, 373, bottom, 100, 44, ">", function()
     page = page + 1
     refreshPanel()
   end)
@@ -1498,17 +1990,28 @@ end
 ---------------------------------------------------------------------------------------------
 -- The hooks (the map's copy).
 
-local function build()
+build = function()
   CENTER = UiAnchors(0.5, 0.5, 0.5, 0.5)
   STRETCH = UiAnchors(0, 0, 1, 1)
   buttonSource = findButtonSource()
   if buttonSource == nil then return false end
   root = topOf(map.entityId)
   ui = { panelOpen = false }
-  ui.button = cloneButton(root, UiAnchors(1, 1, 1, 1), -360, -110, 300, 46, "Routes", function() togglePanel() end)
-  if ui.button == nil then return false end
-  pcall(function() ui.button:SetTooltip("Your routes: draw, edit and share lines across the map") end)
-  local ok, made = pcall(buildPanel)
+  local bar = sideBar()
+  local okTab, tab = pcall(buildTab, bar)
+  if okTab and tab ~= nil then
+    ui.tab = tab
+    ui.filtersTab = bar.filters
+    pcall(function() ui.navbarWidth = tab.UIStyle.MAP_NAVBAR_WIDTH end)
+  else
+    -- No side bar to join (the game changed it): a button at the bottom right instead.
+    ui.fallback = cloneButton(root, UiAnchors(1, 1, 1, 1), -360, -110, 300, 46, "Routes", function()
+      pcall(setPanelOpen, not ui.panelOpen)
+    end)
+    if ui.fallback == nil then return false end
+  end
+  if type(ui.navbarWidth) ~= "number" then ui.navbarWidth = 124 end
+  local ok, made = pcall(buildPanel, bar)
   if ok then ui.panel = made end
   ok, made = pcall(buildBar)
   if ok then ui.bar = made end
@@ -1517,7 +2020,14 @@ local function build()
   ok, made = pcall(buildPopup)
   if ok then ui.popup = made end
   if ui.panel == nil or ui.bar == nil or ui.menu == nil or ui.popup == nil then return false end
+  ui.gamePanels = bar.panels
+  -- Told when any of the map's panels opens, as the game's panels are.
+  pcall(function()
+    ui.mapBus = DynamicBus.Map.Connect(ui.panel.frame, mapHandler)
+  end)
+  placeTab()
   return true
+end
 end
 
 redraw = function()
@@ -1548,6 +2058,7 @@ local function setVisible(m, on)
     if ui ~= nil then
       ui.panelOpen = false
       if ui.panel ~= nil then showParts(ui.panel.parts, false) end
+      if ui.tab ~= nil then pcall(function() ui.tab:SetUnselected() end) end
     end
     hideMap()
     return
@@ -1563,7 +2074,13 @@ local function setVisible(m, on)
     observeAnswers(m, true)
   end
   visible = true
-  if not loaded and (listing == nil or listing == 0) then askList(1) end
+  if onPoll ~= nil then pcall(onPoll) end
+  if not loaded and (listing == nil or listing == 0) then
+    listing = -1
+    later({}, MAP_START_DELAY, function()
+      if not loaded and listing == -1 then askList(1) end
+    end)
+  end
   redraw()
   startPoll()
 end
