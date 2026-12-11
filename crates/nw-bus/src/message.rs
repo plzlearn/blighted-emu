@@ -817,8 +817,9 @@ pub struct PlayerMapRoute {
     pub looped: bool,
     /// Whether it is drawn.
     pub shown: bool,
-    /// Its waypoints in order, in whole metres on the map.
-    pub points: Vec<(i32, i32)>,
+    /// Its waypoints in order: x and y in whole metres on the map, and an icon (0 a plain dot,
+    /// 1 and more an icon of the client mod's list, from 1; world migration 0060).
+    pub points: Vec<(i32, i32, u8)>,
 }
 
 /// Undying: one named marker a player placed on its world map (world migration 0058).
@@ -2378,7 +2379,7 @@ mod tests {
                 color: u8::MAX,
                 looped: true,
                 shown: false,
-                points: vec![(i32::MIN, i32::MAX), (0, 1)],
+                points: vec![(i32::MIN, i32::MAX, u8::MAX), (0, 1, 0)],
             }],
         }
     }

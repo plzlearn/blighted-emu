@@ -10,8 +10,9 @@
 //! - `!route new <color> <loop> <name>` makes an empty, shown one;
 //! - `!route set <id> <color> <loop> <shown> <name>` changes one's look and name;
 //! - `!route show <id> <0|1>` draws or hides one;
-//! - `!route pts <id> <start> <x>,<y> ...` keeps one's first `start` waypoints and puts the
-//!   given ones after them (a chat line is short, so a long route is sent in parts);
+//! - `!route pts <id> <start> <x>,<y>[,<icon>] ...` keeps one's first `start` waypoints and
+//!   puts the given ones after them (a chat line is short, so a long route is sent in parts);
+//!   `<icon>` is 0 (a plain dot, also when left out) or a map marker icon from 1;
 //! - `!route del <id>` removes one;
 //! - `!route share <id> <character name>` offers a copy to a player of this sim;
 //! - `!route offers` asks for the routes offered to the player;
@@ -24,7 +25,7 @@
 //!
 //! - `list`: `a` and `b` are the page and the page count; the fields are the page's routes.
 //! - `get`: `a` is the route's id and `b` the first index; the one field is the waypoints,
-//!   `<x>,<y>` apart by spaces.
+//!   `<x>,<y>,<icon>` apart by spaces.
 //! - `new`, `set`, `show`, `pts`, `del`, `accept`: `a` is the route's id (0 when refused) and
 //!   `b` the route count; the field is the route (none for `del` or a refusal).
 //! - `share`: `a` is the route's id; there are no fields, only the text.
@@ -43,7 +44,7 @@ use bevy_ecs::entity::Entity;
 use nw_bus::{ConnectionRef, PlayerMapRoute};
 
 use super::gm_chat::{GM_COMMAND_PREFIX, GmChat};
-use super::map_markers::{MARKER_COLORS, MARKER_NAME_MAX, marker_name};
+use super::map_markers::{MARKER_COLORS, MARKER_ICONS, MARKER_NAME_MAX, marker_name};
 use super::{Player, SimWorld};
 
 /// The command word.
@@ -106,7 +107,7 @@ pub(super) enum RouteAsk {
     Points {
         id: u16,
         start: usize,
-        points: Vec<(i32, i32)>,
+        points: Vec<(i32, i32, u8)>,
     },
     /// Route `id` away.
     Delete { id: u16 },
@@ -146,9 +147,15 @@ fn flag(word: Option<&&str>) -> Option<bool> {
     }
 }
 
-fn point(word: &str) -> Option<(i32, i32)> {
-    let (x, y) = word.split_once(',')?;
-    Some((x.parse().ok()?, y.parse().ok()?))
+fn point(word: &str) -> Option<(i32, i32, u8)> {
+    let mut parts = word.split(',');
+    let x = parts.next()?.parse().ok()?;
+    let y = parts.next()?.parse().ok()?;
+    let icon = match parts.next() {
+        Some(icon) => icon.parse().ok().filter(|icon| *icon <= MARKER_ICONS)?,
+        None => 0,
+    };
+    parts.next().is_none().then_some((x, y, icon))
 }
 
 /// The [`RouteAsk`] of chat line `line`; `None` when it is no `!route` line, the usage when its
@@ -241,8 +248,10 @@ pub(super) enum RouteRefusal {
     Color,
     /// A waypoint off the map.
     Place,
-    /// Past [`MAX_POINTS`] waypoints, or a `start` past the route's end.
+    /// Past [`MAX_POINTS`] waypoints.
     Points,
+    /// A `start` past the route's end: a part before it was lost on the way.
+    Gap,
     /// No route with that id.
     Unknown,
     /// No offer with that id.
@@ -267,6 +276,7 @@ fn refusal_text(refusal: &RouteRefusal) -> String {
         RouteRefusal::Color => "That colour is not offered.".to_owned(),
         RouteRefusal::Place => "A waypoint is off the map.".to_owned(),
         RouteRefusal::Points => format!("A route has at most {MAX_POINTS} waypoints."),
+        RouteRefusal::Gap => "Part of the route was lost on the way; save it again.".to_owned(),
         RouteRefusal::Unknown => "That route is gone.".to_owned(),
         RouteRefusal::UnknownOffer => "That shared route is gone.".to_owned(),
         RouteRefusal::Empty => "A route needs 2 waypoints or more to be shared.".to_owned(),
@@ -364,13 +374,16 @@ pub(super) fn change_routes(
         RouteAsk::Points { id, start, points } => {
             let at = find(routes, *id)?;
             let route = &mut routes[at];
-            if *start > route.points.len() || start + points.len() > MAX_POINTS {
+            if *start > route.points.len() {
+                return Err(RouteRefusal::Gap);
+            }
+            if start + points.len() > MAX_POINTS {
                 return Err(RouteRefusal::Points);
             }
             let range = 0..=MAP_EXTENT;
             if !points
                 .iter()
-                .all(|(x, y)| range.contains(x) && range.contains(y))
+                .all(|(x, y, _)| range.contains(x) && range.contains(y))
             {
                 return Err(RouteRefusal::Place);
             }
@@ -489,7 +502,7 @@ pub(super) fn answer_line(
                     .iter()
                     .skip(*from)
                     .take(POINTS_PAGE)
-                    .map(|(x, y)| format!("{x},{y}"))
+                    .map(|(x, y, icon)| format!("{x},{y},{icon}"))
                     .collect();
                 format!(
                     "{ROUTE_ANSWER} {serial} {kind} 1 {id} {from}|{}",
@@ -693,7 +706,7 @@ mod tests {
         RouteAsk::Points {
             id,
             start,
-            points: points.to_vec(),
+            points: points.iter().map(|&(x, y)| (x, y, 0)).collect(),
         }
     }
 
@@ -777,13 +790,42 @@ mod tests {
 
     #[test]
     fn a_full_pts_line_fits_in_a_chat_line() {
-        // The client sends 16 waypoints a line; the biggest still fits.
-        let points = vec![format!("{MAP_EXTENT},{MAP_EXTENT}"); 16].join(" ");
+        // The client sends 12 waypoints a line; the biggest still fits.
+        let points = vec![format!("{MAP_EXTENT},{MAP_EXTENT},{MARKER_ICONS}"); 12].join(" ");
         let line = format!("!route pts 65535 84 {points}");
         assert!(
             nw_messages::social::chat::chat_line_fits(&line, 0),
             "{}",
             line.len()
+        );
+    }
+
+    #[test]
+    fn waypoints_carry_icons() {
+        let ask = |line: &str| read_route(line).expect("a route line");
+        assert_eq!(
+            ask("!route pts 3 0 10,20,4 30,40 50,60,0"),
+            Ok(RouteAsk::Points {
+                id: 3,
+                start: 0,
+                points: vec![(10, 20, 4), (30, 40, 0), (50, 60, 0)],
+            })
+        );
+        let past = format!("!route pts 3 0 10,20,{}", MARKER_ICONS + 1);
+        assert!(ask(&past).is_err(), "an icon past the list");
+        assert!(ask("!route pts 3 0 10,20,1,2").is_err(), "four numbers");
+
+        let mut routes = Vec::new();
+        change_routes(&mut routes, &new("Chests")).expect("made");
+        let points = RouteAsk::Points {
+            id: 1,
+            start: 0,
+            points: vec![(10, 20, 4), (30, 40, 0)],
+        };
+        change_routes(&mut routes, &points).expect("saved");
+        assert_eq!(
+            answer_line(&routes, &RouteAsk::Get { id: 1, from: 0 }, Ok(0), 3),
+            "[Route] 3 get 1 1 0|10,20,4 30,40,0|"
         );
     }
 
@@ -823,9 +865,9 @@ mod tests {
         assert_eq!(change_routes(&mut routes, &pts(2, 0, &first)), Ok(2));
         assert_eq!(change_routes(&mut routes, &pts(2, 18, &[(50, 60)])), Ok(2));
         assert_eq!(routes[1].points.len(), 19);
-        assert_eq!(routes[1].points[18], (50, 60));
+        assert_eq!(routes[1].points[18], (50, 60, 0));
         assert_eq!(change_routes(&mut routes, &pts(2, 2, &[(1, 1)])), Ok(2));
-        assert_eq!(routes[1].points, [(0, 0), (1, 1), (1, 1)]);
+        assert_eq!(routes[1].points, [(0, 0, 0), (1, 1, 0), (1, 1, 0)]);
         assert_eq!(change_routes(&mut routes, &pts(2, 0, &[])), Ok(2));
         assert!(routes[1].points.is_empty());
 
@@ -834,7 +876,7 @@ mod tests {
         };
         assert_eq!(
             refused(&mut routes, pts(2, 1, &[(1, 1)])),
-            RouteRefusal::Points,
+            RouteRefusal::Gap,
             "a start past the end"
         );
         let many: Vec<(i32, i32)> = vec![(1, 1); MAX_POINTS + 1];
@@ -870,7 +912,7 @@ mod tests {
             color: 3,
             looped: true,
             shown: false,
-            points: vec![(1, 2), (3, 4)],
+            points: vec![(1, 2, 3), (3, 4, 0)],
         };
         let mut offers = Vec::new();
         assert_eq!(add_offer(&mut offers, "Ann", &route), Ok(1));
@@ -921,10 +963,10 @@ mod tests {
         change_routes(&mut routes, &pts(3, 18, &points[18..])).expect("part");
         let get = answer_line(&routes, &RouteAsk::Get { id: 3, from: 50 }, Ok(0), 9);
         assert!(
-            get.starts_with("[Route] 9 get 1 3 50|50,150 51,151 "),
+            get.starts_with("[Route] 9 get 1 3 50|50,150,0 51,151,0 "),
             "{get}"
         );
-        assert!(get.ends_with(" 59,159|"), "{get}");
+        assert!(get.ends_with(" 59,159,0|"), "{get}");
         assert_eq!(
             answer_line(&routes, &RouteAsk::Get { id: 99, from: 0 }, Ok(0), 10),
             "[Route] 10 get 0 0 0|That route is gone."

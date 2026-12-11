@@ -1378,7 +1378,7 @@ mod tests {
                 color: 1,
                 looped: true,
                 shown: true,
-                points: vec![(8_912, 5_430), (8_950, 5_402)],
+                points: vec![(8_912, 5_430, 2), (8_950, 5_402, 0)],
             }],
         };
         assert_eq!(
@@ -1542,7 +1542,7 @@ mod tests {
                     color: 1,
                     looped: true,
                     shown: true,
-                    points: vec![(8_912, 5_430), (8_950, 5_402)],
+                    points: vec![(8_912, 5_430, 2), (8_950, 5_402, 0)],
                 }],
             }
         );
