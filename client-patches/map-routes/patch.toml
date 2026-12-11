@@ -1,0 +1,8 @@
+# Map routes: client-patches/map-routes (README.md there). Only our own module: the map
+# markers mod's hooks hand the map and the compass on to it, so this part holds no game code
+# and is committed.
+client_build = "25810808"
+
+[[new_file]]
+path = "lyshineui/undying/maproutes.luac"
+source = "maproutes.lua"

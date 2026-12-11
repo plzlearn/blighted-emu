@@ -143,6 +143,19 @@ local later = Channel.Later
 local send = Channel.Send
 local notify = Channel.Notify
 
+-- The map routes mod (client-patches/map-routes) hooks no shipped function of its own: two
+-- mods cannot hook one function, and it needs the ones hooked here. So this module hands the
+-- map's open and close, its right-click and the compass's start on to it, when it is in the
+-- bundle (this canvas's copy of it, as RequireScript gives).
+local routesModule = nil
+local function mapRoutes()
+  if routesModule == nil then
+    local ok, m = pcall(RequireScript, "LyShineUI.Undying.MapRoutes")
+    routesModule = (ok and type(m) == "table" and m.RightClick ~= nil) and m or false
+  end
+  return routesModule or nil
+end
+
 local function split(text, separator)
   local parts = {}
   local from = 1
@@ -1093,6 +1106,8 @@ end
 function Markers.SetVisible(m, visible)
   local ok = pcall(setVisible, m, visible)
   if not ok then broken = true end
+  local routes = mapRoutes()
+  if routes ~= nil then pcall(routes.SetVisible, m, visible) end
 end
 
 -- The marker of ours nearest the cursor, within CLICK_RADIUS viewport pixels.
@@ -1176,6 +1191,15 @@ end
 
 -- MagicMap:MapRightClick(), before the game's code: true skips the game's waypoint.
 function Markers.RightClick(m)
+  -- A route being edited takes the right-click first.
+  local routes = mapRoutes()
+  if routes ~= nil then
+    local done, taken = pcall(routes.RightClick, m)
+    if done and taken == true then
+      closeMenu()
+      return true
+    end
+  end
   local ok, handled = pcall(rightClick, m)
   return ok and handled == true
 end
@@ -1203,6 +1227,8 @@ end
 
 function Markers.CompassReady(c)
   pcall(compassReady, c)
+  local routes = mapRoutes()
+  if routes ~= nil then pcall(routes.CompassReady, c) end
 end
 
 -- For the minimap mod, which runs in the compass's canvas too and so gets this same copy from
