@@ -13,8 +13,9 @@ use crate::PATCH_PAK_NAME;
 pub const BUNDLE_FORMAT: &str = "undying-client-patch/1";
 /// Signed before the manifest bytes, so the signature cannot be reused for anything else.
 const SIGNING_CONTEXT: &[u8] = b"undying-client-patch/1\n";
-/// Largest bundle accepted.
-pub const MAX_BUNDLE_BYTES: usize = 1 << 20;
+/// Largest bundle accepted. A texture is about 1.8 times its size in a bundle (base64 in the
+/// manifest, which is base64 again in the envelope).
+pub const MAX_BUNDLE_BYTES: usize = 8 << 20;
 /// Size of an Ed25519 public key.
 pub const PUBLIC_KEY_LEN: usize = 32;
 const SIGNATURE_LEN: usize = 64;
@@ -83,8 +84,41 @@ pub struct NewFile {
 }
 
 /// File types a [`NewFile`] may have: compiled Lua 5.1 in the client's layout (checked by
-/// [`crate::lua::parse`]) and localization text.
-const NEW_FILE_ENDINGS: [&str; 2] = [".luac", ".loc.xml"];
+/// [`crate::lua::parse`]), localization text and DDS textures (checked by [`check_dds`]).
+const NEW_FILE_ENDINGS: [&str; 3] = [".luac", ".loc.xml", ".dds"];
+
+/// `DDS ` and the size of the header after it.
+const DDS_MAGIC: &[u8; 4] = b"DDS ";
+const DDS_HEADER_LEN: usize = 124;
+/// The largest side of a texture.
+const MAX_DDS_SIDE: u32 = 16384;
+
+/// Whether `bytes` start as a DDS texture: the magic, the header size, a width and a height,
+/// and more bytes than the header. A new file has its own path, so it never stands in for one of
+/// the game's split textures (`.dds.1` and so on are not allowed).
+fn check_dds(bytes: &[u8]) -> Result<(), String> {
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    if bytes.get(..4) != Some(DDS_MAGIC.as_slice()) {
+        return Err("no DDS magic".into());
+    }
+    if word(4) != Some(DDS_HEADER_LEN as u32) {
+        return Err("not a DDS header".into());
+    }
+    let (Some(height), Some(width)) = (word(12), word(16)) else {
+        return Err("DDS header cut off".into());
+    };
+    if !(1..=MAX_DDS_SIDE).contains(&width) || !(1..=MAX_DDS_SIDE).contains(&height) {
+        return Err(format!("texture size {width} x {height} is not allowed"));
+    }
+    if bytes.len() <= DDS_MAGIC.len() + DDS_HEADER_LEN {
+        return Err("no texture data".into());
+    }
+    Ok(())
+}
 
 impl NewFile {
     /// A new file of `bytes` at `path`.
@@ -133,6 +167,11 @@ impl NewFile {
         }
         if lower.ends_with(".loc.xml") && nw_formats::loc::parse_loc_xml(&bytes).is_err() {
             return refuse("not a localization file".into());
+        }
+        if lower.ends_with(".dds")
+            && let Err(error) = check_dds(&bytes)
+        {
+            return refuse(format!("not a texture: {error}"));
         }
         Ok(())
     }
@@ -637,6 +676,45 @@ pub(crate) mod tests {
             open_bundle(&vec![b' '; MAX_BUNDLE_BYTES + 1], &public),
             Err(BundleError::TooLarge(_))
         ));
+    }
+
+    /// A DDS header of `width` x `height` and `data` bytes of texture.
+    fn dds(width: u32, height: u32, data: usize) -> Vec<u8> {
+        let mut bytes = DDS_MAGIC.to_vec();
+        bytes.extend_from_slice(&(DDS_HEADER_LEN as u32).to_le_bytes());
+        bytes.extend_from_slice(&0x1007u32.to_le_bytes());
+        bytes.extend_from_slice(&height.to_le_bytes());
+        bytes.extend_from_slice(&width.to_le_bytes());
+        bytes.resize(DDS_MAGIC.len() + DDS_HEADER_LEN + data, 0);
+        bytes
+    }
+
+    #[test]
+    fn a_new_texture_must_be_a_dds() {
+        let manifest = |path: &str, bytes: &[u8]| Manifest {
+            serial: 1,
+            title: "test".into(),
+            client_build: "test".into(),
+            files: Vec::new(),
+            new_files: vec![NewFile::new(path, bytes)],
+        };
+        let texture = dds(8, 4, 32);
+        assert!(manifest("lyshineui/undying/logo.dds", &texture).validate().is_ok());
+        assert!(manifest("lyshineui/undying/Logo.DDS", &texture).validate().is_ok());
+        for bad in [
+            b"PNG!".to_vec(),
+            dds(8, 4, 0),
+            dds(0, 4, 32),
+            dds(MAX_DDS_SIDE + 1, 4, 32),
+            texture[..12].to_vec(),
+        ] {
+            assert!(
+                manifest("lyshineui/undying/logo.dds", &bad).validate().is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(manifest("lyshineui/undying/logo.dds.1", &texture).validate().is_err());
+        assert!(manifest("lyshineui/undying/logo.png", &texture).validate().is_err());
     }
 
     /// A signed manifest with an unknown kind or field is still refused.
