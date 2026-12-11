@@ -1,0 +1,16 @@
+# The Project NP logo mod (README.md here; docs/client-patch.md, "Client mods").
+id = "projectnp-logo"
+title = "Project NP logo"
+version = "1.0.0"
+description = "The Project NP logo in place of the game's logo on the attract screen (Press any button to continue)."
+# No server side.
+
+# The part hooks the shipped LegalScreen:SetScreenCoverVisible, so make_logo_toml.py writes it
+# from your own client at build time. It also turns projectnp-logo.png into the texture there,
+# so no texture file is committed.
+[generator]
+script = "make_logo_toml.py"
+
+[[generator.listing]]
+pak = "DataStrm-part3.pak"
+entry = "lyshineui/main menu/legalscreen.luac"

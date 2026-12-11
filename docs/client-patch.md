@@ -616,7 +616,12 @@ entry = "lyshineui/skills/masterytreewindow.luac"
 A **part** is a patch description without `serial` and `title`: `client_build`, `[[new_file]]`
 and `[[file]]` with `[[file.edit]]` (kinds `loc_text`, `canvas_enabled`, `canvas_offsets`,
 `canvas_reparent`, `lua_function`). The `source` and `file` paths of a `[[new_file]]` are
-relative to the part.
+relative to the part. A new file is a script (`.luac`), a localization file (`.loc.xml`) or a
+texture (`.dds`, checked for a DDS header). The repository tracks no `.dds`
+(`scripts/no-game-data.sh`), so a mod's generator writes its textures from our own images at
+build time (`client-patches/projectnp-logo/logo_image.py` turns a PNG into the layout of the
+game's UI images). A bundle is capped at 8 MiB, and a texture takes about 1.8 times its size in
+it (base64 in the manifest, which is base64 again in the envelope).
 
 The build runs a generator with `python3` (or `$UNDYING_PYTHON`):
 `<script> <out-part.toml> <listing>...`. Each listing is one `[[generator.listing]]` script,
