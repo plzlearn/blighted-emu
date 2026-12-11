@@ -773,6 +773,18 @@ fn player_progression(saved: SavedProgression, now_ns: u64) -> PlayerProgression
                 name: marker.name,
             })
             .collect(),
+        map_routes: saved
+            .map_routes
+            .into_iter()
+            .map(|route| nw_bus::PlayerMapRoute {
+                id: route.id,
+                name: route.name,
+                color: route.color,
+                looped: route.looped,
+                shown: route.shown,
+                points: route.points,
+            })
+            .collect(),
     }
 }
 
@@ -1360,6 +1372,14 @@ mod tests {
                 icon: 1,
                 name: "Iron vein".to_owned(),
             }],
+            map_routes: vec![nw_db::SavedMapRoute {
+                id: 3,
+                name: "Iron run".to_owned(),
+                color: 1,
+                looped: true,
+                shown: true,
+                points: vec![(8_912, 5_430), (8_950, 5_402)],
+            }],
         };
         assert_eq!(
             player_progression(saved, SAVED_NS + AWAY_NS),
@@ -1515,6 +1535,14 @@ mod tests {
                     color: 3,
                     icon: 1,
                     name: "Iron vein".to_owned(),
+                }],
+                map_routes: vec![nw_bus::PlayerMapRoute {
+                    id: 3,
+                    name: "Iron run".to_owned(),
+                    color: 1,
+                    looped: true,
+                    shown: true,
+                    points: vec![(8_912, 5_430), (8_950, 5_402)],
                 }],
             }
         );

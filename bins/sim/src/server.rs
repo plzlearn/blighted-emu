@@ -3088,6 +3088,18 @@ fn saved_progression(progression: &PlayerProgression, taken_at_ms: u64) -> Saved
                 name: marker.name.clone(),
             })
             .collect(),
+        map_routes: progression
+            .map_routes
+            .iter()
+            .map(|route| nw_db::SavedMapRoute {
+                id: route.id,
+                name: route.name.clone(),
+                color: route.color,
+                looped: route.looped,
+                shown: route.shown,
+                points: route.points.clone(),
+            })
+            .collect(),
     }
 }
 
