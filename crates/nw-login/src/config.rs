@@ -125,9 +125,21 @@ pub struct EdgeConfig {
     /// the day stays the `[cms]` file.
     #[serde(default)]
     pub website: Option<WebsiteConfig>,
+    /// What the launcher gets besides sign-in (`[launcher]`); left out: nothing more.
+    #[serde(default)]
+    pub launcher: LauncherConfig,
     /// Worlds, one `[[world]]` block each.
     #[serde(rename = "world")]
     pub worlds: Vec<WorldConfig>,
+}
+
+/// `[launcher]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LauncherConfig {
+    /// The signed client interface bundle (made with the `nw-client-patch` tool's `seal`) that
+    /// `GET /launcher/client-patch` serves; left out or missing: `404`, no update.
+    pub client_patch: Option<std::path::PathBuf>,
 }
 
 const fn default_public_https_port() -> u16 {

@@ -354,6 +354,13 @@ free = false
 # The address that gets the voice code's call statistics.
 # telemetry_url = "https://game.example.org"
 
+# What the launcher gets besides sign-in. Left out, nothing more.
+# [launcher]
+# The signed client interface bundle that GET /launcher/client-patch serves (made with
+# `projectnp-client-patch seal`, crates/nw-client-patch). Read on each request, so a new bundle
+# needs no restart; left out or missing, the launcher gets 404 and applies nothing.
+# client_patch = "/srv/projectnp/client-patch/bundle.json"
+
 # One [[world]] section for each world. Copy the section for a second world, with its own id,
 # rep-gateway, world database and servers.
 [[world]]
