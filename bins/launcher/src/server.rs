@@ -11,6 +11,31 @@ const HTTPS_PREFIX: &str = "https://";
 /// Separator between the host and the port.
 const PORT_SEPARATOR: char = ':';
 
+/// Debug builds only: an environment variable naming a server the launcher connects to at start,
+/// for a developer's own test world (for example `projectnp.test:8443`). Any valid address is
+/// taken, also one outside the community's domains; release builds ignore the variable.
+pub const SERVER_OVERRIDE_ENV: &str = "PROJECTNP_SERVER";
+
+/// Whether this build takes [`SERVER_OVERRIDE_ENV`]: debug builds only, so a variable set on a
+/// player's PC cannot send a release launcher to another server at start.
+pub const SERVER_OVERRIDE_ENABLED: bool = cfg!(debug_assertions);
+
+/// The server named by [`SERVER_OVERRIDE_ENV`], trimmed, when this build takes it and it is a
+/// valid address ([`api_base_url`]).
+pub fn server_override(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    server_override_with(lookup, SERVER_OVERRIDE_ENABLED)
+}
+
+/// [`server_override`] with the build rule given, so the tests cover both builds.
+fn server_override_with(lookup: impl Fn(&str) -> Option<String>, enabled: bool) -> Option<String> {
+    if !enabled {
+        return None;
+    }
+    lookup(SERVER_OVERRIDE_ENV)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| api_base_url(value).is_ok())
+}
+
 /// A server address that cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ServerAddressError {
@@ -140,6 +165,28 @@ mod tests {
             api_base_url("example.org:443").as_deref(),
             Ok("https://login.example.org")
         );
+    }
+
+    #[test]
+    fn only_debug_builds_take_the_server_override() {
+        let test_world =
+            |name: &str| (name == SERVER_OVERRIDE_ENV).then(|| " projectnp.test:8443 ".to_owned());
+        assert_eq!(
+            server_override_with(test_world, true).as_deref(),
+            Some("projectnp.test:8443")
+        );
+        assert_eq!(
+            server_override_with(test_world, false),
+            None,
+            "release build"
+        );
+        let none = |_: &str| None;
+        assert_eq!(server_override_with(none, true), None);
+        let bad = |_: &str| Some("not a server".to_owned());
+        assert_eq!(server_override_with(bad, true), None);
+        let forbidden = |_: &str| Some("d2c74t4zimux3r.cloudfront.net".to_owned());
+        assert_eq!(server_override_with(forbidden, true), None);
+        assert_eq!(SERVER_OVERRIDE_ENABLED, cfg!(debug_assertions));
     }
 
     #[test]

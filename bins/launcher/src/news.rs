@@ -36,8 +36,9 @@ const MAX_PICTURE_BYTES: u64 = 4 * 1024 * 1024;
 /// memory one decode may take.
 const MAX_SOURCE_SIDE: u32 = 4096;
 const MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
-/// Width a picture is scaled down to, and the JPEG quality of the cached copy.
-pub const PICTURE_WIDTH: u32 = 960;
+/// Width a picture is scaled down to (wide enough to fill the window as the backdrop), and the
+/// JPEG quality of the cached copy.
+pub const PICTURE_WIDTH: u32 = 1600;
 const PICTURE_QUALITY: u8 = 85;
 /// Cache file of the last feed, in the settings folder.
 pub const NEWS_FILE: &str = "news.json";

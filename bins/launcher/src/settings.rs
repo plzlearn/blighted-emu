@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::options::LaunchOptions;
 use crate::server::api_base_url;
 
-/// Folder under the user config folder.
-pub const SETTINGS_DIR: &str = "blighted-launcher";
+/// Folder under the user config folder. It is this launcher's own, so it never shares settings
+/// with the upstream launcher (`blighted-launcher`).
+pub const SETTINGS_DIR: &str = "projectnp-launcher";
 /// Settings file name.
 pub const SETTINGS_FILE: &str = "settings.json";
 /// File mode of the settings file on Unix: owner read and write only.
@@ -25,7 +26,7 @@ const OWNER_ONLY_MODE: u32 = 0o600;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
-    /// The website's dark violet theme.
+    /// The dark theme (gold on a deep blue-black ground).
     #[default]
     Night,
     /// A light theme of the same colours.
@@ -199,7 +200,7 @@ fn config_dir(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     }
 }
 
-/// `<user config folder>/blighted-launcher/settings.json`.
+/// `<user config folder>/projectnp-launcher/settings.json`.
 pub fn default_settings_path() -> Result<PathBuf, SettingsError> {
     config_dir(|name| std::env::var(name).ok())
         .map(|dir| dir.join(SETTINGS_DIR).join(SETTINGS_FILE))

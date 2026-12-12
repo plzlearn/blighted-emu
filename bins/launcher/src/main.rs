@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `BlightedLauncher`: the player launcher window.
+//! `ProjectNPLauncher`: the player launcher window.
 
 // A window program on Windows: no console window opens beside the launcher.
 #![windows_subsystem = "windows"]
@@ -10,13 +10,14 @@ use std::process::ExitCode;
 use launcher::commands::{self, AppState};
 use launcher::install_crypto_provider;
 use launcher::news::{NewsCache, NewsState};
+use launcher::server::server_override;
 use launcher::session::Session;
 use launcher::settings::{Settings, default_settings_path};
 use launcher::steam;
 use launcher::updates::{self, UpdateState};
 
 /// Title of the error box. The window title is in `tauri.conf.json`.
-const APP_NAME: &str = "Blighted New World launcher";
+const APP_NAME: &str = "Project NP";
 
 fn main() -> ExitCode {
     install_crypto_provider();
@@ -39,10 +40,22 @@ fn main() -> ExitCode {
     settings.options.fill_from_env(lookup);
     let found = steam::scan(lookup);
     settings.options.fill_from_scan(&found);
-    let session = Session::new(path, settings, found);
+    let mut session = Session::new(path, settings, found);
+    // Debug builds only: a developer's test world named by PROJECTNP_SERVER.
+    if let Some(server) = server_override(lookup) {
+        session = session.with_server(server);
+    }
     let news = NewsState::open(NewsCache::new(session.settings_dir()));
-    let result = tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
+    // The updater plugin needs a `plugins.updater` block in `tauri.conf.json` to start. This
+    // launcher has none while its update check is off (`updates::UPDATES_ENABLED`), so the plugin
+    // is not registered and nothing is fetched from the upstream releases.
+    let builder = tauri::Builder::default();
+    let builder = if updates::UPDATES_ENABLED {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
+    };
+    let result = builder
         .manage(AppState::new(session, news))
         .manage(UpdateState::default())
         .invoke_handler(tauri::generate_handler![

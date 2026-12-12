@@ -12,6 +12,8 @@ const { listen } = window.__TAURI__.event;
 const element = (id) => document.getElementById(id);
 /** The heading of the server row when no server is connected. */
 const NO_SERVER = "No server";
+/** The upstream launcher this one is built on, named in the credits line. */
+const UPSTREAM_URL = "https://github.com/BlightedEmu/blighted-emu";
 
 let view = null;
 let serversOpen = false;
@@ -290,6 +292,7 @@ element("log-out").addEventListener("click", () => call("log_out"));
 element("proton-pick").addEventListener("change", (event) => saveOptions({ proton: event.target.value }));
 element("environment").addEventListener("change", (event) => saveOptions({ environment: event.target.value }));
 element("find-paths").addEventListener("click", () => call("find_paths"));
+element("upstream-link").addEventListener("click", () => call("open_link", { url: UPSTREAM_URL }));
 document.querySelectorAll("[data-theme-choice]").forEach((button) => {
   button.addEventListener("click", () => call("set_theme", { theme: button.dataset.themeChoice }));
 });

@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn the_direct_launch_needs_three_paths_and_defaults_the_prefix() {
-        let settings_dir = Path::new("/cfg/blighted-launcher");
+        let settings_dir = Path::new("/cfg/projectnp-launcher");
         let mut options = LaunchOptions {
             game_exe: "/g/BlightedNewWorld.exe".to_owned(),
             proton: "/p/proton".to_owned(),

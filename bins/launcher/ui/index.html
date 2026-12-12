@@ -4,14 +4,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Blighted New World launcher</title>
+  <title>Project NP</title>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
+  <!-- Behind the whole window: the featured news post's picture, or the bundled Nighthaven
+       picture when it has none (news.js). -->
+  <div class="backdrop" id="backdrop" aria-hidden="true">
+    <img id="backdrop-picture" class="shown" src="img/backdrop-nighthaven.jpg" data-address="img/backdrop-nighthaven.jpg" alt="">
+    <div class="backdrop-shade"></div>
+  </div>
+
   <aside class="side">
-    <img class="crest" src="img/crest.png" alt="">
-    <h1 class="wordmark">Blighted<br><em>New World</em></h1>
+    <!-- The Project NP logo: the NP emblem over a crossed bow and spear, with its lettering. -->
+    <header class="brand">
+      <img class="logo" src="img/logo.png" alt="">
+      <h1 class="unseen">Project NP: a New World preservation project</h1>
+    </header>
 
     <section class="server">
       <div>
@@ -52,8 +62,8 @@
         <input class="field" id="password" type="password" placeholder="Password" autocomplete="current-password">
         <input class="field" id="login-code" placeholder="Authenticator code, if you set one" autocomplete="one-time-code" inputmode="text" spellcheck="false">
         <div class="row">
-          <button type="submit" class="button primary" id="log-in">Log In</button>
-          <button type="button" class="button" id="make-account">Make Account</button>
+          <button type="submit" class="button primary" id="log-in">Log in</button>
+          <button type="button" class="button" id="make-account">Make account</button>
         </div>
       </form>
       <div id="discord-login" hidden>
@@ -65,12 +75,16 @@
         </form>
       </div>
       <div id="logged-in" hidden>
-        <button type="button" class="play" id="play">PLAY</button>
+        <button type="button" class="play" id="play">Play</button>
         <button type="button" class="link-button" id="log-out">Log out</button>
       </div>
     </section>
 
-    <footer class="side-foot"><span class="meta" id="version"></span></footer>
+    <footer class="side-foot">
+      <span class="meta" id="version"></span>
+      <p class="meta notice">Credits: based on the BlightedEmu launcher (GPL-3.0-or-later):
+        <button type="button" class="link-button" id="upstream-link">github.com/BlightedEmu/blighted-emu</button></p>
+    </footer>
   </aside>
 
   <main class="main">
@@ -80,13 +94,13 @@
         <button type="button" class="tab" role="tab" data-tab="options">Options</button>
         <button type="button" class="tab" role="tab" data-tab="settings">Settings</button>
       </div>
-      <button type="button" class="update-state" id="update-state" disabled></button>
+      <button type="button" class="update-state" id="update-state" disabled hidden></button>
     </nav>
 
-    <section class="page" data-page="news">
-      <h2 class="page-title">News</h2>
-      <p class="meta" id="news-status" hidden></p>
-      <div id="news-posts"></div>
+    <section class="page news-page" data-page="news">
+      <h2 class="unseen">News</h2>
+      <p class="meta news-status" id="news-status" hidden></p>
+      <div class="news" id="news-posts"></div>
     </section>
 
     <section class="page" data-page="options" hidden>
@@ -102,7 +116,7 @@
       <label class="field-label" for="environment">Extra environment</label>
       <p class="hint">One NAME=value per line.</p>
       <textarea class="field mono" id="environment" rows="3" spellcheck="false"></textarea>
-      <div class="row"><button type="button" class="button" id="find-paths">Find Paths</button></div>
+      <div class="row"><button type="button" class="button" id="find-paths">Find paths</button></div>
     </section>
 
     <section class="page" data-page="settings" hidden>
@@ -137,6 +151,18 @@
       </div>
     </section>
   </main>
+
+  <div class="popup" id="reader" hidden>
+    <article class="dialog reader" role="dialog" aria-modal="true" aria-labelledby="reader-title">
+      <div class="row spread">
+        <div id="reader-meta"></div>
+        <button type="button" class="link-button" id="reader-close">Close</button>
+      </div>
+      <h2 id="reader-title"></h2>
+      <img class="reader-picture" id="reader-picture" alt="" hidden>
+      <div id="reader-body"></div>
+    </article>
+  </div>
 
   <div class="popup" id="update-popup" hidden>
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="update-title">

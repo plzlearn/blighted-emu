@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use crate::api::{ApiError, LauncherApi, discord_login_page};
 use crate::aws_proxy::AwsProxy;
+use crate::client_patch;
 use crate::game::{
     PATCHED_EXE_NAME, append_override_config, game_arguments, is_retail_prefix, open_outside,
 };
@@ -143,8 +144,9 @@ pub enum Event {
     Connected(String, LauncherApi, LauncherInfo),
     /// Logged in with this launcher token.
     LoggedIn(String),
-    /// The game process started.
-    GameStarted(Child),
+    /// The game process started; the text is the interface update line, if any
+    /// ([`crate::client_patch::Outcome::line`]).
+    GameStarted(Child, Option<String>),
     /// The session ended.
     LoggedOut,
     /// The server no longer knows the launcher token.
@@ -196,6 +198,7 @@ fn windows_play_job(
     info: LauncherInfo,
     token: String,
     options: LaunchOptions,
+    settings_dir: PathBuf,
 ) -> impl FnOnce() -> Event + Send + 'static {
     move || {
         let launch = match checked_windows_launch(options.windows_launch()) {
@@ -205,6 +208,9 @@ fn windows_play_job(
         if let Err(error) = patch_client_files(&launch.exe) {
             return Event::Failed(error);
         }
+        // The interface update must be in place before the game opens its paks; its failure
+        // never stops the start.
+        let patch_line = client_patch::before_start(&api, &launch.exe, &settings_dir).line();
         let environment = match options.environment(false) {
             Ok(environment) => environment,
             Err(error) => return Event::Failed(error.to_string()),
@@ -220,7 +226,7 @@ fn windows_play_job(
                 &environment,
             )
         }) {
-            Ok(child) => Event::GameStarted(child),
+            Ok(child) => Event::GameStarted(child, patch_line),
             Err(error) => Event::Failed(error.to_string()),
         }
     }
@@ -246,6 +252,9 @@ fn linux_play_job(
         if let Err(error) = patch_client_files(&launch.exe) {
             return Event::Failed(error);
         }
+        // The interface update must be in place before the game opens its paks; its failure
+        // never stops the start.
+        let patch_line = client_patch::before_start(&api, &launch.exe, &settings_dir).line();
         let environment = match options.environment(true) {
             Ok(environment) => environment,
             Err(error) => return Event::Failed(error.to_string()),
@@ -266,7 +275,7 @@ fn linux_play_job(
                 &environment,
             )
         }) {
-            Ok(child) => Event::GameStarted(child),
+            Ok(child) => Event::GameStarted(child, patch_line),
             Err(error) => Event::Failed(error.to_string()),
         }
     }
@@ -476,6 +485,15 @@ impl Session {
             discord_code_state: None,
             authenticator: None,
         }
+    }
+
+    /// Starts on `server` instead of the selected saved server (the debug server override,
+    /// [`crate::server::server_override`]). It is saved and selected once it connects, as a typed
+    /// server is.
+    #[must_use]
+    pub fn with_server(mut self, server: String) -> Self {
+        self.server_input = server;
+        self
     }
 
     /// The first job: a connection to the selected saved server, when there is one.
@@ -730,7 +748,7 @@ impl Session {
             self.settings_dir(),
         );
         #[cfg(windows)]
-        let job = windows_play_job(api, info, token, options);
+        let job = windows_play_job(api, info, token, options, self.settings_dir());
         Some(self.begin(status, job))
     }
 
@@ -878,8 +896,12 @@ impl Session {
                 });
                 None
             }
-            Event::GameStarted(child) => {
-                self.status = Status::new(Tone::Ready, "game started", "The game process started.");
+            Event::GameStarted(child, patch_line) => {
+                let detail = match patch_line {
+                    Some(line) => format!("The game process started. {line}"),
+                    None => "The game process started.".to_owned(),
+                };
+                self.status = Status::new(Tone::Ready, "game started", detail);
                 self.game_running = true;
                 Some(child)
             }
@@ -1126,7 +1148,13 @@ mod tests {
         // Building the job (without running it) type-checks the whole Windows start path on Linux;
         // a job must be `Send + 'static`.
         fn assert_send_static<T: Send + 'static>(_: &T) {}
-        let job = windows_play_job(api(), info(), "token".to_owned(), LaunchOptions::default());
+        let job = windows_play_job(
+            api(),
+            info(),
+            "token".to_owned(),
+            LaunchOptions::default(),
+            PathBuf::new(),
+        );
         assert_send_static(&job);
     }
 
@@ -1234,7 +1262,7 @@ mod tests {
     fn game_started_returns_the_child_and_marks_the_game_running() {
         let (_dir, mut session) = session();
         let mut child = session
-            .apply(Event::GameStarted(short_process()))
+            .apply(Event::GameStarted(short_process(), None))
             .expect("the child to watch");
         assert!(session.view().game_running);
         assert!(
@@ -1245,6 +1273,32 @@ mod tests {
         session.game_ended();
         assert!(!session.view().game_running);
         assert_eq!(session.status().word, "game closed");
+    }
+
+    #[test]
+    fn the_interface_update_line_follows_the_game_start() {
+        let (_dir, mut session) = session();
+        let line = "Project NP interface update 3 is applied.".to_owned();
+        let mut child = session
+            .apply(Event::GameStarted(short_process(), Some(line.clone())))
+            .expect("the child to watch");
+        assert_eq!(session.status().word, "game started");
+        assert!(session.status().detail.ends_with(&line));
+        child.wait().expect("wait");
+    }
+
+    #[test]
+    fn a_server_override_is_the_first_connection() {
+        let (_dir, session) = session();
+        let mut session = session.with_server("projectnp.test:8443".to_owned());
+        assert!(session.start_job().is_some());
+        assert_eq!(session.status().word, "connecting");
+        assert!(
+            session
+                .status()
+                .detail
+                .contains("login.projectnp.test:8443")
+        );
     }
 
     #[test]
@@ -1412,7 +1466,7 @@ mod tests {
     fn an_update_waits_for_the_game_and_stops_play() {
         let (_dir, mut session) = session();
         let mut child = session
-            .apply(Event::GameStarted(short_process()))
+            .apply(Event::GameStarted(short_process(), None))
             .expect("the child to watch");
         assert_eq!(session.begin_update(), Err(GAME_RUNNING_REFUSAL));
         child.wait().expect("wait");
@@ -1443,7 +1497,7 @@ mod tests {
     fn the_end_of_the_game_keeps_the_status_of_a_running_call() {
         let (_dir, mut session) = session();
         let mut child = session
-            .apply(Event::GameStarted(short_process()))
+            .apply(Event::GameStarted(short_process(), None))
             .expect("the child to watch");
         child.wait().expect("wait");
         assert!(session.connect("example.org").is_some());
