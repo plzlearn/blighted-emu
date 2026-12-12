@@ -5,7 +5,7 @@
 The attract screen ("Press any button to continue", lyshineui/main menu/legalscreen) shows the
 game's logo in the element AttractScreenV2Logo. The part:
   - ships our logo (projectnp-logo.png, turned into the game's texture format by
-    logo_image.py) as lyshineui/undying/projectnp/logo.dds;
+    logo_image.py) as lyshineui/projectnp/projectnp/logo.dds;
   - makes AttractScreenV2Logo square (canvas_offsets), keeping its centre;
   - puts a hook at the start of LegalScreen:SetScreenCoverVisible (main/31 of legalscreen.luac),
     which SetAttractScreenVisible runs just before it shows the screen: the hook finds
@@ -15,7 +15,7 @@ game's logo in the element AttractScreenV2Logo. The part:
 The shipped body comes from a disassembly listing of your own install, so this repository never
 holds the game's code; the part written here does, so keep it out of git (local-data/).
 
-`undying-client-patch mods build` runs this script (mod.toml, [generator]) as
+`projectnp-client-patch mods build` runs this script (mod.toml, [generator]) as
   make_logo_toml.py <out.toml> <legalscreen.txt>
 """
 
@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PNG = os.path.join(HERE, "projectnp-logo.png")
 # The texture's side: the element is 480 pixels at 1080p and 640 at 1440p.
 TEXTURE_SIZE = 512
-SPRITE = "lyshineui/undying/projectnp/logo.dds"
+SPRITE = "lyshineui/projectnp/projectnp/logo.dds"
 CANVAS = "lyshineui/main menu/legalscreen.dynamicuicanvas"
 SCRIPT = "lyshineui/main menu/legalscreen.luac"
 ELEMENT = "AttractScreenV2Logo"

@@ -884,7 +884,10 @@ mod tests {
             found(&bytes, SCRIPT),
             Some((SCRIPT_KIND, 1596, SCRIPT.to_owned()))
         );
-        assert_eq!(found(&bytes, "lyshineui/undying/undyingtest.luac"), None);
+        assert_eq!(
+            found(&bytes, "lyshineui/projectnp/projectnptest.luac"),
+            None
+        );
         let built = catalog_of(
             &[
                 (SCRIPT, SCRIPT_KIND.0, SCRIPT_KIND.1, 1596),
@@ -901,12 +904,12 @@ mod tests {
         let before = full_catalog();
         let assets = [
             NewAsset {
-                path: "lyshineui/undying/undyingtest.luac".into(),
+                path: "lyshineui/projectnp/projectnptest.luac".into(),
                 size: 2412,
                 like: None,
             },
             NewAsset {
-                path: "lyshineui/buildbanner/undyingbanner.dynamicuicanvas".into(),
+                path: "lyshineui/buildbanner/projectnpbanner.dynamicuicanvas".into(),
                 size: 5000,
                 like: Some(CANVAS.into()),
             },
@@ -920,26 +923,29 @@ mod tests {
         assert_eq!(
             extended.added,
             [
-                "lyshineui/buildbanner/undyingbanner.dynamicuicanvas",
-                "lyshineui/undying/undyingtest.luac"
+                "lyshineui/buildbanner/projectnpbanner.dynamicuicanvas",
+                "lyshineui/projectnp/projectnptest.luac"
             ],
             "a path already listed is left out"
         );
         let after = &extended.bytes;
         assert_eq!(
-            found(after, "lyshineui/undying/undyingtest.luac"),
+            found(after, "lyshineui/projectnp/projectnptest.luac"),
             Some((
                 SCRIPT_KIND,
                 2412,
-                "lyshineui/undying/undyingtest.luac".to_owned()
+                "lyshineui/projectnp/projectnptest.luac".to_owned()
             ))
         );
         assert_eq!(
-            found(after, "lyshineui/buildbanner/undyingbanner.dynamicuicanvas"),
+            found(
+                after,
+                "lyshineui/buildbanner/projectnpbanner.dynamicuicanvas"
+            ),
             Some((
                 CANVAS_KIND,
                 5000,
-                "lyshineui/buildbanner/undyingbanner.dynamicuicanvas".to_owned()
+                "lyshineui/buildbanner/projectnpbanner.dynamicuicanvas".to_owned()
             ))
         );
         assert_eq!(found(after, SCRIPT), found(&before, SCRIPT));
@@ -949,15 +955,18 @@ mod tests {
         assert_eq!(catalog.count, 4);
         assert_eq!(layout.path_count, 4);
         // The new asset's id is its path's name GUID, and the reused directory is not repeated.
-        let script = find_asset(after, "lyshineui/undying/undyingtest.luac")
+        let script = find_asset(after, "lyshineui/projectnp/projectnptest.luac")
             .expect("catalog")
             .expect("found");
         assert_eq!(
             script.key.0,
-            path_guid("lyshineui/undying/undyingtest.luac")
+            path_guid("lyshineui/projectnp/projectnptest.luac")
         );
         let directories = &after[catalog.directories_at..catalog.files_at];
-        assert_eq!(directories, b"lyshineui/buildbanner/\0lyshineui/undying/\0");
+        assert_eq!(
+            directories,
+            b"lyshineui/buildbanner/\0lyshineui/projectnp/\0"
+        );
         // Adding nothing new gives the same bytes.
         let again = add_assets(after, &assets).expect("again");
         assert!(again.added.is_empty());
@@ -968,14 +977,14 @@ mod tests {
     fn an_asset_of_an_unknown_kind_or_an_unknown_layout_is_refused() {
         let bytes = full_catalog();
         let unknown = NewAsset {
-            path: "lyshineui/undying/notes.txt".into(),
+            path: "lyshineui/projectnp/notes.txt".into(),
             size: 1,
             like: None,
         };
         assert_eq!(
             add_assets(&bytes, &[unknown]),
             Err(AssetCatalogError::NoTemplate {
-                path: "lyshineui/undying/notes.txt".into()
+                path: "lyshineui/projectnp/notes.txt".into()
             })
         );
         let mut changed = bytes.clone();

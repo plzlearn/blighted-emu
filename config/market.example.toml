@@ -1,4 +1,4 @@
-# Undying: an example [market] section for config/world-director.toml (the house market maker,
+# ProjectNP: an example [market] section for config/world-director.toml (the house market maker,
 # bins/world-director/src/market.rs). Paste it at the end of the director's config file and
 # restart the director. Without a [market] section the trading post holds only players' orders.
 #

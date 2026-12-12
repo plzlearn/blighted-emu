@@ -130,9 +130,6 @@ mod invites;
 mod item_calls;
 mod kill_rewards;
 pub(crate) mod land_claims;
-mod map_markers;
-mod map_routes;
-mod presets;
 mod level_assets;
 mod level_boards;
 mod level_doors;
@@ -141,6 +138,8 @@ mod linked_bosses;
 mod live_stats;
 pub mod locked_doors;
 mod loot_bag;
+mod map_markers;
+mod map_routes;
 mod members;
 mod meta_achievements;
 mod missions;
@@ -161,6 +160,7 @@ mod outpost_rush_summons;
 mod own_floor;
 mod passives;
 mod points;
+mod presets;
 mod progression;
 mod projectile;
 mod puzzles;
@@ -1114,9 +1114,9 @@ struct Player {
     progression_saved: Option<PlayerProgression>,
     /// Its weapon masteries and weapon points.
     masteries: progression::Masteries,
-    /// Undying: the named markers on its world map, by id ([`map_markers`]).
+    /// ProjectNP: the named markers on its world map, by id ([`map_markers`]).
     map_markers: Vec<nw_bus::PlayerMapMarker>,
-    /// Undying: the routes on its world map, by id, and the routes other players offered it
+    /// ProjectNP: the routes on its world map, by id, and the routes other players offered it
     /// that it did not take or turn down yet ([`map_routes`]; offers are not saved).
     map_routes: Vec<nw_bus::PlayerMapRoute>,
     route_offers: Vec<map_routes::RouteOffer>,
@@ -1629,7 +1629,7 @@ pub struct SimWorld {
     deaths: Vec<Departure>,
     /// Hit, death and facet messages since the last [`SimWorld::take_messages`].
     combat_messages: Vec<Outgoing>,
-    /// Undying: the serial of the last hidden answer, of the mastery presets ([`presets`]) and
+    /// ProjectNP: the serial of the last hidden answer, of the mastery presets ([`presets`]) and
     /// the map markers ([`map_markers`]) and the map routes ([`map_routes`]): each answer differs
     /// from the last.
     preset_serial: u32,
@@ -4417,7 +4417,7 @@ impl SimWorld {
         Ok(())
     }
 
-    /// Undying: finishes quest `objective` of player `number` as if it was played and turned in
+    /// ProjectNP: finishes quest `objective` of player `number` as if it was played and turned in
     /// (GM `!questdone`, a test shortcut). A quest that does not run starts first, refused as
     /// [`Self::start_quest`] refuses it (a done one that is not repeatable is
     /// [`QuestRefusal::Done`]). The achievements its unlock steps set for good are set, each one
@@ -16619,7 +16619,7 @@ mod tests {
         );
     }
 
-    /// Undying: a GM finish (`!questdone`) ends a quest at once, running or not taken yet: the
+    /// ProjectNP: a GM finish (`!questdone`) ends a quest at once, running or not taken yet: the
     /// unlock step that waits behind a timer sets its achievement, and the quest joins the done
     /// list with its own achievement and its reward; a done quest and an unknown one are refused.
     #[test]

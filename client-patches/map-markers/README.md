@@ -10,7 +10,7 @@ This folder is a client mod (`docs/client-patch.md`, "Client mods").
 | File | What it is |
 | --- | --- |
 | `mod.toml` | The mod: id, title, version, the server feature it needs, and its generator. |
-| `mapmarkers.lua` | The module, shipped to the client as `lyshineui/undying/mapmarkers.luac`. |
+| `mapmarkers.lua` | The module, shipped to the client as `lyshineui/projectnp/mapmarkers.luac`. |
 | `make_markers_toml.py` | The generator: writes the mod's part of the patch description from your own client. |
 
 The patch hooks three shipped functions. Two are in `lyshineui/worldmap/magicmap.luac`:

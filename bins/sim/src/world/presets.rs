@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Undying: weapon mastery presets. Each weapon tree has [`PRESET_TABS`] tabs, run from the
-//! mastery window (an Undying client patch); the player never types anything. The window sends
+//! ProjectNP: weapon mastery presets. Each weapon tree has [`PRESET_TABS`] tabs, run from the
+//! mastery window (an ProjectNP client patch); the player never types anything. The window sends
 //! hidden chat lines that every player may send:
 //!
 //! - `!preset <table>` asks for the tree's tabs;

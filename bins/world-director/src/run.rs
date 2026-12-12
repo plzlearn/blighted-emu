@@ -36,7 +36,7 @@ pub enum RunError {
     /// The world file cannot be read.
     #[error("world file: {0}")]
     WorldFile(#[from] ContainerError),
-    /// Undying: the content bundle the market reads its items from cannot be read.
+    /// ProjectNP: the content bundle the market reads its items from cannot be read.
     #[error("market items: content bundle: {0}")]
     MarketItems(#[source] ContainerError),
     /// The content folder does not open (its manifest names another build).
@@ -124,7 +124,7 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
         .block_on(serve_async(config, password, settings, market))
 }
 
-/// Undying: the listings of the `[market]` section: its items as the content bundle of `layout`
+/// ProjectNP: the listings of the `[market]` section: its items as the content bundle of `layout`
 /// has them, at the settlements of `world_file`. Each item left out is logged.
 fn market_listings(
     market: &crate::market::MarketConfig,
@@ -271,7 +271,7 @@ async fn serve_async(
         db.clone(),
         crate::economy_check::ECONOMY_CHECK_INTERVAL,
     ));
-    // Undying: the house market maker keeps the trading post stocked.
+    // ProjectNP: the house market maker keeps the trading post stocked.
     if let (Some(section), Some(listings)) = (config.market.clone(), market) {
         tokio::spawn(crate::market::run_market(db.clone(), section, listings));
     }

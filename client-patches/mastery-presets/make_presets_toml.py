@@ -7,11 +7,11 @@ lyshineui/skills/masterytreewindow.luac) and keeps the rest of the function as s
 shipped body comes from a disassembly listing of your own install, so this repository never
 holds the game's code; the part written here does, so keep it out of git (local-data/).
 
-`undying-client-patch mods build` runs this script (mod.toml, [generator]) as
+`projectnp-client-patch mods build` runs this script (mod.toml, [generator]) as
   make_presets_toml.py <out.toml> <listing.txt>
   out.toml     where to write the part (local-data/client-patch/mods/mastery-presets/patch.toml)
   listing.txt  the disassembly of lyshineui/skills/masterytreewindow.luac, as
-               `undying-client-patch lua <assets> DataStrm-part3.pak <entry>` prints it
+               `projectnp-client-patch lua <assets> DataStrm-part3.pak <entry>` prints it
 The part has no serial or title: the build gives the merged bundle those.
 """
 import os
@@ -31,10 +31,10 @@ SELF 1 0 'GetVisible'
 CALL 1 2 2
 TEST 1 0
 JMP 10
--- local ok, m = pcall(RequireScript, 'LyShineUI.Undying.MasteryPresets')
+-- local ok, m = pcall(RequireScript, 'LyShineUI.ProjectNP.MasteryPresets')
 GETGLOBAL 1 'pcall'
 GETGLOBAL 2 'RequireScript'
-LOADK 3 'LyShineUI.Undying.MasteryPresets'
+LOADK 3 'LyShineUI.ProjectNP.MasteryPresets'
 CALL 1 3 3
 -- if ok then pcall(m.Update, self) end
 TEST 1 0
@@ -74,7 +74,7 @@ def main():
 client_build = "{CLIENT_BUILD}"
 
 [[new_file]]
-path = "lyshineui/undying/masterypresets.luac"
+path = "lyshineui/projectnp/masterypresets.luac"
 source = "{source}"
 
 [[file]]

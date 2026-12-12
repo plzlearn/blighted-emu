@@ -15,7 +15,7 @@ compass's main/2; the build merges both mods' edits of compass.luac.
 The shipped bodies come from a disassembly listing of your own install, so this repository
 never holds the game's code; the part written here does, so keep it out of git (local-data/).
 
-`undying-client-patch mods build` runs this script (mod.toml, [generator]) as
+`projectnp-client-patch mods build` runs this script (mod.toml, [generator]) as
   make_minimap_toml.py <out.toml> <compass.txt> <options.txt>
 """
 import os
@@ -26,7 +26,7 @@ CLIENT_BUILD = "25810808"
 COMPASS_ENTRY = "lyshineui/compass/compass.luac"
 OPTIONS_ENTRY = "lyshineui/options/options.luac"
 MODULE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "minimap.lua")
-REQUIRE = "LyShineUI.Undying.Minimap"
+REQUIRE = "LyShineUI.ProjectNP.Minimap"
 
 COMPASS_READY = "main/3"
 SPAWN_LIST = "main/14"
@@ -114,7 +114,7 @@ def main():
 client_build = "{CLIENT_BUILD}"
 
 [[new_file]]
-path = "lyshineui/undying/minimap.luac"
+path = "lyshineui/projectnp/minimap.luac"
 source = "{source}"
 
 [[file]]

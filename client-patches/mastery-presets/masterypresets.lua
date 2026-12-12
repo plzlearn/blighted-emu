@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Project Undying: weapon mastery presets in the mastery tree window.
--- Module at a NEW path, lyshineui/undying/masterypresets.luac (the launcher registers it in the
+-- Project NP: weapon mastery presets in the mastery tree window.
+-- Module at a NEW path, lyshineui/projectnp/masterypresets.luac (the launcher registers it in the
 -- optimized asset catalog). MasteryTreeWindow:UpdateRespecButton (patched by this mod's part,
 -- made by make_presets_toml.py) calls Update(window). README.md says how to build the bundle.
 --
@@ -28,7 +28,7 @@ local PENCIL = 40
 -- The tab row's top, from the level bar's bottom offset (measured from screenshots: the bar's
 -- offset is not its drawn edge; -39 drew the row 10 units too high, over the level line).
 local ROW_BELOW_BAR = -29
-local Channel = RequireScript("LyShineUI.Undying.Shared.HiddenChannel")
+local Channel = RequireScript("LyShineUI.ProjectNP.Shared.HiddenChannel")
 local AZOTH_PATH = "Hud.LocalPlayer.Currency.AzothAmount"
 local CHAT_CANVAS = "LyShineUI/HUD/Chat/Chat.uicanvas"
 local POPUP_CANVAS = "LyShineUI/Popup/Popup.uicanvas"

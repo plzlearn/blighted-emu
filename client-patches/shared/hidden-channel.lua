@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Project Undying: the hidden channel between our client mods and the sim, shared by the mods
+-- Project NP: the hidden channel between our client mods and the sim, shared by the mods
 -- that list it in their mod.toml (`shared = ["hidden-channel"]`). It is shipped once, as
--- lyshineui/undying/shared/hiddenchannel.luac:
---   local Channel = RequireScript("LyShineUI.Undying.Shared.HiddenChannel")
+-- lyshineui/projectnp/shared/hiddenchannel.luac:
+--   local Channel = RequireScript("LyShineUI.ProjectNP.Shared.HiddenChannel")
 --
 -- A mod sends "!<command> ..." through the chat system. The sim takes such lines and never
 -- shows them, and answers on the group alert channel (Chat.GroupAlertMessage), which the chat

@@ -473,7 +473,7 @@ mod tests {
         assert!(config.validate().is_ok(), "the ranks are optional");
     }
 
-    /// Undying: the example `[market]` section loads after the committed file, and a bad value
+    /// ProjectNP: the example `[market]` section loads after the committed file, and a bad value
     /// in it is refused.
     #[test]
     fn the_example_market_section_loads() {
@@ -505,7 +505,10 @@ mod tests {
             load(&bad, "bad"),
             Err(DirectorConfigError::Invalid { key: "market", .. })
         ));
-        assert!(committed().market.is_none(), "the committed file has no market");
+        assert!(
+            committed().market.is_none(),
+            "the committed file has no market"
+        );
     }
 
     #[test]

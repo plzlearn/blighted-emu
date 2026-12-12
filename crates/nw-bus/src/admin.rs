@@ -244,7 +244,7 @@ pub enum AdminAction {
     /// Ends the director's maintenance: [`AdminReply::Done`] when one ran,
     /// [`AdminReply::NotMine`] when none did.
     CancelMaintenance,
-    /// Undying: finishes a quest of the player as if it was played and turned in (a GM test
+    /// ProjectNP: finishes a quest of the player as if it was played and turned in (a GM test
     /// shortcut): a quest not running starts first, the achievements of its unlock steps are set,
     /// and it gets its rewards, its achievement and its success event.
     FinishQuest {

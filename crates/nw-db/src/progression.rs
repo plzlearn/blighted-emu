@@ -131,11 +131,11 @@ pub struct SavedProgression {
     pub rested: SavedRested,
     /// The town board state of each territory, in the order they came (world migration 0090).
     pub community_goals: Vec<SavedCommunityGoal>,
-    /// Undying: the weapon mastery presets (world migration 0056).
+    /// ProjectNP: the weapon mastery presets (world migration 0056).
     pub mastery_presets: SavedMasteryPresets,
-    /// Undying: the named markers on its world map (world migration 0057).
+    /// ProjectNP: the named markers on its world map (world migration 0057).
     pub map_markers: Vec<SavedMapMarker>,
-    /// Undying: the routes on its world map (world migration 0058).
+    /// ProjectNP: the routes on its world map (world migration 0058).
     pub map_routes: Vec<SavedMapRoute>,
 }
 
@@ -695,7 +695,7 @@ mod infra_tests {
                     unavailable_missions: vec![0xece0_b45c],
                 },
             ],
-            // Undying: the greatsword tree on tab 1, its tab 0 kept with one point and slot.
+            // ProjectNP: the greatsword tree on tab 1, its tab 0 kept with one point and slot.
             mastery_presets: SavedMasteryPresets {
                 active: vec![("GreatSwordAbilityTable".to_owned(), 1)],
                 points: vec![(
@@ -712,7 +712,7 @@ mod infra_tests {
                 )],
                 names: vec![("GreatSwordAbilityTable".to_owned(), 0, "Tank".to_owned())],
             },
-            // Undying: one marker on the world map.
+            // ProjectNP: one marker on the world map.
             map_markers: vec![SavedMapMarker {
                 id: 1,
                 x: 8_912,
@@ -721,7 +721,7 @@ mod infra_tests {
                 icon: 1,
                 name: "Iron vein".to_owned(),
             }],
-            // Undying: one looped route on the world map.
+            // ProjectNP: one looped route on the world map.
             map_routes: vec![SavedMapRoute {
                 id: 1,
                 name: "Iron run".to_owned(),

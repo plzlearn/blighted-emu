@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Undying: the house market maker. The `[market]` section of the director's configuration
+//! ProjectNP: the house market maker. The `[market]` section of the director's configuration
 //! names items, prices and stock; one "Market" character of the world database keeps a sell
 //! order of each item open at every settlement (and a buy order, for the items that have a
 //! `buy` quantity), so the trading post has goods on a world with few players.

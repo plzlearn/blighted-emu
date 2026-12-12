@@ -246,7 +246,7 @@ const VERBS: [Verb; 40] = [
             })
         },
     },
-    // Undying: item ids by name, for `!give` ([`find_lines`]).
+    // ProjectNP: item ids by name, for `!give` ([`find_lines`]).
     Verb {
         name: "find",
         usage: "!find <item name or id words>",
@@ -566,7 +566,7 @@ enum Target {
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
     Help,
-    /// Undying: `!find`, the items whose name or id holds these words.
+    /// ProjectNP: `!find`, the items whose name or id holds these words.
     Find {
         query: String,
     },
@@ -1086,11 +1086,11 @@ impl SimWorld {
         if let Some(ask) = super::presets::read_preset(&line) {
             return Some(self.preset_line(sender, connection, ask));
         }
-        // Undying: `!marker` for every player (the map markers client mod sends it).
+        // ProjectNP: `!marker` for every player (the map markers client mod sends it).
         if let Some(ask) = super::map_markers::read_marker(&line) {
             return Some(self.marker_line(sender, connection, ask));
         }
-        // Undying: `!route` for every player (the map routes client mod sends it).
+        // ProjectNP: `!route` for every player (the map routes client mod sends it).
         if let Some(ask) = super::map_routes::read_route(&line) {
             return Some(self.route_line(sender, connection, ask));
         }
@@ -1492,7 +1492,7 @@ fn event_line(event: &RunningEvent) -> String {
 /// The most items one `!find` answer lists.
 const FIND_SHOWN: usize = 12;
 
-/// Undying: the `!find` answer: one line per item, best first (`<id> - <name> (T<tier>)`), and a
+/// ProjectNP: the `!find` answer: one line per item, best first (`<id> - <name> (T<tier>)`), and a
 /// last line with the count when more match than [`FIND_SHOWN`].
 fn find_lines(finder: &nw_content::item_finder::ItemFinder, query: &str) -> Vec<String> {
     if finder.is_empty() {
@@ -2022,19 +2022,28 @@ pub(super) mod tests {
             answers(&mut world, GM)[0].body,
             "No item names are loaded on this server."
         );
-        let rows = (1..=20).map(|tier| (format!("SwordT{tier}"), format!("Sword {tier}"), Some(tier)));
-        let finder = ItemFinder::build(
-            rows.chain([("IronIngotT2".to_owned(), "Iron Ingot".to_owned(), Some(2))]),
-        );
+        let rows =
+            (1..=20).map(|tier| (format!("SwordT{tier}"), format!("Sword {tier}"), Some(tier)));
+        let finder = ItemFinder::build(rows.chain([(
+            "IronIngotT2".to_owned(),
+            "Iron Ingot".to_owned(),
+            Some(2),
+        )]));
         world.content = Arc::new(PlayerContent {
             item_finder: finder,
             ..(*world.content).clone()
         });
         chat(&mut world, GM, "!find iron ingot");
-        let lines: Vec<String> = answers(&mut world, GM).into_iter().map(|line| line.body).collect();
+        let lines: Vec<String> = answers(&mut world, GM)
+            .into_iter()
+            .map(|line| line.body)
+            .collect();
         assert_eq!(lines, ["IronIngotT2 - Iron Ingot (T2)"]);
         chat(&mut world, GM, "!find mithril");
-        assert_eq!(answers(&mut world, GM)[0].body, "No item matches \"mithril\".");
+        assert_eq!(
+            answers(&mut world, GM)[0].body,
+            "No item matches \"mithril\"."
+        );
         chat(&mut world, GM, "!find sword");
         let lines = answers(&mut world, GM);
         assert_eq!(lines.len(), FIND_SHOWN + 1);

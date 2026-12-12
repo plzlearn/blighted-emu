@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Undying: the routes players draw on their world map (the map routes client mod): a named,
+-- ProjectNP: the routes players draw on their world map (the map routes client mod): a named,
 -- coloured line through waypoints in order, for node and chest runs. Each has a small id of its
 -- own, a colour (an index into the client's list), whether its last waypoint joins its first,
 -- whether it is drawn, and its waypoints as whole metres on the map, x and y in turn. They

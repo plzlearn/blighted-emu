@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Undying: items found by their English name or id, for the GM chat command `!find`.
+//! ProjectNP: items found by their English name or id, for the GM chat command `!find`.
 //!
 //! Every `MasterItemDefinitions` row is an item; its name is the English text of its `Name` key.
 //! A search matches an item when each word of the search is in its name or id (any case).

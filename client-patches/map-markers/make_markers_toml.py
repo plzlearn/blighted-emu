@@ -17,12 +17,12 @@ One is in lyshineui/compass/compass.luac:
 The shipped bodies come from a disassembly listing of your own install, so this repository
 never holds the game's code; the part written here does, so keep it out of git (local-data/).
 
-`undying-client-patch mods build` runs this script (mod.toml, [generator]) as
+`projectnp-client-patch mods build` runs this script (mod.toml, [generator]) as
   make_markers_toml.py <out.toml> <magicmap.txt> <compass.txt>
   out.toml      where to write the part (local-data/client-patch/mods/map-markers/patch.toml)
   magicmap.txt  the disassembly of lyshineui/worldmap/magicmap.luac, and
   compass.txt   of lyshineui/compass/compass.luac, as
-                `undying-client-patch lua <assets> DataStrm-part3.pak <entry>` prints them
+                `projectnp-client-patch lua <assets> DataStrm-part3.pak <entry>` prints them
 """
 import os
 import re
@@ -32,7 +32,7 @@ CLIENT_BUILD = "25810808"
 ENTRY = "lyshineui/worldmap/magicmap.luac"
 COMPASS_ENTRY = "lyshineui/compass/compass.luac"
 MODULE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mapmarkers.lua")
-REQUIRE = "LyShineUI.Undying.MapMarkers"
+REQUIRE = "LyShineUI.ProjectNP.MapMarkers"
 
 # function -> (what it must start with, the hook). The hooks use only registers the shipped
 # code writes before it reads them (SetIsVisible's first free register is 2, MapRightClick's
@@ -142,7 +142,7 @@ def main():
 client_build = "{CLIENT_BUILD}"
 
 [[new_file]]
-path = "lyshineui/undying/mapmarkers.luac"
+path = "lyshineui/projectnp/mapmarkers.luac"
 source = "{source}"
 
 [[file]]

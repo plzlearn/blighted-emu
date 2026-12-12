@@ -1363,7 +1363,7 @@ pub struct PlayerContent {
     pub drop_rolls: DropRolls,
     /// The `Name` text key of each item (the charm notification's `itemname`).
     pub item_names: ItemNames,
-    /// Undying: every item by English name and id (`!find`); set from the bundle's text.
+    /// ProjectNP: every item by English name and id (`!find`); set from the bundle's text.
     pub item_finder: nw_content::item_finder::ItemFinder,
     /// The cost of each gear score upgrade level (3008).
     pub gear_score_upgrades: GearScoreUpgrades,

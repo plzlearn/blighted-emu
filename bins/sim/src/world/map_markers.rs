@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Undying: named markers players place on their world map (the map markers client mod,
+//! ProjectNP: named markers players place on their world map (the map markers client mod,
 //! `client-patches/map-markers`). The map sends hidden chat lines that every player may send:
 //!
 //! - `!marker list <page>` asks for one page of the markers ([`PAGE_SIZE`] a page, from 1);

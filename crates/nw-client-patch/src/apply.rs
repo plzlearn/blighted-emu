@@ -21,7 +21,7 @@ use crate::{PATCH_PAK_NAME, canvas, loc, lua, sha256_hex};
 
 /// What the launcher keeps next to the override pak: the serial applied and how to tell that
 /// nothing changed since.
-pub const STATE_FILE_NAME: &str = "undying-patch.state.json";
+pub const STATE_FILE_NAME: &str = "projectnp-patch.state.json";
 const TEMP_SUFFIX: &str = ".tmp";
 
 /// Why a manifest cannot be applied at all. (A single file that cannot be patched is not an
@@ -586,10 +586,10 @@ mod tests {
                 enabled: false,
             }],
         );
-        copy.copy_to = Some("lyshineui/undying/test.dynamicuicanvas".into());
+        copy.copy_to = Some("lyshineui/projectnp/test.dynamicuicanvas".into());
         let plain_copy = FilePatch {
             edits: Vec::new(),
-            copy_to: Some("localization/en-us/undying.loc.xml".into()),
+            copy_to: Some("localization/en-us/projectnp.loc.xml".into()),
             ..file(LOC_ENTRY, LOC.as_bytes(), Vec::new())
         };
         let manifest = Manifest {
@@ -613,16 +613,16 @@ mod tests {
             written.keys().map(String::as_str).collect::<Vec<_>>(),
             [
                 OPTIMIZED_CATALOG_ENTRY,
-                "localization/en-us/undying.loc.xml",
-                "lyshineui/undying/test.dynamicuicanvas"
+                "localization/en-us/projectnp.loc.xml",
+                "lyshineui/projectnp/test.dynamicuicanvas"
             ],
             "only the new paths and the catalog; the sources are not overridden"
         );
         assert_eq!(
-            written["localization/en-us/undying.loc.xml"],
+            written["localization/en-us/projectnp.loc.xml"],
             LOC.as_bytes()
         );
-        let canvas = &written["lyshineui/undying/test.dynamicuicanvas"];
+        let canvas = &written["lyshineui/projectnp/test.dynamicuicanvas"];
         let elements = Canvas::parse(canvas).expect("canvas").elements();
         assert!(
             !elements
@@ -631,11 +631,11 @@ mod tests {
         );
         // Each copy is registered as its source's kind, with its own size.
         assert_eq!(
-            registered(&written, "lyshineui/undying/test.dynamicuicanvas"),
+            registered(&written, "lyshineui/projectnp/test.dynamicuicanvas"),
             Some((1, 2, canvas.len() as u64))
         );
         assert_eq!(
-            registered(&written, "localization/en-us/undying.loc.xml"),
+            registered(&written, "localization/en-us/projectnp.loc.xml"),
             Some((0, 0, LOC.len() as u64))
         );
         assert_eq!(registered(&written, CANVAS_ENTRY), Some((1, 2, 4096)));
@@ -656,7 +656,7 @@ mod tests {
             client_build: "test".into(),
             files: Vec::new(),
             new_files: vec![crate::NewFile::new(
-                "lyshineui/undying/presets.luac",
+                "lyshineui/projectnp/presets.luac",
                 &script,
             )],
         };
@@ -689,8 +689,8 @@ mod tests {
             client_build: "test".into(),
             files: Vec::new(),
             new_files: vec![
-                crate::NewFile::new("lyshineui/undying/presets.luac", &script),
-                crate::NewFile::new("localization/en-us/undying.loc.xml", LOC.as_bytes()),
+                crate::NewFile::new("lyshineui/projectnp/presets.luac", &script),
+                crate::NewFile::new("localization/en-us/projectnp.loc.xml", LOC.as_bytes()),
             ],
         };
         manifest.validate().expect("valid");
@@ -703,10 +703,10 @@ mod tests {
         );
         assert_eq!(report.files[0].pak, NEW_FILE_SOURCE);
         let written = read_override(dir.path());
-        assert_eq!(written["lyshineui/undying/presets.luac"], script);
+        assert_eq!(written["lyshineui/projectnp/presets.luac"], script);
         // Registered as the catalog's scripts are, so RequireScript finds it.
         assert_eq!(
-            registered(&written, "lyshineui/undying/presets.luac"),
+            registered(&written, "lyshineui/projectnp/presets.luac"),
             Some((2, 1, script.len() as u64))
         );
         let refused = |file: crate::NewFile| {
@@ -725,7 +725,7 @@ mod tests {
         assert!(refused(tampered), "hash");
         let twice = Manifest {
             files: vec![FilePatch {
-                copy_to: Some("lyshineui/undying/presets.luac".into()),
+                copy_to: Some("lyshineui/projectnp/presets.luac".into()),
                 ..file(LUA_ENTRY, &script, Vec::new())
             }],
             ..manifest.clone()
@@ -748,9 +748,9 @@ mod tests {
         };
         assert!(manifest(base()).validate().is_err(), "no edits and no copy");
         for bad in [
-            "localization/en-us/undying.luac",
+            "localization/en-us/projectnp.luac",
             LOC_ENTRY,
-            "../undying.loc.xml",
+            "../projectnp.loc.xml",
             "/abs.loc.xml",
         ] {
             let file = FilePatch {
