@@ -1,0 +1,32 @@
+[package]
+name = "nw-client-patch"
+version = "0.1.0"
+description = "Signed client interface patches: our own edits to the player's own pak entries, applied by the launcher into an override pak."
+edition.workspace = true
+rust-version.workspace = true
+# nw-oodle (Kraken decoding) is GPL-3.0-or-later.
+license = "GPL-3.0-or-later"
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+crc32fast.workspace = true
+hex.workspace = true
+nw-formats.workspace = true
+nw-oodle.workspace = true
+# Not a workspace dependency in this repo yet; the same version rustls already pulls in.
+ring = { version = "0.17.14", default-features = false, features = ["alloc"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml = { workspace = true, optional = true }
+
+[features]
+# The owner's side: patch descriptions (TOML), key generation and signing.
+builder = ["dep:toml"]
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

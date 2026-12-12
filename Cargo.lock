@@ -3472,6 +3472,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nw-client-patch"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "crc32fast",
+ "hex",
+ "nw-formats",
+ "nw-oodle",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "nw-common"
 version = "0.1.0"
 dependencies = [
