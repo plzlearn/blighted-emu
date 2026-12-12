@@ -96,6 +96,13 @@ restart_timeout_s = 600
 # issues of a private repository.
 # github_token_env = "NW_SECRET_GITHUB_TOKEN"
 
+# The Server page (/server): start, stop and restart the servers of `just live`
+# (scripts/live-stack.sh), and read their logs. dir is the folder where the stack writes the
+# logs (<name>.log), its control pipe (control) and its state file (state.json). Left out, it is
+# "local-data/logs/live". A second stack (LIVE_STACK_INSTANCE=2) passes its own folder.
+[logs]
+dir = "local-data/logs/live"
+
 # Who can use the site.
 #   "local"   loopback only, no login, every right. Use it on a team member's own PC.
 #   "server"  HTTPS, login with the game accounts, staff ranks and an audit log. Use it on the

@@ -18,8 +18,8 @@ use crate::access::session::{Actor, SESSION_TTL_MS};
 use crate::access::{Access, AccessMode, SESSION_COOKIE, session_token};
 use crate::server::{
     AppState, CAPTURES_PAGE_ROUTE, GM_PAGE_ROUTE, HOME_PAGE_ROUTE, LIVE_PAGE_ROUTE,
-    LIVE3D_PAGE_ROUTE, MAP_PAGE_ROUTE, RECORDS_PAGE_ROUTE, SCRIPTS_PAGE_ROUTE, STAFF_PAGE_ROUTE,
-    STUDIO_PAGE_ROUTE, TODO_PAGE_ROUTE,
+    LIVE3D_PAGE_ROUTE, MAP_PAGE_ROUTE, RECORDS_PAGE_ROUTE, SCRIPTS_PAGE_ROUTE, SERVER_PAGE_ROUTE,
+    STAFF_PAGE_ROUTE, STUDIO_PAGE_ROUTE, TODO_PAGE_ROUTE,
 };
 
 /// The login page.
@@ -42,7 +42,7 @@ const PUBLIC_ROUTES: [&str; 5] = [
 const WEB_PREFIX: &str = "/web/";
 /// Pages that send a visitor without a session to the login page (the map and captures pages
 /// too, though they sit among the public web files).
-const PAGES: [&str; 11] = [
+const PAGES: [&str; 12] = [
     HOME_PAGE_ROUTE,
     LIVE_PAGE_ROUTE,
     LIVE3D_PAGE_ROUTE,
@@ -52,6 +52,7 @@ const PAGES: [&str; 11] = [
     TODO_PAGE_ROUTE,
     GM_PAGE_ROUTE,
     STAFF_PAGE_ROUTE,
+    SERVER_PAGE_ROUTE,
     MAP_PAGE_ROUTE,
     CAPTURES_PAGE_ROUTE,
 ];

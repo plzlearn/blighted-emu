@@ -17,6 +17,10 @@ use crate::assets::asset;
 use crate::captures::Captures;
 use crate::captures::api::capture_routes;
 use crate::captures::catalog::search;
+use crate::chat::Chat;
+use crate::chat::api::chat_routes;
+use crate::control::Control;
+use crate::control::api::control_routes;
 use crate::gm::Commands;
 use crate::gm::api::gm_routes;
 use crate::gm::gear::gear_routes;
@@ -25,6 +29,8 @@ use crate::host::{HOST_ROUTE, host};
 use crate::live::Live;
 use crate::live::bots::bot_routes;
 use crate::live::stream::live_routes;
+use crate::logs::Logs;
+use crate::logs::api::log_routes;
 use crate::places::PLACES_ROUTE;
 use crate::relief::relief_tile;
 use crate::shapes::{LevelShapes, SHAPES_ROUTE, shapes};
@@ -75,6 +81,9 @@ pub const TODO_PAGE_ROUTE: &str = "/todo";
 pub const SCRIPTS_PAGE_ROUTE: &str = "/scripts";
 /// The staff page: the reports queue, the world audit log and the staff actions.
 pub const STAFF_PAGE_ROUTE: &str = "/staff";
+const SERVER_PAGE: &str = "server.html";
+/// The server page: start and stop of the servers, the world chat and the console logs.
+pub const SERVER_PAGE_ROUTE: &str = "/server";
 
 /// What every route shares.
 #[derive(Debug, Clone)]
@@ -91,6 +100,9 @@ pub struct AppState {
     pub(crate) staff: Option<Staff>,
     /// The folder of the item icons (`content-tool item-icons`).
     pub(crate) item_icons: Option<Arc<PathBuf>>,
+    pub(crate) control: Option<Control>,
+    pub(crate) chat: Option<Chat>,
+    pub(crate) logs: Option<Logs>,
 }
 
 impl AppState {
@@ -115,6 +127,33 @@ impl AppState {
             shapes: None,
             staff: None,
             item_icons: None,
+            control: None,
+            chat: None,
+            logs: None,
+        }
+    }
+
+    /// The same state with the server control of the live stack.
+    pub fn with_control(self, control: Control) -> Self {
+        Self {
+            control: Some(control),
+            ..self
+        }
+    }
+
+    /// The same state with the world chat feed.
+    pub fn with_chat(self, chat: Chat) -> Self {
+        Self {
+            chat: Some(chat),
+            ..self
+        }
+    }
+
+    /// The same state with the console logs of the live stack.
+    pub fn with_logs(self, logs: Logs) -> Self {
+        Self {
+            logs: Some(logs),
+            ..self
         }
     }
 
@@ -202,6 +241,10 @@ pub fn router(state: AppState) -> Router {
             get(|| web_file(UrlPath(STAFF_PAGE.to_owned()))),
         )
         .route(
+            SERVER_PAGE_ROUTE,
+            get(|| web_file(UrlPath(SERVER_PAGE.to_owned()))),
+        )
+        .route(
             LOGIN_PAGE_ROUTE,
             get(|| web_file(UrlPath(LOGIN_PAGE.to_owned()))),
         )
@@ -229,6 +272,9 @@ pub fn router(state: AppState) -> Router {
         .merge(gm_routes())
         .merge(gear_routes())
         .merge(staff_routes())
+        .merge(control_routes())
+        .merge(chat_routes())
+        .merge(log_routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             access_guard,
@@ -591,6 +637,18 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(String::from_utf8_lossy(&body).contains("/web/gear-page.js"));
         for file in ["gear-page.js", "gear.js"] {
+            let (status, _, _) = get(app(dir.path()), &format!("/web/{file}")).await;
+            assert_eq!(status, StatusCode::OK, "{file}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_server_page_is_served_at_server() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (status, _, body) = get(app(dir.path()), SERVER_PAGE_ROUTE).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(String::from_utf8_lossy(&body).contains("/web/server-page.js"));
+        for file in ["server-page.js", "server.js"] {
             let (status, _, _) = get(app(dir.path()), &format!("/web/{file}")).await;
             assert_eq!(status, StatusCode::OK, "{file}");
         }

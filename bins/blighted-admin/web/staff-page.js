@@ -328,6 +328,12 @@ if (meResponse.ok) {
 const rolesResponse = await fetch(ROLES_URL);
 roles = rolesResponse.ok ? await rolesResponse.json() : [];
 showRoles();
+// A name clicked in the Server page's world chat comes as ?character=<id>.
+const askedCharacter = characterId(new URLSearchParams(window.location.search).get('character') ?? '');
+if (askedCharacter !== null) {
+  pickCharacter(askedCharacter);
+  field('act-character').focus();
+}
 await loadReports(false);
 if (mayDo(myRank, WORLD_AUDIT_ACTION, roles)) {
   await loadWorldAudit();

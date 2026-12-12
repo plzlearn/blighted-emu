@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Server · Blighted Emu</title>
+  <link rel="stylesheet" href="/web/style.css">
+  <script src="/web/theme.js"></script>
+</head>
+<body class="gm-page game">
+  <nav class="rail" aria-label="Pages">
+    <span class="brand">Blighted Emu</span>
+    <a href="/">Home</a>
+    <a href="/live">Live</a>
+    <a href="/live3d">Live 3D</a>
+    <a href="/studio">Studio</a>
+    <a href="/records">Records</a>
+    <a href="/scripts">Scripts</a>
+    <a href="/todo">To-do</a>
+    <a href="/gm">GM</a>
+    <a href="/staff">Staff</a>
+    <a href="/server" aria-current="page">Server</a>
+    <a href="/web/map.html">Map</a>
+    <a href="/web/captures.html">Captures</a>
+    <span class="bar-end">
+      <span class="status" id="me"></span>
+      <button type="button" id="logout" hidden>Log out</button>
+      <button type="button" class="theme" id="theme"></button>
+    </span>
+  </nav>
+  <main class="work sheet">
+    <h1 class="unseen">Blighted Emu · Server</h1>
+    <div class="gm-board">
+      <div class="gm-column">
+        <section class="game-panel" aria-label="Servers" id="servers-block">
+          <h2>Servers <span class="status" id="stack-summary"></span></h2>
+          <p class="hint">The servers of just live (scripts/live-stack.sh). Stop stops every server; this site keeps running, so Start brings them back. Restart on a row restarts that server only. Admin role.</p>
+          <form class="gm" id="stack-form">
+            <button type="button" data-action="start" id="start">Start</button>
+            <button type="button" data-action="stop" class="danger" id="stop">Stop</button>
+            <button type="button" data-action="restart" id="restart">Restart</button>
+          </form>
+          <div class="table-scroll">
+            <table class="grid">
+              <thead><tr><th>Server</th><th>State</th><th>Pid</th><th>Uptime</th><th>CPU</th><th>Memory</th><th></th></tr></thead>
+              <tbody id="programs"></tbody>
+            </table>
+          </div>
+          <pre class="detail control-log" id="control-log"></pre>
+        </section>
+        <section class="game-panel" aria-label="World chat" id="chat-block">
+          <h2>World chat <span class="status" id="chat-count"></span></h2>
+          <p class="hint">The public channels only, as players send them: area, global, faction, war, recruitment, help, trading, lobby and emote. Group, raid, company and whispers are never read. The lines stay in the site's memory until it stops. Click a name to act on the player on the Staff page.</p>
+          <form class="gm" id="chat-form">
+            <select id="chat-channel" aria-label="channel">
+              <option value="">Every channel</option>
+            </select>
+            <label><input type="checkbox" id="chat-pause"> Pause</label>
+          </form>
+          <ol class="chat-lines" id="chat-lines"></ol>
+        </section>
+      </div>
+      <div class="gm-column gm-main">
+        <p class="status game-note" id="status" role="status"></p>
+        <section class="game-panel" aria-label="Console logs" id="logs-block">
+          <h2>Console logs <span class="status" id="log-count"></span></h2>
+          <p class="hint">The output of each server, from the log folder of the stack. Admin role.</p>
+          <form class="gm" id="log-form">
+            <select id="log-name" aria-label="log"></select>
+            <select id="log-level" aria-label="level">
+              <option value="all">All lines</option>
+              <option value="warnings">Warnings and errors</option>
+              <option value="errors">Errors</option>
+            </select>
+            <input type="text" id="log-search" aria-label="search" placeholder="search" class="wide">
+            <label><input type="checkbox" id="log-follow" checked> Follow</label>
+          </form>
+          <pre class="log-lines" id="log-lines"></pre>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="/web/server-page.js"></script>
+</body>
+</html>

@@ -21,6 +21,7 @@ nw-world.workspace = true
 client-bot.workspace = true
 nw-bus.workspace = true
 nw-login.workspace = true
+nw-messages.workspace = true
 nw-sim-core.workspace = true
 futures-util.workspace = true
 hex.workspace = true
@@ -44,7 +45,6 @@ png.workspace = true
 nw-content = { workspace = true, features = ["test-util"] }
 nw-capture = { workspace = true, features = ["test-util"] }
 nw-login = { workspace = true, features = ["test-util"] }
-nw-messages.workspace = true
 nw-reflect.workspace = true
 http-body-util.workspace = true
 tempfile.workspace = true

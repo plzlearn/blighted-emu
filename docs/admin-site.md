@@ -170,6 +170,37 @@ the one of `[auth] contact_key_file` of `edge-http`) and the global database of 
   nothing. A row is rolled back once only. A give-back has the item's base values (the rows do
   not keep perks or gear score).
 - Roles: the lowest role of each action. A higher role does all a lower one does.
+- A link `/staff?character=<id>` (a name clicked in the Server page's world chat) puts the
+  character into the act form.
+
+### Server
+
+Start and stop of the servers, the public world chat and the console logs. The servers and the
+logs need the admin role (head admin); the chat is open to every staff role.
+
+- Servers: one row per server of `just live` (`scripts/live-stack.sh`): edge, director, social,
+  each sim and the gateway, with its state, pid, uptime, CPU (% of one core since the last look)
+  and memory. Start, Stop (it asks first) and Restart act on every server; Restart on a row
+  restarts that server only. This site keeps running while the servers are stopped. Each command
+  writes an audit row (`server_start`, `server_stop`, `server_restart`). The newest lines of the
+  stack's control log are under the table.
+  - The page writes the command into the stack's control pipe (`<[logs] dir>/control`) and
+    reads the stack's state file (`<[logs] dir>/state.json`); `scripts/live-stack.sh` lists
+    both at its top. Uptime, CPU and memory come from Linux's `/proc`.
+  - Without `just live` there is no control pipe: the buttons are off and a command gets
+    "no live stack control".
+- World chat: the lines players send on the public channels (area, area announce, global,
+  faction, war, recruitment, help, trading, lobby and emote), newest last, with a channel filter
+  and a pause. The site reads them from the sims' social input on the bus (`[live]`). Group,
+  raid, company and system lines and whispers are dropped as they are read: never kept, never
+  shown. The newest 2,000 lines stay in the site's memory until it stops; nothing goes to disk.
+  A sender's name shows once the site saw the character join or move; before that, its id. Click
+  a name to open the Staff page with that character in the act form (mute, kick, warn).
+- Console logs: the `*.log` files of the log folder (`[logs] dir`, default
+  `local-data/logs/live`). Pick a server, show all lines, warnings and errors, or errors only,
+  search, and follow the new lines as they come. Colour codes are taken out. A log that starts
+  again (a fresh `just live`) is read again from its start; a restarted server adds to its log
+  after a line `=== <command> <time> ===`.
 
 ### Studio
 

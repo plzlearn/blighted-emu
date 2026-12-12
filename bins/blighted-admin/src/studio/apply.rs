@@ -2,11 +2,6 @@
 //! The Apply job (spec section 5.4): check, write the merged files, restart the world through
 //! the control FIFO of `scripts/live-stack.sh`, and wait for every sim to start again.
 
-#[cfg(unix)]
-use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
 use std::sync::PoisonError;
 use std::time::Duration;
 
@@ -15,15 +10,10 @@ use nw_content::manifest::MADE_BY_UNKNOWN;
 use nw_design::{DesignError, DesignMode, DesignReport, run_design};
 use serde::Serialize;
 
+use crate::control::{RESTART_WORLD, write_command};
 use crate::live::lock;
 use crate::studio::Studio;
 
-/// The line that restarts the world (`scripts/live-stack.sh`).
-#[cfg(unix)]
-const RESTART_LINE: &[u8] = b"restart-world\n";
-/// Linux `O_NONBLOCK`: opening the FIFO fails at once when nothing reads it.
-#[cfg(unix)]
-const OPEN_NONBLOCK: i32 = 0o4000;
 /// Time between two looks at the sims while waiting.
 const SIM_POLL: Duration = Duration::from_millis(250);
 
@@ -199,7 +189,7 @@ impl Studio {
             .map(|live| lock(live).sim_ids())
             .unwrap_or_default();
         let restart_ms = unix_ms();
-        if let Err(error) = write_restart(&self.control_fifo) {
+        if let Err(error) = write_command(&self.control_fifo, RESTART_WORLD) {
             return ApplyStatus::ended(
                 ApplyPhase::Failed,
                 ApplyStep::Restart,
@@ -244,25 +234,4 @@ impl Studio {
             tokio::time::sleep(SIM_POLL).await;
         }
     }
-}
-
-/// Writes the restart line to the control FIFO; fails at once when nothing reads it.
-#[cfg(unix)]
-fn write_restart(fifo: &Path) -> std::io::Result<()> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(OPEN_NONBLOCK)
-        .open(fifo)?
-        .write_all(RESTART_LINE)
-}
-
-/// The control FIFO belongs to `scripts/live-stack.sh`, which runs on Linux only; on other
-/// platforms the live stack does not run, so the FIFO never exists and there is nothing to
-/// restart through it.
-#[cfg(not(unix))]
-fn write_restart(_fifo: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "the live stack control FIFO is not supported on this platform",
-    ))
 }

@@ -29,10 +29,13 @@ use crate::access::discord::{AdminDiscord, DiscordClient};
 use crate::access::store::Store;
 use crate::access::{Access, AccessMode};
 use crate::captures::Captures;
+use crate::chat;
 use crate::config::{AccessConfig, AdminConfig, AdminConfigError, Front, load_admin_config};
+use crate::control::Control;
 use crate::gm::Commands;
 use crate::guard::AdminOrigin;
 use crate::live;
+use crate::logs::Logs;
 use crate::relay::RelayError;
 use crate::relay::agent::serve_agent;
 use crate::relay::config::load_relay_config;
@@ -136,11 +139,22 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
         .block_on(async {
             let access = access_of(&config).await?;
             let (close, closing) = watch::channel(false);
+            let chat = config
+                .live
+                .as_ref()
+                .map(|live| chat::start(&live.nats_url, live.world_id, closing.clone()));
+            let logs = Logs::new(config.logs.dir.clone()).with_closing(closing.clone());
             let live = config.live.as_ref().map(|live| live::start(live, closing));
             let live_state = live.as_ref().map(|live| live.state().clone());
             let state = AppState::new(world, map, origin, captures, live)
                 .with_shapes(LevelShapes::new(layout.clone(), config.level.clone()))
-                .with_item_icons(layout.item_icons_dir());
+                .with_item_icons(layout.item_icons_dir())
+                .with_control(Control::new(config.logs.dir.clone()))
+                .with_logs(logs);
+            let state = match chat {
+                Some(chat) => state.with_chat(chat),
+                None => state,
+            };
             let reload_config = Arc::new(config.clone());
             let load_world: LoadWorld = Arc::new(move || {
                 WorldLayer::load(&reload_config).map_err(|error| error.to_string())
