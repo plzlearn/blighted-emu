@@ -3,7 +3,7 @@
 Named markers on the world map. Each marker has a name (1 to 24 letters, digits, spaces and
 `-_'.!?#&()+:`), one of 8 colours and one of 10 icons. A player keeps up to 50. The sim side is
 `bins/sim/src/world/map_markers.rs`. Markers are saved with the progression in
-`character_map_marker` (migration 0058).
+`character_map_marker` (migration 0057).
 
 This folder is a client mod (`docs/client-patch.md`, "Client mods").
 
@@ -39,7 +39,7 @@ just client-mod-enable map-markers
 NW_GAME_DIR="/path/to/New World" just client-mods-build
 ```
 
-The sim must have migration 0058 and the `!marker` command, or the map shows no markers and
+The sim must have migration 0057 and the `!marker` command, or the map shows no markers and
 nothing saves.
 
 ## How it works

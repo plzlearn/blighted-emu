@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Undying: the named markers a character placed on its world map (world migration 0058). They
+//! Undying: the named markers a character placed on its world map (world migration 0057). They
 //! belong to the progression ([`crate::SavedProgression`]): loaded and saved with it, in its
 //! transaction.
 

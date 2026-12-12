@@ -1083,15 +1083,15 @@ impl SimWorld {
         }
         let (number, game_master) = (player.number, player.game_master);
         // ProjectNP: `!preset` for every player (the mastery window's preset tabs send it).
-        if fits && let Some(ask) = super::presets::read_preset(&line) {
+        if let Some(ask) = super::presets::read_preset(&line) {
             return Some(self.preset_line(sender, connection, ask));
         }
         // Undying: `!marker` for every player (the map markers client mod sends it).
-        if fits && let Some(ask) = super::map_markers::read_marker(&line) {
+        if let Some(ask) = super::map_markers::read_marker(&line) {
             return Some(self.marker_line(sender, connection, ask));
         }
         // Undying: `!route` for every player (the map routes client mod sends it).
-        if fits && let Some(ask) = super::map_routes::read_route(&line) {
+        if let Some(ask) = super::map_routes::read_route(&line) {
             return Some(self.route_line(sender, connection, ask));
         }
         if !game_master {
