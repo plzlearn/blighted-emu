@@ -2,15 +2,15 @@
 //! The owner's tool for client interface bundles.
 //!
 //! ```text
-//! undying-client-patch keygen <key-file>
-//! undying-client-patch public-key <key-file>
-//! undying-client-patch seal <description.toml> <assets-dir> <key-file> <bundle-out>
-//! undying-client-patch diff <assets-dir> <pak> <entry>
-//! undying-client-patch find <assets-dir> <entry-path-text>
-//! undying-client-patch loc <assets-dir> <pak> <loc-entry> <key-or-text>
-//! undying-client-patch mods list <mods-dir> <mods-config>
-//! undying-client-patch mods enable|disable <mods-dir> <mods-config> <mod-id>
-//! undying-client-patch mods build <mods-dir> <mods-config> <assets-dir> <key-file> <bundle-out>
+//! projectnp-client-patch keygen <key-file>
+//! projectnp-client-patch public-key <key-file>
+//! projectnp-client-patch seal <description.toml> <assets-dir> <key-file> <bundle-out>
+//! projectnp-client-patch diff <assets-dir> <pak> <entry>
+//! projectnp-client-patch find <assets-dir> <entry-path-text>
+//! projectnp-client-patch loc <assets-dir> <pak> <loc-entry> <key-or-text>
+//! projectnp-client-patch mods list <mods-dir> <mods-config>
+//! projectnp-client-patch mods enable|disable <mods-dir> <mods-config> <mod-id>
+//! projectnp-client-patch mods build <mods-dir> <mods-config> <assets-dir> <key-file> <bundle-out>
 //! ```
 //!
 //! `seal` reads the description, checks every edit against the real files in `<assets-dir>` (the
@@ -29,19 +29,19 @@ use nw_client_patch::mods;
 use nw_client_patch::{Manifest, PATCH_PAK_NAME, open_bundle, seal};
 
 const USAGE: &str = "usage:
-  undying-client-patch keygen <key-file>
-  undying-client-patch public-key <key-file>
-  undying-client-patch seal <description.toml> <assets-dir> <key-file> <bundle-out>
-  undying-client-patch diff <assets-dir> <pak> <entry>
-  undying-client-patch find <assets-dir> <entry-path-text>
-  undying-client-patch loc <assets-dir> <pak> <loc-entry> <key-or-text>
-  undying-client-patch extract <assets-dir> <pak> <entry> <out-file>
-  undying-client-patch lua <assets-dir> <pak> <script.luac>
-  undying-client-patch canvas <assets-dir> <pak> <canvas.dynamicuicanvas>
-  undying-client-patch catalog <assets-dir> <path> [+<new-path>...]
-  undying-client-patch mods list <mods-dir> <mods-config>
-  undying-client-patch mods enable|disable <mods-dir> <mods-config> <mod-id>
-  undying-client-patch mods build <mods-dir> <mods-config> <assets-dir> <key-file> <bundle-out>
+  projectnp-client-patch keygen <key-file>
+  projectnp-client-patch public-key <key-file>
+  projectnp-client-patch seal <description.toml> <assets-dir> <key-file> <bundle-out>
+  projectnp-client-patch diff <assets-dir> <pak> <entry>
+  projectnp-client-patch find <assets-dir> <entry-path-text>
+  projectnp-client-patch loc <assets-dir> <pak> <loc-entry> <key-or-text>
+  projectnp-client-patch extract <assets-dir> <pak> <entry> <out-file>
+  projectnp-client-patch lua <assets-dir> <pak> <script.luac>
+  projectnp-client-patch canvas <assets-dir> <pak> <canvas.dynamicuicanvas>
+  projectnp-client-patch catalog <assets-dir> <path> [+<new-path>...]
+  projectnp-client-patch mods list <mods-dir> <mods-config>
+  projectnp-client-patch mods enable|disable <mods-dir> <mods-config> <mod-id>
+  projectnp-client-patch mods build <mods-dir> <mods-config> <assets-dir> <key-file> <bundle-out>
 
 catalog: looks paths up as the game does (path map, then record); +<new-path> first adds that
 path to a copy of the catalog (as the launcher does for a bundle's new files) and checks that
@@ -261,7 +261,7 @@ fn mods_build(
     // The merged description holds the game's code, like the parts: it stays in local-data/.
     let merged = work.join("bundle.toml");
     let text = format!(
-        "# Made by `undying-client-patch mods build` from the enabled mods; holds shipped code,\n# so never commit it. `seal` builds the same bundle from it.\n{}",
+        "# Made by `projectnp-client-patch mods build` from the enabled mods; holds shipped code,\n# so never commit it. `seal` builds the same bundle from it.\n{}",
         toml::to_string(&description).map_err(|e| e.to_string())?
     );
     std::fs::write(&merged, text).map_err(|e| format!("{}: {e}", merged.display()))?;

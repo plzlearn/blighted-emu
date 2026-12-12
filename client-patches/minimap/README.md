@@ -51,21 +51,21 @@ The details:
   flips the turn should it go the wrong way.
 - **The HUD editor.** A game HUD module is editable because its canvas holds a
   `HudLayoutElementDraggable`; nothing lists the modules. The minimap carries a copy of the
-  compass's one, named `UndyingMinimap` with `SetElementName`. In edit mode the copy shows its
+  compass's one, named `ProjectNPMinimap` with `SetElementName`. In edit mode the copy shows its
   frame and drags the minimap; on drag end the game writes `{x, y}` to
-  `Hud.ActiveLayout.UndyingMinimap`, and saving the layout saves the whole table in the custom
+  `Hud.ActiveLayout.ProjectNPMinimap`, and saving the layout saves the whole table in the custom
   layout file. The module watches that node and applies it with `ScriptedEntityTweener:Set`,
   as `hudlayoutelement.luac` does. Only custom layouts are editable; on the presets the minimap
   sits at its default place, the top right.
 - **Settings.** The options page and the compass are separate canvases, each running its own
   copy of the module.
-  - The options page keeps the settings in `OptionsDataBus.SaveJson(json, "UndyingMinimap")`,
+  - The options page keeps the settings in `OptionsDataBus.SaveJson(json, "ProjectNPMinimap")`,
     the store the HUD editor uses for custom layouts.
   - It tells the compass's copy through the shared hidden channel:
     `[Minimap] <n> set <key> <value>`.
   - The compass's copy reads the file with `LoadJson` when it starts.
 - **Option rows.** The game's toggle and slider rows read their value from a data node under
-  `Hud.LocalPlayer.Options`. The module makes its own nodes (`Undying.Minimap.*`) before the
+  `Hud.LocalPlayer.Options`. The module makes its own nodes (`ProjectNP.Minimap.*`) before the
   rows spawn. Should the data layer refuse a node the game never declared, the section falls
   back to **Change** buttons that step through the values and say the new settings in a
   notification.

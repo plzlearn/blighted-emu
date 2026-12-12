@@ -18,7 +18,7 @@ The attract screen is the canvas `lyshineui/main menu/legalscreen.dynamicuicanva
 the image element `AttractScreenV2Logo` (1216 x 652, the texture
 `lyshineui/images/frontend/newworldlogo.dds`). The mod leaves that texture alone and:
 
-- ships our logo as the new file `lyshineui/undying/projectnp/logo.dds`. The launcher adds the
+- ships our logo as the new file `lyshineui/projectnp/projectnp/logo.dds`. The launcher adds the
   new path to `assetcatalog_optimized.catalog`, so the game finds it;
 - makes `AttractScreenV2Logo` a 480 x 480 square around the same point (`canvas_offsets`),
   since our logo is square;

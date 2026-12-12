@@ -29,15 +29,15 @@ use crate::lua;
 /// The file that makes a folder a mod.
 pub const MOD_FILE: &str = "mod.toml";
 /// The interpreter a generator runs with: this variable, else `python3`.
-pub const PYTHON_ENV: &str = "UNDYING_PYTHON";
+pub const PYTHON_ENV: &str = "PROJECTNP_PYTHON";
 const DEFAULT_PYTHON: &str = "python3";
 /// The file a generator writes, in the mod's work folder.
 pub const GENERATED_PART: &str = "patch.toml";
 /// The folder, next to the mods, of Lua that several mods use (`<name>.lua`).
 pub const SHARED_DIR: &str = "shared";
-/// Where a shared file goes in the bundle: `RequireScript("LyShineUI.Undying.Shared.<Name>")`
+/// Where a shared file goes in the bundle: `RequireScript("LyShineUI.ProjectNP.Shared.<Name>")`
 /// loads `<name>.luac` there (the game lower-cases the path).
-pub const SHARED_PREFIX: &str = "lyshineui/undying/shared/";
+pub const SHARED_PREFIX: &str = "lyshineui/projectnp/shared/";
 
 /// A mod's `mod.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,7 +81,7 @@ pub struct Generator {
     /// `python3 <script> <out-part.toml> <listing>...`.
     pub script: String,
     /// Shipped Lua scripts it reads: each is disassembled to a listing (`== function main/3`
-    /// then one instruction per line, as `undying-client-patch lua` prints) and passed in order.
+    /// then one instruction per line, as `projectnp-client-patch lua` prints) and passed in order.
     #[serde(default, rename = "listing", skip_serializing_if = "Vec::is_empty")]
     pub listings: Vec<Listing>,
 }
@@ -228,7 +228,7 @@ pub fn enabled<'a>(mods: &'a [Mod], config: &ModsConfig) -> Result<Vec<&'a Mod>,
     Ok(out)
 }
 
-/// Disassembles every function of a script as `undying-client-patch lua` prints it.
+/// Disassembles every function of a script as `projectnp-client-patch lua` prints it.
 pub fn listing(script: &lua::Script) -> String {
     fn walk(path: &str, proto: &lua::Proto, out: &mut String) {
         out.push_str(&format!("== function {path}\n"));
@@ -610,7 +610,7 @@ RETURN 0 1
 
     const NEW_FILE: &str = r#"client_build = "test"
 [[new_file]]
-path = "localization/en-us/undying.loc.xml"
+path = "localization/en-us/projectnp.loc.xml"
 file = "extra.loc.xml"
 "#;
 
@@ -678,11 +678,11 @@ file = "extra.loc.xml"
         ]);
         assert_eq!(
             same_path,
-            ["a and b both add localization/en-us/undying.loc.xml"]
+            ["a and b both add localization/en-us/projectnp.loc.xml"]
         );
         let other_build = NEW_FILE
             .replace("\"test\"", "\"other\"")
-            .replace("undying.loc.xml", "b.loc.xml");
+            .replace("projectnp.loc.xml", "b.loc.xml");
         let builds = refused(&[
             part("a", NEW_FILE, dir.path()),
             part("b", &other_build, dir.path()),
@@ -768,13 +768,13 @@ file = "extra.loc.xml"
             )
         };
         let shared = shared_path("hidden-channel");
-        assert_eq!(shared, "lyshineui/undying/shared/hiddenchannel.luac");
+        assert_eq!(shared, "lyshineui/projectnp/shared/hiddenchannel.luac");
         assert!(conflicts(&[file("a", &shared, b"x"), file("b", &shared, b"x")]).is_empty());
         assert_eq!(
             conflicts(&[file("a", &shared, b"x"), file("b", &shared, b"y")]),
             [format!("a and b both add {shared}")]
         );
-        let own = "lyshineui/undying/a.luac";
+        let own = "lyshineui/projectnp/a.luac";
         assert_eq!(
             conflicts(&[file("a", own, b"x"), file("b", own, b"x")]),
             [format!("a and b both add {own}")],
@@ -837,7 +837,7 @@ file = "extra.loc.xml"
         assert_eq!(part.fragment.new_files.len(), 1);
         assert_eq!(
             part.fragment.new_files[0].path,
-            "lyshineui/undying/shared/hiddenchannel.luac"
+            "lyshineui/projectnp/shared/hiddenchannel.luac"
         );
         assert!(Path::new(part.fragment.new_files[0].source.as_deref().unwrap()).is_absolute());
         // The shared folder is no mod.

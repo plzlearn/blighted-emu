@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Project Undying: routes on the world map and the minimap (the map routes client mod).
--- Module at a NEW path, lyshineui/undying/maproutes.luac (the launcher registers it in the
+-- Project NP: routes on the world map and the minimap (the map routes client mod).
+-- Module at a NEW path, lyshineui/projectnp/maproutes.luac (the launcher registers it in the
 -- optimized asset catalog). It edits no shipped function itself: two shipped functions can
 -- have one mod's hook only, and the map markers mod (client-patches/map-markers) already hooks
 -- the ones a route needs. Its module hands them on to this one when it is in the bundle:
@@ -39,7 +39,7 @@
 -- asked says an answer's text; the compass's says that a route was shared with the player.
 local Routes = {}
 
-local Channel = RequireScript("LyShineUI.Undying.Shared.HiddenChannel")
+local Channel = RequireScript("LyShineUI.ProjectNP.Shared.HiddenChannel")
 local ANSWER_PREFIX = "[Route]"
 local CHAT_CANVAS = "LyShineUI/HUD/Chat/Chat.uicanvas"
 local POPUP_CANVAS = "LyShineUI/Popup/Popup.uicanvas"
@@ -1679,7 +1679,7 @@ local ROW_H = 80                    -- a route's name, then its buttons
 local NEW_TOP = 248                 -- under the divider, where the Territories list starts
 local ROWS_TOP = 306
 local TAB_STEP = 96                 -- the side bar's tabs are this far apart (MapMenu:UpdateButtons)
-local PANEL_TYPE = "UndyingRoutes"  -- our panel's type in the map's OnShowPanel
+local PANEL_TYPE = "ProjectNPRoutes"  -- our panel's type in the map's OnShowPanel
 local paintGlyph               -- below: colours the tab's drawn icon
 
 -- The copied background (FrameMultiBg) in the game's side panel style, as its panels set theirs

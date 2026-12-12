@@ -4,5 +4,5 @@
 client_build = "25810808"
 
 [[new_file]]
-path = "lyshineui/undying/maproutes.luac"
+path = "lyshineui/projectnp/maproutes.luac"
 source = "maproutes.lua"

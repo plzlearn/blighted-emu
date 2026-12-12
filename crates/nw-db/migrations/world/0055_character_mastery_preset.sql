@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Undying: weapon mastery presets. Each weapon tree of a character has three preset tabs
+-- ProjectNP: weapon mastery presets. Each weapon tree of a character has three preset tabs
 -- (0 to 2); a tab holds the tree's points and mapped slots as they were when the player left
 -- it, and one tab per tree is active (the tree as it is now). The mastery window's tabs switch
 -- them through the `!preset` chat line. They belong to the progression of migration 0006 and are

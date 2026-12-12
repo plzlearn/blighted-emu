@@ -793,18 +793,18 @@ pub struct PlayerProgression {
     /// migration 0090), in the order they came.
     #[serde(default)]
     pub community_goals: Vec<CarriedCommunityGoal>,
-    /// Undying: its weapon mastery presets (world migration 0056).
+    /// ProjectNP: its weapon mastery presets (world migration 0056).
     #[serde(default)]
     pub mastery_presets: PlayerMasteryPresets,
-    /// Undying: the named markers on its world map (world migration 0057), by id.
+    /// ProjectNP: the named markers on its world map (world migration 0057), by id.
     #[serde(default)]
     pub map_markers: Vec<PlayerMapMarker>,
-    /// Undying: the routes on its world map (world migration 0058), by id.
+    /// ProjectNP: the routes on its world map (world migration 0058), by id.
     #[serde(default)]
     pub map_routes: Vec<PlayerMapRoute>,
 }
 
-/// Undying: one route a player drew on its world map (world migration 0058).
+/// ProjectNP: one route a player drew on its world map (world migration 0058).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerMapRoute {
     /// Its id, 1 or more, unique per player.
@@ -822,7 +822,7 @@ pub struct PlayerMapRoute {
     pub points: Vec<(i32, i32, u8)>,
 }
 
-/// Undying: one named marker a player placed on its world map (world migration 0057).
+/// ProjectNP: one named marker a player placed on its world map (world migration 0057).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerMapMarker {
     /// Its id, 1 or more, unique per player.
@@ -852,7 +852,7 @@ pub struct CarriedCommunityGoal {
     pub unavailable_missions: Vec<u32>,
 }
 
-/// Undying: a player's weapon mastery presets (world migration 0056), as a join, a handoff and
+/// ProjectNP: a player's weapon mastery presets (world migration 0056), as a join, a handoff and
 /// a save carry them: three tabs per weapon tree, each the tree's points and mapped slots when
 /// the player left it, and the tab each tree is on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Undying: the routes a character drew on its world map (world migrations 0059 and 0060).
+//! ProjectNP: the routes a character drew on its world map (world migrations 0059 and 0060).
 //! They belong to the progression ([`crate::SavedProgression`]): loaded and saved with it, in
 //! its transaction.
 

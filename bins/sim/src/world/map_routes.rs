@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Undying: routes players draw on their world map (the map routes client mod,
+//! ProjectNP: routes players draw on their world map (the map routes client mod,
 //! `client-patches/map-routes`): a named, coloured line through waypoints in order, for node
 //! and chest runs. The map sends hidden chat lines that every player may send:
 //!

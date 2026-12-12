@@ -9,7 +9,7 @@ This folder is a client mod (`docs/client-patch.md`, "Client mods").
 | File | What it is |
 | --- | --- |
 | `mod.toml` | The mod: id, title, version, the server feature it needs, and its generator. |
-| `masterypresets.lua` | The UI module, shipped to the client as `lyshineui/undying/masterypresets.luac`. |
+| `masterypresets.lua` | The UI module, shipped to the client as `lyshineui/projectnp/masterypresets.luac`. |
 | `make_presets_toml.py` | The generator: writes the mod's part of the patch description from your own client. |
 
 The patch also changes one shipped function: `MasteryTreeWindow:UpdateRespecButton` calls the

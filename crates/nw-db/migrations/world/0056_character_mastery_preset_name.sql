@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Undying: the names players give their weapon mastery preset tabs (migration 0055) in the
+-- ProjectNP: the names players give their weapon mastery preset tabs (migration 0055) in the
 -- mastery window. A tab without a row shows its default name. Only sim writes these rows.
 
 CREATE TABLE character_mastery_preset_name (

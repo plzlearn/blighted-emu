@@ -208,7 +208,9 @@ impl<'a> Layout<'a> {
 
     fn type_name(&self, index: usize) -> Result<&'a str, AssetCatalogError> {
         if index >= self.types.count {
-            return Err(AssetCatalogError::Layout("a type index past the type table"));
+            return Err(AssetCatalogError::Layout(
+                "a type index past the type table",
+            ));
         }
         let at = self.types.at + index * TYPE_LEN + TYPE_NAME;
         string_in(&self.bytes[at..at + TYPE_NAME_LEN], 0)
@@ -235,7 +237,10 @@ impl<'a> Layout<'a> {
     fn asset(&self, entry: usize) -> Result<(AssetKey, u64, u64), AssetCatalogError> {
         let at = self.assets.at + entry * ASSET_LEN;
         Ok((
-            (guid_at(self.bytes, at)?, u32_at(self.bytes, at + ASSET_SUB_ID)?),
+            (
+                guid_at(self.bytes, at)?,
+                u32_at(self.bytes, at + ASSET_SUB_ID)?,
+            ),
             u64_at(self.bytes, at + ASSET_WHERE)?,
             u64_at(self.bytes, at + ASSET_SIZE)?,
         ))
@@ -666,13 +671,19 @@ mod tests {
         let bytes = catalog();
         assert_eq!(found(&bytes, SCRIPT), Some((3, 1, 687, SCRIPT.to_owned())));
         assert_eq!(found(&bytes, CANVAS), Some((2, 2, 4096, CANVAS.to_owned())));
-        assert_eq!(found(&bytes, TEXTURE), Some((1, 0, 300, TEXTURE.to_owned())));
+        assert_eq!(
+            found(&bytes, TEXTURE),
+            Some((1, 0, 300, TEXTURE.to_owned()))
+        );
         assert_eq!(
             found(&bytes, "LyShineUI/BuildBanner/BuildBanner.luac"),
             found(&bytes, SCRIPT),
             "paths are not case-sensitive"
         );
-        assert_eq!(found(&bytes, "lyshineui/undying/undyingtest.luac"), None);
+        assert_eq!(
+            found(&bytes, "lyshineui/projectnp/projectnptest.luac"),
+            None
+        );
     }
 
     #[test]
@@ -683,9 +694,16 @@ mod tests {
             &[(SCRIPT, 1_032), (TEXTURE, 300), ("lyshineui/none.luac", 5)],
         )
         .expect("resize");
-        assert_eq!(changed, [SCRIPT.to_owned()], "only a size that differs changes");
+        assert_eq!(
+            changed,
+            [SCRIPT.to_owned()],
+            "only a size that differs changes"
+        );
         assert_eq!(resized.len(), bytes.len());
-        assert_eq!(found(&resized, SCRIPT), Some((3, 1, 1_032, SCRIPT.to_owned())));
+        assert_eq!(
+            found(&resized, SCRIPT),
+            Some((3, 1, 1_032, SCRIPT.to_owned()))
+        );
         assert_eq!(found(&resized, CANVAS), found(&bytes, CANVAS));
         assert_eq!(found(&resized, TEXTURE), found(&bytes, TEXTURE));
     }
@@ -695,7 +713,10 @@ mod tests {
         let bytes = catalog();
         let layout = Layout::open(&bytes).expect("layout");
         // As the game's: each name after a NUL, the last one up to the table's end.
-        assert_eq!(layout.directories, b"\0lyshineui/buildbanner\0lyshineui/images");
+        assert_eq!(
+            layout.directories,
+            b"\0lyshineui/buildbanner\0lyshineui/images"
+        );
         assert_eq!(layout.files, b"\0buildbanner\0buildbanner\0icon");
         assert_eq!(bytes.len() % ALIGN, 0, "padded as the game's");
         let (_, packed, _) = layout.asset(0).expect("asset");
@@ -709,17 +730,17 @@ mod tests {
         let before = catalog();
         let assets = [
             NewAsset {
-                path: "lyshineui/undying/undyingtest.luac".into(),
+                path: "lyshineui/projectnp/projectnptest.luac".into(),
                 size: 1881,
                 like: None,
             },
             NewAsset {
-                path: "lyshineui/buildbanner/undyingbanner.dynamicuicanvas".into(),
+                path: "lyshineui/buildbanner/projectnpbanner.dynamicuicanvas".into(),
                 size: 10483,
                 like: Some(CANVAS.into()),
             },
             NewAsset {
-                path: "lyshineui/images/undying.dds".into(),
+                path: "lyshineui/images/projectnp.dds".into(),
                 size: 64,
                 like: None,
             },
@@ -733,29 +754,37 @@ mod tests {
         assert_eq!(
             extended.added,
             [
-                "lyshineui/buildbanner/undyingbanner.dynamicuicanvas",
-                "lyshineui/images/undying.dds",
-                "lyshineui/undying/undyingtest.luac",
+                "lyshineui/buildbanner/projectnpbanner.dynamicuicanvas",
+                "lyshineui/images/projectnp.dds",
+                "lyshineui/projectnp/projectnptest.luac",
             ],
             "a path already listed is left out"
         );
         let after = &extended.bytes;
         assert_eq!(
-            found(after, "lyshineui/undying/undyingtest.luac"),
-            Some((3, 1, 1881, "lyshineui/undying/undyingtest.luac".to_owned()))
+            found(after, "lyshineui/projectnp/projectnptest.luac"),
+            Some((
+                3,
+                1,
+                1881,
+                "lyshineui/projectnp/projectnptest.luac".to_owned()
+            ))
         );
         assert_eq!(
-            found(after, "lyshineui/buildbanner/undyingbanner.dynamicuicanvas"),
+            found(
+                after,
+                "lyshineui/buildbanner/projectnpbanner.dynamicuicanvas"
+            ),
             Some((
                 2,
                 2,
                 10483,
-                "lyshineui/buildbanner/undyingbanner.dynamicuicanvas".to_owned()
+                "lyshineui/buildbanner/projectnpbanner.dynamicuicanvas".to_owned()
             ))
         );
         assert_eq!(
-            found(after, "lyshineui/images/undying.dds"),
-            Some((1, 0, 64, "lyshineui/images/undying.dds".to_owned()))
+            found(after, "lyshineui/images/projectnp.dds"),
+            Some((1, 0, 64, "lyshineui/images/projectnp.dds".to_owned()))
         );
         for path in [SCRIPT, CANVAS, TEXTURE] {
             assert_eq!(found(after, path), found(&before, path));
@@ -769,10 +798,10 @@ mod tests {
             &after[new.assets.at..new.assets.at + old.assets.count * ASSET_LEN],
             &before[old.assets.at..old.assets.at + old.assets.count * ASSET_LEN]
         );
-        assert!(new.directories.ends_with(b"\0lyshineui/undying"));
+        assert!(new.directories.ends_with(b"\0lyshineui/projectnp"));
         assert_eq!(
             new.directories.len(),
-            old.directories.len() + "\0lyshineui/undying".len()
+            old.directories.len() + "\0lyshineui/projectnp".len()
         );
         // A table that ends in a NUL (as Azoth's do) gets no second one.
         let mut table = b"\0a\0".to_vec();
@@ -790,26 +819,26 @@ mod tests {
             add_optimized_assets(
                 &bytes,
                 &[NewAsset {
-                    path: "lyshineui/undying/notes.txt".into(),
+                    path: "lyshineui/projectnp/notes.txt".into(),
                     size: 1,
                     like: None,
                 }]
             ),
             Err(AssetCatalogError::NoTemplate {
-                path: "lyshineui/undying/notes.txt".into()
+                path: "lyshineui/projectnp/notes.txt".into()
             })
         );
         assert_eq!(
             add_optimized_assets(
                 &bytes,
                 &[NewAsset {
-                    path: "lyshineui/undying/script.lua".into(),
+                    path: "lyshineui/projectnp/script.lua".into(),
                     size: 1,
                     like: Some(SCRIPT.into()),
                 }]
             ),
             Err(AssetCatalogError::NoTemplate {
-                path: "lyshineui/undying/script.lua".into()
+                path: "lyshineui/projectnp/script.lua".into()
             }),
             "a copy must keep its type's extension"
         );

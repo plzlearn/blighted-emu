@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::PATCH_PAK_NAME;
 
 /// The envelope format name.
-pub const BUNDLE_FORMAT: &str = "undying-client-patch/1";
+pub const BUNDLE_FORMAT: &str = "projectnp-client-patch/1";
 /// Signed before the manifest bytes, so the signature cannot be reused for anything else.
-const SIGNING_CONTEXT: &[u8] = b"undying-client-patch/1\n";
+const SIGNING_CONTEXT: &[u8] = b"projectnp-client-patch/1\n";
 /// Largest bundle accepted. A texture is about 1.8 times its size in a bundle (base64 in the
 /// manifest, which is base64 again in the envelope).
 pub const MAX_BUNDLE_BYTES: usize = 8 << 20;
@@ -66,7 +66,7 @@ pub struct Manifest {
     /// One entry per changed pak entry; empty (with no [`Self::new_files`]) removes the override
     /// pak.
     pub files: Vec<FilePatch>,
-    /// Undying: our own files, carried in the bundle (compiled Lua of our own, our own text).
+    /// ProjectNP: our own files, carried in the bundle (compiled Lua of our own, our own text).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub new_files: Vec<NewFile>,
 }
@@ -192,7 +192,7 @@ pub struct FilePatch {
     /// Applied in order. May be empty only for a copy ([`Self::copy_to`]).
     #[serde(default)]
     pub edits: Vec<Edit>,
-    /// Undying: a new file. The edited entry is written to the override pak under this path
+    /// ProjectNP: a new file. The edited entry is written to the override pak under this path
     /// instead of [`Self::entry`], which stays as shipped. The new file is made on the player's
     /// machine from their own copy of `entry`; no game file is in the bundle. Same file type as
     /// `entry`.
@@ -669,7 +669,7 @@ pub(crate) mod tests {
             open_bundle(&serde_json::to_vec(&cut).expect("json"), &public),
             Err(BundleError::BadSignature)
         ));
-        let unsigned = br#"{"format":"undying-client-patch/1","manifest":"e30=","signature":""}"#;
+        let unsigned = br#"{"format":"projectnp-client-patch/1","manifest":"e30=","signature":""}"#;
         assert!(open_bundle(unsigned, &public).is_err());
         assert!(open_bundle(b"not json", &public).is_err());
         assert!(matches!(
@@ -699,8 +699,16 @@ pub(crate) mod tests {
             new_files: vec![NewFile::new(path, bytes)],
         };
         let texture = dds(8, 4, 32);
-        assert!(manifest("lyshineui/undying/logo.dds", &texture).validate().is_ok());
-        assert!(manifest("lyshineui/undying/Logo.DDS", &texture).validate().is_ok());
+        assert!(
+            manifest("lyshineui/projectnp/logo.dds", &texture)
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            manifest("lyshineui/projectnp/Logo.DDS", &texture)
+                .validate()
+                .is_ok()
+        );
         for bad in [
             b"PNG!".to_vec(),
             dds(8, 4, 0),
@@ -709,12 +717,22 @@ pub(crate) mod tests {
             texture[..12].to_vec(),
         ] {
             assert!(
-                manifest("lyshineui/undying/logo.dds", &bad).validate().is_err(),
+                manifest("lyshineui/projectnp/logo.dds", &bad)
+                    .validate()
+                    .is_err(),
                 "{bad:?}"
             );
         }
-        assert!(manifest("lyshineui/undying/logo.dds.1", &texture).validate().is_err());
-        assert!(manifest("lyshineui/undying/logo.png", &texture).validate().is_err());
+        assert!(
+            manifest("lyshineui/projectnp/logo.dds.1", &texture)
+                .validate()
+                .is_err()
+        );
+        assert!(
+            manifest("lyshineui/projectnp/logo.png", &texture)
+                .validate()
+                .is_err()
+        );
     }
 
     /// A signed manifest with an unknown kind or field is still refused.

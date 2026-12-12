@@ -632,9 +632,9 @@ build time (`client-patches/projectnp-logo/logo_image.py` turns a PNG into the l
 game's UI images). A bundle is capped at 8 MiB, and a texture takes about 1.8 times its size in
 it (base64 in the manifest, which is base64 again in the envelope).
 
-The build runs a generator with `python3` (or `$UNDYING_PYTHON`):
+The build runs a generator with `python3` (or `$PROJECTNP_PYTHON`):
 `<script> <out-part.toml> <listing>...`. Each listing is one `[[generator.listing]]` script,
-disassembled as `undying-client-patch lua` prints it: `== function main/29`, then one
+disassembled as `projectnp-client-patch lua` prints it: `== function main/29`, then one
 instruction per line. The part and the listings go to `local-data/client-patch/mods/<id>/`.
 They hold the game's code, so they never leave `local-data/` (`scripts/no-game-data.sh` fails CI
 on anything tracked there). Only our own Lua, generators and mod metadata are committed.
@@ -643,8 +643,8 @@ on anything tracked there). Only our own Lua, generators and mod metadata are co
 
 Lua that several mods use lives once in `client-patches/shared/<name>.lua`. That folder is
 no mod (it has no `mod.toml`). A mod lists what it uses in `shared`, and the build adds each
-as a `[[new_file]]` at `lyshineui/undying/shared/<name without ->.luac`:
-`RequireScript("LyShineUI.Undying.Shared.HiddenChannel")` loads `hidden-channel.lua`. Two
+as a `[[new_file]]` at `lyshineui/projectnp/shared/<name without ->.luac`:
+`RequireScript("LyShineUI.ProjectNP.Shared.HiddenChannel")` loads `hidden-channel.lua`. Two
 mods using the same shared file get one copy in the bundle and no conflict.
 
 Each canvas's script still loads its own copy of a module, so a shared file shares code, not
@@ -674,7 +674,7 @@ NW_GAME_DIR="/root/nw-game/New World" just client-mods-build
 
 `client-mods-build` takes `key=` (default `local-data/client-patch/test.key`), `out=` (default
 `local-data/client-patch/bundle.json`, the file `edge.toml` serves) and `assets=` (default
-`$NW_GAME_DIR/assets`). It runs `undying-client-patch mods build`, which:
+`$NW_GAME_DIR/assets`). It runs `projectnp-client-patch mods build`, which:
 
 1. runs each enabled mod's generator (or reads its `patch`);
 2. builds each mod on its own against the real files, so an error names the mod;
@@ -706,8 +706,8 @@ applied in config order. Disable one of the mods, or move the shared change into
 
 1. Make `client-patches/<id>/` with a `mod.toml` and a `README.md`.
 2. Put our own modules there as `.lua`. Ship each one as a `[[new_file]]` under
-   `lyshineui/undying/` (`RequireScript("LyShineUI.Undying.Name")` loads
-   `lyshineui/undying/name.luac`). To talk to the sim, list `shared = ["hidden-channel"]`
+   `lyshineui/projectnp/` (`RequireScript("LyShineUI.ProjectNP.Name")` loads
+   `lyshineui/projectnp/name.luac`). To talk to the sim, list `shared = ["hidden-channel"]`
    and use it rather than writing the channel again.
 3. If the mod changes shipped code (a `lua_function` edit keeps most of a shipped function),
    write a generator that builds the part from the listings. `make_presets_toml.py` is the
@@ -716,7 +716,7 @@ applied in config order. Disable one of the mods, or move the shared change into
 4. `just client-mod-enable <id>`, then `just client-mods-build`. Fix any conflict it reports.
 5. If the mod needs the server, put that in `server_feature` and build that side too.
 
-`undying-client-patch find`, `lua`, `canvas`, `loc` and `diff` help find what to edit and show
+`projectnp-client-patch find`, `lua`, `canvas`, `loc` and `diff` help find what to edit and show
 what an applied bundle changed.
 
 ## Files

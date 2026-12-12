@@ -136,15 +136,15 @@ pub(super) struct Masteries {
     kept_slots: Vec<SavedSlot>,
     /// The mapped abilities its client has.
     mapping_sent: Option<PersistentAbilities>,
-    /// Undying: the weapon mastery presets: the tabs the trees are not on, and which tab each
+    /// ProjectNP: the weapon mastery presets: the tabs the trees are not on, and which tab each
     /// tree is on (the live tree is the active tab's).
     presets: nw_bus::PlayerMasteryPresets,
 }
 
-/// Undying: the preset tabs of a weapon tree.
+/// ProjectNP: the preset tabs of a weapon tree.
 pub(super) const PRESET_TABS: u8 = 3;
 
-/// Undying: why a preset switch is refused; the tree stays as it was.
+/// ProjectNP: why a preset switch is refused; the tree stays as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PresetRefusal {
     /// The table holds no weapon tree, or the player has no rank in it.
@@ -157,7 +157,7 @@ pub(super) enum PresetRefusal {
     Respec(RespecRefusal),
 }
 
-/// Undying: a done preset switch.
+/// ProjectNP: a done preset switch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PresetSwitch {
     /// The weapon mastery of the tree.
@@ -172,10 +172,10 @@ pub(super) struct PresetSwitch {
     pub(super) skipped: usize,
 }
 
-/// Undying: the longest name a preset tab takes, in characters.
+/// ProjectNP: the longest name a preset tab takes, in characters.
 pub(super) const PRESET_NAME_MAX: usize = 10;
 
-/// Undying: what the mastery window shows of a tree's preset tabs.
+/// ProjectNP: what the mastery window shows of a tree's preset tabs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PresetView {
     /// The weapon mastery of the tree.
@@ -192,7 +192,7 @@ pub(super) struct PresetView {
     pub(super) slots: [[u32; MAX_MAPPED_SLOTS]; PRESET_TABS as usize],
 }
 
-/// Undying: `name` as a preset tab takes it: trimmed, inner runs of spaces as one, at most
+/// ProjectNP: `name` as a preset tab takes it: trimmed, inner runs of spaces as one, at most
 /// [`PRESET_NAME_MAX`] characters, letters, digits, spaces and `-_'.!` only. Empty asks for the
 /// default name; `None` when a character is not allowed or it is too long.
 pub(super) fn preset_name(name: &str) -> Option<String> {
@@ -202,7 +202,7 @@ pub(super) fn preset_name(name: &str) -> Option<String> {
 }
 
 impl Masteries {
-    /// Undying: the preset tabs of the tree at position `table` of the ability state the client
+    /// ProjectNP: the preset tabs of the tree at position `table` of the ability state the client
     /// has; `None` when it is no weapon tree.
     pub(super) fn preset_view(&self, progression: &Progression, table: u16) -> Option<PresetView> {
         let pool = Self::weapon_table(progression, table)?;
@@ -264,7 +264,7 @@ impl Masteries {
         Some(view)
     }
 
-    /// Undying: names tab `tab` of the tree at position `table` `name` ([`preset_name`] made it;
+    /// ProjectNP: names tab `tab` of the tree at position `table` `name` ([`preset_name`] made it;
     /// empty gives the tab its default name back).
     pub(super) fn rename_preset(
         &mut self,
@@ -592,14 +592,14 @@ impl Masteries {
         Ok(cost)
     }
 
-    /// Undying: these masteries with the saved presets `saved`, as a join or a handoff carries
+    /// ProjectNP: these masteries with the saved presets `saved`, as a join or a handoff carries
     /// them.
     pub(super) fn with_presets(mut self, saved: &nw_bus::PlayerMasteryPresets) -> Self {
         self.presets = saved.clone();
         self
     }
 
-    /// Undying: the presets as a save or a handoff carries them.
+    /// ProjectNP: the presets as a save or a handoff carries them.
     pub(super) fn carried_presets(&self) -> nw_bus::PlayerMasteryPresets {
         self.presets.clone()
     }
@@ -612,7 +612,7 @@ impl Masteries {
             .map_or(0, |(_, tab)| *tab)
     }
 
-    /// Undying: moves the tree at position `table` of the ability state the client has to
+    /// ProjectNP: moves the tree at position `table` of the ability state the client has to
     /// preset tab `to`: the live tree goes into the tab it leaves, the tree resets as a respec
     /// does (its azoth cost too, unless it has no point in it), and the points and slots of tab
     /// `to` go into it again, through the rules of an assignment (an empty tab leaves a fresh
@@ -2233,7 +2233,7 @@ mod tests {
         assert_eq!(masteries.rank(&progression, "Cooking"), 0);
     }
 
-    /// Undying: a preset switch keeps the live tree in its tab for a respec, a fresh tab gives
+    /// ProjectNP: a preset switch keeps the live tree in its tab for a respec, a fresh tab gives
     /// a fresh tree for free, and switching back brings the points and slots again.
     #[test]
     fn a_preset_switch_keeps_the_tree_and_costs_a_respec() {
@@ -2259,7 +2259,10 @@ mod tests {
         let view = masteries
             .preset_view(&progression, SWORD_TABLE_INDEX)
             .expect("a tree");
-        assert_eq!((view.mastery.as_str(), view.active, view.cost), (SWORD, 0, 50));
+        assert_eq!(
+            (view.mastery.as_str(), view.active, view.cost),
+            (SWORD, 0, 50)
+        );
         assert!(view.points[1].is_empty());
         assert_eq!(
             masteries.switch_preset(&progression, SWORD_TABLE_INDEX, 0),

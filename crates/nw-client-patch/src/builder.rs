@@ -40,8 +40,8 @@ pub struct Description {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewFileDescription {
-    /// The entry path in the override pak, for example `lyshineui/undying/presets.luac`
-    /// (`RequireScript("LyShineUI.Undying.Presets")`).
+    /// The entry path in the override pak, for example `lyshineui/projectnp/presets.luac`
+    /// (`RequireScript("LyShineUI.ProjectNP.Presets")`).
     pub path: String,
     /// A `.lua` source, relative to the description; compiled for the client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -250,7 +250,7 @@ pub fn build_in(
 
 /// The Lua compiler `seal` runs for a `source`: [`LUAC_ENV`], else `luac5.1`. It must be the
 /// stock Lua 5.1 compiler of a 64-bit little-endian build, whose output has the client's header.
-pub const LUAC_ENV: &str = "UNDYING_LUAC";
+pub const LUAC_ENV: &str = "PROJECTNP_LUAC";
 const DEFAULT_LUAC: &str = "luac5.1";
 /// The two bytes before the Lua header in every script of the client (Observed in build
 /// 25810808, `04 00`).
@@ -282,7 +282,7 @@ fn new_file_bytes(file: &NewFileDescription, base_dir: &Path) -> Result<Vec<u8>,
 fn compile_lua(source: &Path) -> Result<Vec<u8>, String> {
     let luac = std::env::var(LUAC_ENV).unwrap_or_else(|_| DEFAULT_LUAC.to_owned());
     let out = std::env::temp_dir().join(format!(
-        "undying-client-patch-{}-{}.luac",
+        "projectnp-client-patch-{}-{}.luac",
         std::process::id(),
         sha256_hex(source.to_string_lossy().as_bytes())
     ));
@@ -730,8 +730,8 @@ RETURN 0 1
             std::path::PathBuf::from,
         );
         let real = game.join("assets");
-        let description_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/client-patch/undying-ui.toml");
+        let description_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../config/client-patch/projectnp-ui.toml");
         let text = std::fs::read_to_string(&description_path).expect("description");
         let (manifest, notes) =
             build(&parse_description(&text).expect("parsed"), &real).expect("fits the real files");

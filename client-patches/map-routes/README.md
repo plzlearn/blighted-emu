@@ -19,14 +19,14 @@ This folder is a client mod (`docs/client-patch.md`, "Client mods").
 | --- | --- |
 | `mod.toml` | The mod: id, title, version, the server feature it needs, and its part. |
 | `patch.toml` | The part: only our module. It holds no game code, so it is committed. |
-| `maproutes.lua` | The module, shipped to the client as `lyshineui/undying/maproutes.luac`. |
+| `maproutes.lua` | The module, shipped to the client as `lyshineui/projectnp/maproutes.luac`. |
 
 ## It needs the map markers and the minimap mods
 
 Two mods cannot hook the same shipped function. The map markers mod already hooks the three
 that routes need: the map's `SetIsVisible`, its `MapRightClick`, and the compass's
 `CacheAnimations`. So routes hooks nothing itself. The map markers module hands each call on
-to `RequireScript("LyShineUI.Undying.MapRoutes")` when it is in the bundle:
+to `RequireScript("LyShineUI.ProjectNP.MapRoutes")` when it is in the bundle:
 
 - On the map's open and close: `Routes.SetVisible`.
 - On a right-click: `Routes.RightClick`, first. When that returns true (a route is being

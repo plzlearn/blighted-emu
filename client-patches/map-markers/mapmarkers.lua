@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Project Undying: named map markers on the world map.
--- Module at a NEW path, lyshineui/undying/mapmarkers.luac (the launcher registers it in the
+-- Project NP: named map markers on the world map.
+-- Module at a NEW path, lyshineui/projectnp/mapmarkers.luac (the launcher registers it in the
 -- optimized asset catalog). This mod's part (made by make_markers_toml.py) hooks two functions
 -- of lyshineui/worldmap/magicmap.luac:
 --   MagicMap:SetIsVisible(isVisible) calls SetVisible(map, isVisible) first;
@@ -39,7 +39,7 @@
 --     the same channel ("show").
 local Markers = {}
 
-local Channel = RequireScript("LyShineUI.Undying.Shared.HiddenChannel")
+local Channel = RequireScript("LyShineUI.ProjectNP.Shared.HiddenChannel")
 local ANSWER_PATH = Channel.PATH
 local ANSWER_PREFIX = "[Marker]"
 local CHAT_CANVAS = "LyShineUI/HUD/Chat/Chat.uicanvas"
@@ -150,7 +150,7 @@ local notify = Channel.Notify
 local routesModule = nil
 local function mapRoutes()
   if routesModule == nil then
-    local ok, m = pcall(RequireScript, "LyShineUI.Undying.MapRoutes")
+    local ok, m = pcall(RequireScript, "LyShineUI.ProjectNP.MapRoutes")
     routesModule = (ok and type(m) == "table" and m.RightClick ~= nil) and m or false
   end
   return routesModule or nil
@@ -274,7 +274,7 @@ local function drawIcon(marker)
   local iconType = ICON_TYPE
   pcall(function() iconType = l.iconTypes[ICON_TYPE] or ICON_TYPE end)
   local data = {
-    index = "undying-marker-" .. marker.id,
+    index = "projectnp-marker-" .. marker.id,
     iconType = iconType,
     dataManagerId = l.entityId,
     parentEntity = l.entityId,
@@ -315,7 +315,7 @@ end
 local version = 0
 
 local function compassUuid(id)
-  return "undying-marker-" .. id
+  return "projectnp-marker-" .. id
 end
 
 local function compassRemove(id)

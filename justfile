@@ -143,7 +143,7 @@ realm-data *args:
 capture-check:
     find -L local-data/captures -name ledger.bin -print0 | xargs -0 cargo run -p content-tool -- capture-check
 
-client_patch_tool := "cargo run -q --release -p nw-client-patch --features builder --bin undying-client-patch --"
+client_patch_tool := "cargo run -q --release -p nw-client-patch --features builder --bin projectnp-client-patch --"
 client_mods_config := "local-data/client-patch/mods.toml"
 
 # List the client mods (client-patches/<mod>/) and which are enabled.

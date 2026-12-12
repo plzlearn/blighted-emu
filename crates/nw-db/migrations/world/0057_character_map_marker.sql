@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Undying: the named markers players place on their world map (the map markers client mod).
+-- ProjectNP: the named markers players place on their world map (the map markers client mod).
 -- Each has a small id of its own, a position on the map in whole metres, a colour and an icon
 -- (indexes into the client's lists) and a name. They belong to the progression of migration
 -- 0006 and are saved with it. Only sim writes these rows.

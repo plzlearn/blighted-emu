@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Project Undying: a minimap on the HUD.
--- Module at a NEW path, lyshineui/undying/minimap.luac. This mod's part (made by
+-- Project NP: a minimap on the HUD.
+-- Module at a NEW path, lyshineui/projectnp/minimap.luac. This mod's part (made by
 -- make_minimap_toml.py) hooks two shipped functions:
 --   lyshineui/compass/compass.luac main/3, CompassScreen:UpdateShowIcons(), which the compass
 --     runs when it starts (through its raid observer) and on game mode changes:
@@ -20,21 +20,21 @@
 -- Settings: Show, Shape (circle or square), Rotation (north up, or turning with the camera),
 -- Size (pixels) and Range (metres from the centre to the edge). The options page and the
 -- compass are separate canvases, each with its own copy of this module, so:
---   * the options page saves them with OptionsDataBus.SaveJson (UndyingMinimap) and tells the
+--   * the options page saves them with OptionsDataBus.SaveJson (ProjectNPMinimap) and tells the
 --     compass's copy through the hidden channel ("[Minimap] <n> set <key> <value>");
 --   * the compass's copy loads them with OptionsDataBus.LoadJson when it starts.
 --
 -- Position and scale: the HUD editor. The minimap carries a copy of the compass's
--- HudLayoutElementDraggable named UndyingMinimap, so edit mode lets the player drag it; the
--- game saves {x, y} in the custom layout (Hud.ActiveLayout.UndyingMinimap) and the minimap
+-- HudLayoutElementDraggable named ProjectNPMinimap, so edit mode lets the player drag it; the
+-- game saves {x, y} in the custom layout (Hud.ActiveLayout.ProjectNPMinimap) and the minimap
 -- applies it as the game's layout elements do (hudlayoutelement.luac).
 local Minimap = {}
 
-local Channel = RequireScript("LyShineUI.Undying.Shared.HiddenChannel")
+local Channel = RequireScript("LyShineUI.ProjectNP.Shared.HiddenChannel")
 local PREFIX = "[Minimap]"
-local SAVE_FILE = "UndyingMinimap"
-local NODE = "Hud.LocalPlayer.Options.Undying.Minimap."   -- the options rows' data nodes
-local LAYOUT_NAME = "UndyingMinimap"
+local SAVE_FILE = "ProjectNPMinimap"
+local NODE = "Hud.LocalPlayer.Options.ProjectNP.Minimap."   -- the options rows' data nodes
+local LAYOUT_NAME = "ProjectNPMinimap"
 local LAYOUT_PATH = "Hud.ActiveLayout." .. LAYOUT_NAME
 
 local WORLD_FOLDER = "LyShineUI/WorldTiles/NewWorld_VitaeEterna"
@@ -67,10 +67,10 @@ local drawIcons            -- below draw's helpers
 local drawRoutes
 local toRim
 
--- A trace of the compass copy's start, saved to UndyingMinimapLog_<account>.json next to the
+-- A trace of the compass copy's start, saved to ProjectNPMinimapLog_<account>.json next to the
 -- settings (%APPDATA%/AGS/New World/savedata), while the minimap is new: the HUD side says
 -- nothing on screen when it fails during the loading screen.
-local TRACE_FILE = "UndyingMinimapLog"
+local TRACE_FILE = "ProjectNPMinimapLog"
 local TRACE_MAX = 80
 local traced = {}
 local traceStart = nil
@@ -357,7 +357,7 @@ end
 local markersModule = nil
 local function customMarkers()
   if markersModule == nil then
-    local ok, m = pcall(RequireScript, "LyShineUI.Undying.MapMarkers")
+    local ok, m = pcall(RequireScript, "LyShineUI.ProjectNP.MapMarkers")
     markersModule = (ok and type(m) == "table" and m.MinimapList ~= nil) and m or false
     trace("map markers mod: " .. (markersModule and "found" or "not found"))
   end
@@ -371,7 +371,7 @@ end
 local routesModule = nil
 local function routeLines()
   if routesModule == nil then
-    local ok, m = pcall(RequireScript, "LyShineUI.Undying.MapRoutes")
+    local ok, m = pcall(RequireScript, "LyShineUI.ProjectNP.MapRoutes")
     routesModule = (ok and type(m) == "table" and m.MinimapLines ~= nil) and m or false
     trace("map routes mod: " .. (routesModule and "found" or "not found"))
   end
@@ -1097,38 +1097,38 @@ local function describe()
 end
 
 local function installCallbacks(o)
-  o.UndyingMinimapShow = function() set("show", true) end
-  o.UndyingMinimapHide = function() set("show", false) end
-  o.UndyingMinimapCircle = function() set("square", false) end
-  o.UndyingMinimapSquare = function() set("square", true) end
-  o.UndyingMinimapNorthUp = function() set("rotate", false) end
-  o.UndyingMinimapRotate = function() set("rotate", true) end
-  o.UndyingMinimapSize = function(_, slider)
+  o.ProjectNPMinimapShow = function() set("show", true) end
+  o.ProjectNPMinimapHide = function() set("show", false) end
+  o.ProjectNPMinimapCircle = function() set("square", false) end
+  o.ProjectNPMinimapSquare = function() set("square", true) end
+  o.ProjectNPMinimapNorthUp = function() set("rotate", false) end
+  o.ProjectNPMinimapRotate = function() set("rotate", true) end
+  o.ProjectNPMinimapSize = function(_, slider)
     local value = sliderValue(slider)
     if value ~= nil then set("size", value) end
   end
-  o.UndyingMinimapRange = function(_, slider)
+  o.ProjectNPMinimapRange = function(_, slider)
     local value = sliderValue(slider)
     if value ~= nil then set("range", value) end
   end
   -- Buttons, should the data nodes not be there.
-  o.UndyingMinimapCycleShow = function()
+  o.ProjectNPMinimapCycleShow = function()
     set("show", not settings.show)
     Channel.Notify(describe())
   end
-  o.UndyingMinimapCycleShape = function()
+  o.ProjectNPMinimapCycleShape = function()
     set("square", not settings.square)
     Channel.Notify(describe())
   end
-  o.UndyingMinimapCycleRotate = function()
+  o.ProjectNPMinimapCycleRotate = function()
     set("rotate", not settings.rotate)
     Channel.Notify(describe())
   end
-  o.UndyingMinimapCycleSize = function()
+  o.ProjectNPMinimapCycleSize = function()
     set("size", nextIn(CYCLES.size, settings.size))
     Channel.Notify(describe())
   end
-  o.UndyingMinimapCycleRange = function()
+  o.ProjectNPMinimapCycleRange = function()
     set("range", nextIn(CYCLES.range, settings.range))
     Channel.Notify(describe())
   end
@@ -1140,22 +1140,22 @@ local function rows(o, withNodes)
     return {
       { subheader = "Minimap" },
       { text = "Show minimap", desc = "Shows the minimap on the HUD (outside dungeons and arenas).",
-        dataNode = "Undying.Minimap.Show", inputType = toggle,
-        callback1 = "UndyingMinimapHide", callback2 = "UndyingMinimapShow",
+        dataNode = "ProjectNP.Minimap.Show", inputType = toggle,
+        callback1 = "ProjectNPMinimapHide", callback2 = "ProjectNPMinimapShow",
         inputText1 = "@ui_off", inputText2 = "@ui_on" },
       { text = "Minimap shape", desc = "A round or a square minimap.",
-        dataNode = "Undying.Minimap.Square", inputType = toggle,
-        callback1 = "UndyingMinimapCircle", callback2 = "UndyingMinimapSquare",
+        dataNode = "ProjectNP.Minimap.Square", inputType = toggle,
+        callback1 = "ProjectNPMinimapCircle", callback2 = "ProjectNPMinimapSquare",
         inputText1 = "Circle", inputText2 = "Square" },
       { text = "Minimap rotation", desc = "North always up, or the map turning with the camera.",
-        dataNode = "Undying.Minimap.Rotate", inputType = toggle,
-        callback1 = "UndyingMinimapNorthUp", callback2 = "UndyingMinimapRotate",
+        dataNode = "ProjectNP.Minimap.Rotate", inputType = toggle,
+        callback1 = "ProjectNPMinimapNorthUp", callback2 = "ProjectNPMinimapRotate",
         inputText1 = "North up", inputText2 = "Rotate" },
       { text = "Minimap size", desc = "The minimap's width and height, in pixels. Move it in the HUD editor.",
-        dataNode = "Undying.Minimap.Size", inputType = slider, callback = "UndyingMinimapSize",
+        dataNode = "ProjectNP.Minimap.Size", inputType = slider, callback = "ProjectNPMinimapSize",
         minValue = LIMITS.size[1], maxValue = LIMITS.size[2] },
       { text = "Minimap range", desc = "How far the minimap shows, in metres from the player to its edge.",
-        dataNode = "Undying.Minimap.Range", inputType = slider, callback = "UndyingMinimapRange",
+        dataNode = "ProjectNP.Minimap.Range", inputType = slider, callback = "ProjectNPMinimapRange",
         minValue = LIMITS.range[1], maxValue = LIMITS.range[2] },
     }
   end
@@ -1164,11 +1164,11 @@ local function rows(o, withNodes)
   end
   return {
     { subheader = "Minimap" },
-    row("Show minimap", "Shows or hides the minimap.", "UndyingMinimapCycleShow"),
-    row("Minimap shape", "Circle or square.", "UndyingMinimapCycleShape"),
-    row("Minimap rotation", "North up, or turning with the camera.", "UndyingMinimapCycleRotate"),
-    row("Minimap size", "160 to 400 pixels.", "UndyingMinimapCycleSize"),
-    row("Minimap range", "100 to 600 metres.", "UndyingMinimapCycleRange"),
+    row("Show minimap", "Shows or hides the minimap.", "ProjectNPMinimapCycleShow"),
+    row("Minimap shape", "Circle or square.", "ProjectNPMinimapCycleShape"),
+    row("Minimap rotation", "North up, or turning with the camera.", "ProjectNPMinimapCycleRotate"),
+    row("Minimap size", "160 to 400 pixels.", "ProjectNPMinimapCycleSize"),
+    row("Minimap range", "100 to 600 metres.", "ProjectNPMinimapCycleRange"),
   }
 end
 
@@ -1186,8 +1186,8 @@ local function insertAt(list)
 end
 
 local function optionsSpawnList(o, list)
-  if list == nil or list ~= o.GameplayListItemData or list.undyingMinimap then return end
-  list.undyingMinimap = true
+  if list == nil or list ~= o.GameplayListItemData or list.projectnpMinimap then return end
+  list.projectnpMinimap = true
   options = o
   settings = load()
   installCallbacks(o)

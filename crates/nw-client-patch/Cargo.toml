@@ -27,7 +27,7 @@ builder = ["dep:toml"]
 
 [[bin]]
 # The owner's tool: keygen, public-key, seal, diff.
-name = "undying-client-patch"
+name = "projectnp-client-patch"
 required-features = ["builder"]
 
 [dev-dependencies]

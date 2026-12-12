@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Undying: the weapon mastery presets of a character (world migration 0055): for each weapon
+//! ProjectNP: the weapon mastery presets of a character (world migration 0055): for each weapon
 //! tree, three tabs of points and mapped slots, the tab the tree is on and the tabs' names
 //! (migration 0056). They belong to the
 //! progression ([`crate::SavedProgression`]): loaded and saved with it, in its transaction.
