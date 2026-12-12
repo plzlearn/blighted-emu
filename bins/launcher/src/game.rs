@@ -767,7 +767,7 @@ mod tests {
     fn appimage_paths_are_removed_from_lists() {
         let variables = pairs(&[
             ("APPDIR", "/tmp/.mount_Bl1"),
-            ("APPIMAGE", "/home/a/BlightedLauncher.AppImage"),
+            ("APPIMAGE", "/home/a/ProjectNPLauncher.AppImage"),
             ("LD_LIBRARY_PATH", "/tmp/.mount_Bl1/usr/lib:/usr/lib"),
             ("GTK_PATH", "/tmp/.mount_Bl1/usr/lib/gtk-3.0"),
             ("XDG_DATA_DIRS", "/tmp/.mount_Bl1/usr/share:/usr/share"),

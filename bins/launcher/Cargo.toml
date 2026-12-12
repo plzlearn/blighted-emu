@@ -1,15 +1,15 @@
 [package]
 name = "launcher"
 version = "0.1.1"
-description = "Player launcher: logs in to a community server and starts BlightedNewWorld.exe directly."
+description = "Project NP launcher: logs in to a community server, applies the signed client interface update and starts BlightedNewWorld.exe directly."
 edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-or-later"
 publish.workspace = true
 
-# the file name players get: BlightedLauncher (.exe on Windows)
+# the file name players get: ProjectNPLauncher (.exe on Windows)
 [[bin]]
-name = "BlightedLauncher"
+name = "ProjectNPLauncher"
 path = "src/main.rs"
 
 [dependencies]
@@ -17,6 +17,8 @@ base64.workspace = true
 chrono.workspace = true
 hex.workspace = true
 image.workspace = true
+# The client interface update: bundle check and the override pak (src/client_patch.rs).
+nw-client-patch = { path = "../../crates/nw-client-patch" }
 nw-protocol.workspace = true
 open.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
@@ -25,6 +27,8 @@ serde.workspace = true
 sha2.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
+# Kept for the update code path (src/updates.rs), which is off until Project NP has its own
+# update endpoint and signing key.
 tauri-plugin-updater.workspace = true
 thiserror.workspace = true
 # The loopback proxy (bins/launcher/src/aws_proxy.rs) needs an async runtime and TLS.
@@ -40,6 +44,8 @@ windows-native-keyring-store.workspace = true
 tauri-build.workspace = true
 
 [dev-dependencies]
+# Test signing keys for client patch bundles; the same version nw-client-patch uses.
+ring = { version = "0.17.14", default-features = false, features = ["alloc"] }
 axum.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "io-util"] }

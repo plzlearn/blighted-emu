@@ -2,12 +2,13 @@
 //! Client of the server's launcher API (M2 spec section 5). Calls block; the window runs them
 //! on a worker thread.
 
+use std::io::Read;
 use std::time::Duration;
 
 use nw_protocol::launcher_api::{
-    DISCORD_AUTHORIZE_URL, DISCORD_CODE_PATH, DISCORD_POLL_PATH, DISCORD_START_PATH, DiscordCode,
+    CLIENT_PATCH_PATH, DISCORD_AUTHORIZE_URL, DISCORD_CODE_PATH, DISCORD_POLL_PATH, DISCORD_START_PATH, DiscordCode,
     DiscordPoll, DiscordPollReply, DiscordStart, ErrorBody, INFO_PATH, LOGIN_PATH, LOGOUT_PATH,
-    LauncherInfo, LauncherSession, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH, PasswordCredentials,
+    LauncherInfo, LauncherSession, MAX_CLIENT_PATCH_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH, PasswordCredentials,
     PlayReply, REGISTER_PATH, RecoveryCodes, TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH, TOTP_OFF_PATH,
     TOTP_PATH, TotpCode, TotpSetup, TotpStatus,
 };
@@ -39,6 +40,9 @@ pub enum ApiError {
     /// The reply is not the expected JSON.
     #[error("server reply is not valid: {0}")]
     BadReply(#[source] reqwest::Error),
+    /// A client patch bundle is too large or could not be read whole.
+    #[error("the interface update is too large")]
+    TooLarge,
     /// The server sent a login link that is not Discord's login page.
     #[error("the server sent a login link that is not Discord's login page: {0}")]
     NotDiscord(String),
@@ -124,6 +128,29 @@ impl LauncherApi {
     /// Logs in with a password.
     pub fn login(&self, credentials: &PasswordCredentials) -> Result<LauncherSession, ApiError> {
         self.call(self.client.post(self.url(LOGIN_PATH)).json(credentials))
+    }
+
+    /// The signed client interface bundle, asked within `time_limit`. `None` when the server has
+    /// none (`404`). A bundle above [`MAX_CLIENT_PATCH_BYTES`] is refused.
+    pub fn client_patch(&self, time_limit: Duration) -> Result<Option<Vec<u8>>, ApiError> {
+        let response = self
+            .client
+            .get(self.url(CLIENT_PATCH_PATH))
+            .timeout(time_limit)
+            .send()
+            .map_err(ApiError::Unreachable)?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        check_status(response)?
+            .take(MAX_CLIENT_PATCH_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ApiError::TooLarge)?;
+        if bytes.len() > MAX_CLIENT_PATCH_BYTES {
+            return Err(ApiError::TooLarge);
+        }
+        Ok(Some(bytes))
     }
 
     /// A game session key for one client start.
@@ -485,6 +512,27 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn the_client_patch_is_read_with_a_size_limit() {
+        crate::install_crypto_provider();
+        let none = LauncherApi::new(serve(Router::new())).expect("client");
+        assert_eq!(none.client_patch(CALL_TIMEOUT).expect("404"), None);
+        let small = LauncherApi::new(serve(
+            Router::new().route(CLIENT_PATCH_PATH, get(|| async { "{\"format\":\"test\"}" })),
+        ))
+        .expect("client");
+        assert!(small.client_patch(CALL_TIMEOUT).expect("ok").is_some());
+        let big = LauncherApi::new(serve(Router::new().route(
+            CLIENT_PATCH_PATH,
+            get(|| async { vec![b'x'; MAX_CLIENT_PATCH_BYTES + 1] }),
+        )))
+        .expect("client");
+        assert!(matches!(
+            big.client_patch(CALL_TIMEOUT),
+            Err(ApiError::TooLarge)
+        ));
     }
 
     #[test]

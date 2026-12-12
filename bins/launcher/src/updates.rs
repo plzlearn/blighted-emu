@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The launcher's own updates. At each start the launcher asks the endpoint in `tauri.conf.json`
+//! The launcher's own updates. Project NP has no update endpoint and no signing key yet, so
+//! the update check is off ([`UPDATES_ENABLED`]): the launcher never asks the upstream GitHub
+//! releases and trusts no upstream key. The rest of this file is the upstream code path, kept for
+//! the day the check is turned on again.
+//!
+//! When it is on: at each start the launcher asks the endpoint in `tauri.conf.json`
 //! (the `latest.json` of the newest GitHub Release) for a newer version. A newer version shows
 //! the update popup; "Update now" downloads it, checks its signature against the public key in
 //! `tauri.conf.json`, installs it and starts the new launcher. A failed check stays quiet: the
@@ -12,6 +17,14 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+/// Whether the launcher checks for its own updates.
+///
+/// TODO(project-np): to turn updates on, (1) add a `plugins.updater` block to
+/// `tauri.conf.json` with OUR `endpoints` (the `latest.json` of our own releases) and OUR minisign
+/// `pubkey`, never the upstream ones, (2) set `bundle.createUpdaterArtifacts` to `true` there,
+/// and (3) set this to `true`. `main.rs` registers the updater plugin only when this is `true`,
+/// because the plugin does not start without its `tauri.conf.json` block.
+pub const UPDATES_ENABLED: bool = false;
 /// Event with the [`UpdateView`], sent at each change.
 pub const UPDATE_EVENT: &str = "update";
 /// Event with the [`UpdateProgress`] of a download.
@@ -44,6 +57,8 @@ pub enum UpdateView {
     Installing,
     /// The check failed; the launcher works as before.
     Failed,
+    /// This launcher does not check for updates ([`UPDATES_ENABLED`]); the page shows nothing.
+    Disabled,
 }
 
 /// How much of the update is downloaded.
@@ -77,6 +92,15 @@ pub fn install_refusal(view: &UpdateView) -> Option<&'static str> {
     }
 }
 
+/// The state at the start: the check runs, or there is none ([`UPDATES_ENABLED`]).
+fn first_view() -> UpdateView {
+    if UPDATES_ENABLED {
+        UpdateView::Checking
+    } else {
+        UpdateView::Disabled
+    }
+}
+
 /// The update state of the running launcher.
 pub struct UpdateState {
     view: Mutex<UpdateView>,
@@ -86,7 +110,7 @@ pub struct UpdateState {
 impl Default for UpdateState {
     fn default() -> Self {
         Self {
-            view: Mutex::new(UpdateView::Checking),
+            view: Mutex::new(first_view()),
             pending: Mutex::new(None),
         }
     }
@@ -115,8 +139,12 @@ impl UpdateState {
     }
 }
 
-/// Starts the update check in the background. Login and play never wait for it.
+/// Starts the update check in the background. Login and play never wait for it. With
+/// [`UPDATES_ENABLED`] off nothing is asked and the state stays [`UpdateView::Disabled`].
 pub fn start_check(app: AppHandle) {
+    if !UPDATES_ENABLED {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         let state = app.state::<UpdateState>();
         let checked = match app.updater() {
@@ -211,7 +239,19 @@ mod tests {
             serde_json::to_value(UpdateView::Failed).expect("json"),
             serde_json::json!({ "state": "failed" })
         );
-        assert_eq!(UpdateState::default().view(), UpdateView::Checking);
+        assert_eq!(UpdateState::default().view(), first_view());
+    }
+
+    #[test]
+    fn a_launcher_without_updates_shows_and_installs_nothing() {
+        assert_eq!(
+            serde_json::to_value(UpdateView::Disabled).expect("json"),
+            serde_json::json!({ "state": "disabled" })
+        );
+        assert_eq!(
+            install_refusal(&UpdateView::Disabled),
+            Some(NO_UPDATE_REFUSAL)
+        );
     }
 
     #[test]

@@ -40,7 +40,7 @@ const TRUST_FILE_NAME: &str = "ca-certificates.crt";
 const HTTPS_PORT: u16 = 443;
 /// First line of the private hosts file.
 const HOSTS_HEADER: &str =
-    "# Blighted launcher: the game process only. Amazon names below lead to the server.";
+    "# Project NP launcher: the game process only. Amazon names below lead to the server.";
 /// `bwrap`: keep the whole file system and devices, then bind one file read-only over another.
 const BWRAP_KEEP_ROOT: [&str; 3] = ["--dev-bind", "/", "/"];
 const BWRAP_READ_ONLY_BIND: &str = "--ro-bind";
