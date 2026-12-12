@@ -796,15 +796,15 @@ pub struct PlayerProgression {
     /// Undying: its weapon mastery presets (world migration 0056).
     #[serde(default)]
     pub mastery_presets: PlayerMasteryPresets,
-    /// Undying: the named markers on its world map (world migration 0058), by id.
+    /// Undying: the named markers on its world map (world migration 0057), by id.
     #[serde(default)]
     pub map_markers: Vec<PlayerMapMarker>,
-    /// Undying: the routes on its world map (world migration 0059), by id.
+    /// Undying: the routes on its world map (world migration 0058), by id.
     #[serde(default)]
     pub map_routes: Vec<PlayerMapRoute>,
 }
 
-/// Undying: one route a player drew on its world map (world migration 0059).
+/// Undying: one route a player drew on its world map (world migration 0058).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerMapRoute {
     /// Its id, 1 or more, unique per player.
@@ -818,11 +818,11 @@ pub struct PlayerMapRoute {
     /// Whether it is drawn.
     pub shown: bool,
     /// Its waypoints in order: x and y in whole metres on the map, and an icon (0 a plain dot,
-    /// 1 and more an icon of the client mod's list, from 1; world migration 0060).
+    /// 1 and more an icon of the client mod's list, from 1; world migration 0059).
     pub points: Vec<(i32, i32, u8)>,
 }
 
-/// Undying: one named marker a player placed on its world map (world migration 0058).
+/// Undying: one named marker a player placed on its world map (world migration 0057).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerMapMarker {
     /// Its id, 1 or more, unique per player.
@@ -866,7 +866,7 @@ pub struct PlayerMasteryPresets {
     /// The mapped slots of the tabs: mastery, tab, slot (0 to 2) and the ability's
     /// `ProgressionPointId`.
     pub slots: Vec<(String, u8, u8, String)>,
-    /// The names given to tabs (world migration 0057): mastery, tab and name; a tab not listed
+    /// The names given to tabs (world migration 0056): mastery, tab and name; a tab not listed
     /// has its default name.
     #[serde(default)]
     pub names: Vec<(String, u8, String)>,

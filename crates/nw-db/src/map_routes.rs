@@ -24,7 +24,7 @@ pub struct SavedMapRoute {
     /// Whether it is drawn.
     pub shown: bool,
     /// Its waypoints in order: x and y in whole metres on the map, and an icon (0 a plain dot,
-    /// 1 and more an icon of the client's list, from 1; world migration 0060).
+    /// 1 and more an icon of the client's list, from 1; world migration 0059).
     pub points: Vec<(i32, i32, u8)>,
 }
 

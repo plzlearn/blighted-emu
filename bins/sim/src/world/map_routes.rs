@@ -790,14 +790,12 @@ mod tests {
 
     #[test]
     fn a_full_pts_line_fits_in_a_chat_line() {
-        // The client sends 12 waypoints a line; the biggest still fits.
+        // The client sends 12 waypoints a line; the biggest still fits in 256 characters, a
+        // budget well under what a chat line carries.
+        const LINE_BUDGET_CHARS: usize = 256;
         let points = vec![format!("{MAP_EXTENT},{MAP_EXTENT},{MARKER_ICONS}"); 12].join(" ");
         let line = format!("!route pts 65535 84 {points}");
-        assert!(
-            nw_messages::social::chat::chat_line_fits(&line, 0),
-            "{}",
-            line.len()
-        );
+        assert!(line.chars().count() <= LINE_BUDGET_CHARS, "{}", line.len());
     }
 
     #[test]

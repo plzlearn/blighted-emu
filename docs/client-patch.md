@@ -609,7 +609,7 @@ id = "mastery-presets"            # the folder name: lower-case letters, digits 
 title = "Weapon mastery presets"
 version = "1.0.0"                 # the mod's own version, shown in the bundle title
 description = "Three saved builds per weapon, switched in the mastery tree window."
-server_feature = "mastery presets in the sim (migration 0057)"   # optional; shown, not checked
+server_feature = "mastery presets in the sim (migration 0056)"   # optional; shown, not checked
 shared = ["hidden-channel"]       # optional; shared Lua it uses (below)
 
 # Either a committed part ...

@@ -13,6 +13,7 @@ mod account_totp;
 mod admin;
 mod analytics;
 mod arena;
+mod batch;
 mod character;
 mod character_save;
 mod community_goals;

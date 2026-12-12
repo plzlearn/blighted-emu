@@ -133,9 +133,9 @@ pub struct SavedProgression {
     pub community_goals: Vec<SavedCommunityGoal>,
     /// Undying: the weapon mastery presets (world migration 0056).
     pub mastery_presets: SavedMasteryPresets,
-    /// Undying: the named markers on its world map (world migration 0058).
+    /// Undying: the named markers on its world map (world migration 0057).
     pub map_markers: Vec<SavedMapMarker>,
-    /// Undying: the routes on its world map (world migration 0059).
+    /// Undying: the routes on its world map (world migration 0058).
     pub map_routes: Vec<SavedMapRoute>,
 }
 
