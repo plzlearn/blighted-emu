@@ -47,6 +47,29 @@ pub struct AdminConfig {
     pub access: Option<AccessConfig>,
     /// The staff pages (reports, world audit, staff actions); without it their routes are 404.
     pub staff: Option<StaffConfig>,
+    /// The log folder of `scripts/live-stack.sh`: the Server page's logs and its start and stop.
+    #[serde(default)]
+    pub logs: LogsConfig,
+}
+
+/// The log folder of a live stack when `[logs]` names none.
+pub const DEFAULT_LOGS_DIR: &str = "local-data/logs/live";
+
+/// `[logs]`: the folder where `scripts/live-stack.sh` writes the server logs, its control FIFO
+/// (`control`), its control log and its state file (`state.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogsConfig {
+    /// The folder.
+    pub dir: PathBuf,
+}
+
+impl Default for LogsConfig {
+    fn default() -> Self {
+        Self {
+            dir: PathBuf::from(DEFAULT_LOGS_DIR),
+        }
+    }
 }
 
 /// `[staff]`: the world database of the staff pages. The world is the one of `[live]`, and the
@@ -494,6 +517,21 @@ mod tests {
             Path::new("local-data/logs/live/control")
         );
         assert_eq!(studio.restart_timeout_s, 600);
+    }
+
+    #[test]
+    fn the_log_folder_is_the_live_stacks_and_may_be_left_out() {
+        let config =
+            load_admin_config(&repo_root().join("config/blighted-admin.toml")).expect("load");
+        assert_eq!(config.logs.dir, Path::new(DEFAULT_LOGS_DIR));
+        let other = load_changed(
+            "dir = \"local-data/logs/live\"",
+            "dir = \"local-data/logs/live-2\"",
+        )
+        .expect("load");
+        assert_eq!(other.logs.dir, Path::new("local-data/logs/live-2"));
+        let without = load_changed("[logs]\ndir = \"local-data/logs/live\"\n", "").expect("load");
+        assert_eq!(without.logs, LogsConfig::default());
     }
 
     #[test]
