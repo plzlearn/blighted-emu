@@ -49,6 +49,10 @@ expect "a thread count that is not a number is refused" "$EXIT_USAGE" "not 'many
   env LIVE_STACK_ROOT="$work_dir" NW_GAME_DIR="$work_dir" LIVE_STACK_TICK_THREADS=many \
   "$STACK_SCRIPT"
 
+expect "a tutorial switch that is not 0 or 1 is refused" "$EXIT_USAGE" "not 'yes'" \
+  env LIVE_STACK_ROOT="$work_dir" NW_GAME_DIR="$work_dir" LIVE_STACK_TUTORIAL=yes \
+  "$STACK_SCRIPT"
+
 if [[ -d "$work_dir/local-data/logs" ]]; then
   echo "FAIL: a refused start wrote logs"
   failures=$((failures + 1))
@@ -78,8 +82,8 @@ fake_root="$work_dir/fake"
 mkdir -p "$fake_root/target/release" "$fake_root/local-data/edge-http" "$fake_root/pids"
 touch "$fake_root/local-data/m3-test.env" "$fake_root/local-data/edge-http/edge.toml" \
   "$fake_root/local-data/world-director.toml"
-for program in edge-http world-director social sim rep-gateway blighted-admin client-bot; do
-  printf '#!/usr/bin/env bash\necho "$*" > "%s/pids/%s.args"\nenv > "%s/pids/%s.env"\necho $$ > "%s/pids/%s"\necho "started $$"\nexec sleep %s\n' \
+for program in edge-http world-director social sim rep-gateway blighted-admin nw-testclient; do
+  printf '#!/usr/bin/env bash\necho "$*" > "%s/pids/%s.args"\nenv > "%s/pids/%s.env"\necho $$ > "%s/pids/%s"\necho "started $$"\necho "level ${NW_SIM_LEVEL:-} metrics ${NW_SIM_METRICS_LISTEN:-}"\nexec sleep %s\n' \
     "$fake_root" "$program" "$fake_root" "$program" "$fake_root" "$program" "$FAKE_SLEEP_S" \
     >"$fake_root/target/release/$program"
   chmod +x "$fake_root/target/release/$program"
@@ -94,6 +98,16 @@ setsid env LIVE_STACK_ROOT="$fake_root" NW_GAME_DIR="$fake_root" "$STACK_SCRIPT"
   >"$work_dir/stack.out" 2>&1 &
 stack_pid=$!
 if wait_for test -s "$fake_root/pids/blighted-admin" && wait_for test -p "$control"; then
+  tutorial_log="$fake_root/local-data/logs/live/sim-tutorial.log"
+  if grep -q "^level ftue_v2 metrics 127.0.0.1:9112$" "$tutorial_log" &&
+    grep -q "^level  metrics 127.0.0.1:9102$" "$fake_root/local-data/logs/live/sim-1.log" &&
+    grep -q '"sim-tutorial": [0-9]' "$fake_root/local-data/logs/live/state.json" &&
+    grep -q "127.0.0.1:9112/metrics" "$fake_root/pids/blighted-admin.env"; then
+    echo "PASS: a tutorial sim runs the tutorial level next to the open sims"
+  else
+    echo "FAIL: a tutorial sim runs the tutorial level ($(cat "$tutorial_log" 2>/dev/null))"
+    failures=$((failures + 1))
+  fi
   before_edge="$(cat "$fake_root/pids/edge-http")"
   before_director="$(cat "$fake_root/pids/world-director")"
   before_sim="$(cat "$fake_root/pids/sim")"
@@ -250,7 +264,7 @@ printf 'domain = "%s"\nid = "8d0f4c2e-0000-4000-8000-000000000001"\n' "$TEST_DOM
 mkdir -p "$fake_root/config/remote-config"
 echo '{}' >"$fake_root/config/remote-config/public-WorldId-8d0f4c2e-0000-4000-8000-000000000001.json"
 setsid env LIVE_STACK_ROOT="$fake_root" NW_GAME_DIR="$fake_root" LIVE_STACK_INSTANCE=2 \
-  "$STACK_SCRIPT" 1 >"$work_dir/stack2.out" 2>&1 &
+  LIVE_STACK_TUTORIAL=0 "$STACK_SCRIPT" 1 >"$work_dir/stack2.out" 2>&1 &
 stack_pid=$!
 second_world="8d0f4c2e-0000-4000-8000-000000000002"
 if wait_for test -s "$fake_root/pids/blighted-admin" &&
@@ -269,8 +283,9 @@ if wait_for test -s "$fake_root/pids/blighted-admin" &&
   grep -q "local-data/logs/live-2/edge.toml" "$fake_root/pids/edge-http.args" &&
   grep -q "$second_world" "$fake_root/local-data/logs/live-2/edge.toml" &&
   test -p "$fake_root/local-data/logs/live-2/control" &&
-  test ! -e "$fake_root/local-data/logs/live-2/news-site.log"; then
-  echo "PASS: a second instance gets its own ports, world id, logs and bot names"
+  test ! -e "$fake_root/local-data/logs/live-2/news-site.log" &&
+  test ! -e "$fake_root/local-data/logs/live-2/sim-tutorial.log"; then
+  echo "PASS: a second instance gets its own ports, world id, logs and bot names; no tutorial sim when off"
 else
   echo "FAIL: a second instance gets its own ports, world id, logs and bot names (output: $(cat "$work_dir/stack2.out"))"
   failures=$((failures + 1))

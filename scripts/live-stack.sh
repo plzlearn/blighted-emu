@@ -8,6 +8,10 @@
 # measure what they cost).
 # LIVE_STACK_TICK_THREADS sets the threads of each sim's mob and bundle steps (default 4; 0 = every
 # core of the PC for each sim).
+# LIVE_STACK_TUTORIAL=0 starts no tutorial sim. By default one more sim, sim-tutorial, runs the
+# tutorial level: new characters play it, and its exit puts them on a start beach with the
+# beach's quest. With no tutorial sim, new characters start at the director's start_positions
+# with no start quest. Bot load tests may want it off, as new bot characters go to it too.
 # It needs the git-ignored local files below. The servers get the secrets of the env file;
 # blighted-admin does not (its bot batches read the env file themselves). Logs go to LOG_DIR.
 # LIVE_STACK_ROOT overrides the repository folder (used by the tests).
@@ -91,6 +95,11 @@ readonly SIM_METRICS_PORTS=(
   $((9102 + SHIFT)) $((9104 + SHIFT)) $((9105 + SHIFT)) $((9106 + SHIFT))
   $((9107 + SHIFT)) $((9108 + SHIFT)) $((9109 + SHIFT)) $((9110 + SHIFT))
 )
+# The tutorial sim's metrics port, after the social service's.
+readonly TUTORIAL_METRICS_PORT=$((9112 + SHIFT))
+readonly TUTORIAL_SIM="sim-tutorial"
+# The tutorial level (nw_sim_core::TUTORIAL_FOLDER); `just collision` builds its collision.
+readonly TUTORIAL_LEVEL="ftue_v2"
 readonly GATEWAY_METRICS_LISTEN="127.0.0.1:$((9101 + SHIFT))"
 readonly DIRECTOR_METRICS_LISTEN="127.0.0.1:$((9103 + SHIFT))"
 readonly SOCIAL_METRICS_LISTEN="127.0.0.1:$((9111 + SHIFT))"
@@ -127,6 +136,12 @@ fi
 sim_tick_threads="${LIVE_STACK_TICK_THREADS:-$DEFAULT_SIM_TICK_THREADS}"
 if [[ ! "$sim_tick_threads" =~ ^[0-9]+$ ]]; then
   echo "live stack: LIVE_STACK_TICK_THREADS must be a whole number of threads, not '$sim_tick_threads'" >&2
+  exit "$EXIT_USAGE"
+fi
+
+tutorial="${LIVE_STACK_TUTORIAL:-1}"
+if [[ ! "$tutorial" =~ ^[01]$ ]]; then
+  echo "live stack: LIVE_STACK_TUTORIAL must be 0 or 1, not '$tutorial'" >&2
   exit "$EXIT_USAGE"
 fi
 
@@ -169,6 +184,9 @@ trap 'exit 143' TERM
 
 # The servers in start order, and the ones restart-world restarts.
 world_programs=(director social)
+if ((tutorial)); then
+  world_programs+=("$TUTORIAL_SIM")
+fi
 for ((index = 0; index < sims; index++)); do
   world_programs+=("sim-$((index + 1))")
 done
@@ -237,6 +255,16 @@ start_sim() {
     NW_SIM_ADMIN__SNAPSHOT_INTERVAL_MS="$snapshot_interval_ms" "$BIN/sim"
 }
 
+# Starts the tutorial sim. It owns no open-world cells; the director sends new characters to it,
+# and its exit hands them to the open sim that owns their start beach.
+start_tutorial_sim() {
+  start_server "$TUTORIAL_SIM" env NW_SIM_SIM_ID="$TUTORIAL_SIM" NW_SIM_WORLD_ID="$WORLD_ID" \
+    NW_SIM_LEVEL="$TUTORIAL_LEVEL" NW_SIM_EDGE_CONFIG="$edge_config" \
+    NW_SIM_METRICS_LISTEN="127.0.0.1:$TUTORIAL_METRICS_PORT" \
+    NW_SIM_TICK_THREADS="$sim_tick_threads" NW_SIM_MAX_PLAYERS="$SIM_MAX_PLAYERS" \
+    NW_SIM_ADMIN__SNAPSHOT_INTERVAL_MS="$snapshot_interval_ms" "$BIN/sim"
+}
+
 start_gateway() {
   start_server gateway env NW_GATEWAY_WORKERS="$GATEWAY_WORKERS" \
     NW_GATEWAY_WORLD_ID="$WORLD_ID" NW_GATEWAY_UDP_LISTEN="0.0.0.0:$GATEWAY_PORT" \
@@ -253,6 +281,7 @@ start_program() {
     director) start_director ;;
     social) start_social ;;
     gateway) start_gateway ;;
+    "$TUTORIAL_SIM") start_tutorial_sim ;;
     sim-*) start_sim "$((${1#sim-} - 1))" ;;
   esac
 }
@@ -294,6 +323,9 @@ start_world() {
   start_director
   start_social
   sleep "$DIRECTOR_START_S"
+  if ((tutorial)); then
+    start_tutorial_sim
+  fi
   local index
   for ((index = 0; index < sims; index++)); do
     start_sim "$index"
@@ -457,6 +489,9 @@ metrics_urls="\"$GATEWAY_METRICS_URL\", \"$DIRECTOR_METRICS_URL\""
 for ((index = 0; index < sims; index++)); do
   metrics_urls+=", \"http://127.0.0.1:${SIM_METRICS_PORTS[index]}/metrics\""
 done
+if ((tutorial)); then
+  metrics_urls+=", \"http://127.0.0.1:$TUTORIAL_METRICS_PORT/metrics\""
+fi
 # blighted-admin starts once the loop started every server (its first state file).
 while [[ ! -s "$STATE_FILE" ]]; do
   if ! kill -0 "$loop_pid" 2>/dev/null; then
@@ -466,7 +501,11 @@ while [[ ! -s "$STATE_FILE" ]]; do
   sleep "$STATE_POLL_S"
 done
 
-echo "$sims sims run; logs in $LOG_DIR. Open $PANEL_URL. Ctrl-C stops everything."
+tutorial_note=""
+if ((tutorial)); then
+  tutorial_note=" (and $TUTORIAL_SIM)"
+fi
+echo "$sims sims run$tutorial_note; logs in $LOG_DIR. Open $PANEL_URL. Ctrl-C stops everything."
 # blighted-admin runs in the background and the script waits for it, so a stop signal reaches
 # the traps at once.
 admin_env=(
