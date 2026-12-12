@@ -97,6 +97,7 @@ where
     Router::new()
         .route(INFO_PATH, get(info::<A, G, R, D, X>))
         .route(NEWS_SOURCE_PATH, get(news_source::<A, G, R, D, X>))
+        .route(CLIENT_PATCH_PATH, get(client_patch::<A, G, R, D, X>))
         .route(REGISTER_PATH, post(register::<A, G, R, D, X>))
         .route(LOGIN_PATH, post(login::<A, G, R, D, X>))
         .route(PLAY_PATH, post(play::<A, G, R, D, X>))
@@ -320,6 +321,38 @@ async fn news_source<A, G, R, D, X>(
             .as_ref()
             .map(crate::config::WebsiteConfig::launcher_news_url),
     })
+}
+
+/// `GET /launcher/client-patch`: the signed interface bundle of `[launcher] client_patch`, read
+/// on each request so a new bundle needs no restart. None, missing or too large: `404`. The
+/// launcher checks the signature, so the file is served as it is.
+async fn client_patch<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+) -> axum::response::Response {
+    let Some(path) = state.config.launcher.client_patch.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match tokio::fs::read(path).await {
+        Ok(bytes) if bytes.len() <= MAX_CLIENT_PATCH_BYTES => (
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(bytes) => {
+            tracing::warn!(
+                bytes = bytes.len(),
+                "client patch bundle too large; not served"
+            );
+            StatusCode::NOT_FOUND.into_response()
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "client patch bundle not readable; not served");
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
 }
 
 async fn register<A, G, R, D, X>(
@@ -992,6 +1025,52 @@ pub(crate) mod tests {
             source.news_url.as_deref(),
             Some("https://example.org/api/news?target=launcher")
         );
+    }
+
+    #[tokio::test]
+    async fn the_client_patch_is_the_configured_file_or_404() {
+        let (status, _) = send(
+            &app(state(AuthMode::Password)),
+            "GET",
+            CLIENT_PATCH_PATH,
+            None,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "none configured");
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("bundle.json");
+        let with_patch = |path: std::path::PathBuf| {
+            let mut patched = state(AuthMode::Password);
+            let mut config = (*patched.config).clone();
+            config.launcher.client_patch = Some(path);
+            patched.config = Arc::new(config);
+            app(patched)
+        };
+        let (status, _) = send(
+            &with_patch(file.clone()),
+            "GET",
+            CLIENT_PATCH_PATH,
+            None,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "configured but missing");
+        let bundle = b"{\"format\":\"test\"}";
+        std::fs::write(&file, bundle).expect("write");
+        let (status, body) = send(
+            &with_patch(file.clone()),
+            "GET",
+            CLIENT_PATCH_PATH,
+            None,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_ref(), bundle);
+        std::fs::write(&file, vec![b' '; MAX_CLIENT_PATCH_BYTES + 1]).expect("write");
+        let (status, _) = send(&with_patch(file), "GET", CLIENT_PATCH_PATH, None, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "too large");
     }
 
     #[tokio::test]
