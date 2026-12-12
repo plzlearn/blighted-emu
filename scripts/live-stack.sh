@@ -13,9 +13,19 @@
 # LIVE_STACK_ROOT overrides the repository folder (used by the tests).
 # LIVE_STACK_EDGE_PING_PORT sets the edge's region ping port (default 8080, plus the instance shift).
 # LIVE_STACK_ADMIN_PORT sets the admin site's port (default 9180, plus the instance shift).
-# The control FIFO (LOG_DIR/control) takes one command per line: `restart-world` stops the
-# world-director and the sims and starts them again (the Studio page's Apply uses it); the other
-# programs keep running. Results go to LOG_DIR/control.log.
+# One loop runs the servers (edge, director, social, sim-1 to sim-N, gateway) and reads the
+# control FIFO (LOG_DIR/control), one command per line:
+#   stop             stops every server; blighted-admin and the loop keep running
+#   start            starts every server (after a stop), or the ones that are not running
+#   restart          stop, then start
+#   restart <name>   stops one server and starts it again (edge, director, social, sim-N, gateway)
+#   restart-world    stops the world-director, the social service and the sims and starts them
+#                    again; the other programs keep running (the Studio page's Apply uses it)
+# Results go to LOG_DIR/control.log. After each command the loop writes LOG_DIR/state.json:
+#   {"running": true, "busy": null, "programs": {"edge": 123, "sim-1": null, ...}, "changed_ms": 1}
+# running is false after a stop; busy names the command while it runs; a program that is not
+# running has the pid null. The admin site's Server page reads it (docs/admin-site.md). A
+# restarted server adds to its log after a line `=== <command> <time> ===`.
 # LIVE_STACK_INSTANCE=2 (up to 9) starts a second test world next to the first: every port moves
 # up by 100 per instance, the world id ends in the instance number, the logs go to
 # local-data/logs/live-<instance>/, and the bots get their own names (edge config and remote
@@ -58,7 +68,10 @@ else
 fi
 readonly CONTROL_FIFO="$LOG_DIR/control"
 readonly CONTROL_LOG="$LOG_DIR/control.log"
+readonly STATE_FILE="$LOG_DIR/state.json"
 readonly RESTART_WORLD="restart-world"
+# How often the script looks for the first state file before it starts blighted-admin.
+readonly STATE_POLL_S=0.2
 readonly EDGE_PORT=$((8443 + SHIFT))
 readonly EDGE_LISTEN="0.0.0.0:$EDGE_PORT"
 readonly EDGE_METRICS_LISTEN="127.0.0.1:$((9100 + SHIFT))"
@@ -148,27 +161,41 @@ readonly LOGIN_URL="https://login.$DOMAIN:$EDGE_PORT"
 readonly GAME_URL="https://game.$DOMAIN:$EDGE_PORT"
 
 mkdir -p "$LOG_DIR"
+# The programs of the main shell: the news site, the world loop and blighted-admin.
 pids=()
 stop_all() {
   kill "${pids[@]}" 2>/dev/null || true
   wait "${pids[@]}" 2>/dev/null || true
-  rm -f "$CONTROL_FIFO"
+  rm -f "$CONTROL_FIFO" "$STATE_FILE"
 }
 trap stop_all EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# 1 after a restart-world: the restarted servers add to their logs instead of starting new ones,
-# so the log of a run before an Apply stays.
-append_logs=0
+# The servers in start order, and the ones restart-world restarts.
+world_programs=(director social)
+for ((index = 0; index < sims; index++)); do
+  world_programs+=("sim-$((index + 1))")
+done
+readonly world_programs
+readonly all_programs=(edge "${world_programs[@]}" gateway)
+
+# The pid of each running server by name (in the world loop's shell).
+declare -A program_pids=()
+# Empty at the first start: each server starts a new log. After that, the command that starts a
+# server again: it goes into the log as a line, and the server adds to the log, so the log of the
+# run before stays.
+log_marker=""
+# false after a stop: the stack is meant to be down.
+running=true
 
 # Starts one server with the secrets of the env file; its output goes to LOG_DIR/<name>.log.
 start_server() {
   local name="$1"
   shift
   local log="$LOG_DIR/$name.log"
-  if ((append_logs)); then
-    echo "=== $RESTART_WORLD $(date -Is) ===" >>"$log"
+  if [[ -n "$log_marker" ]]; then
+    echo "=== $log_marker $(date -Is) ===" >>"$log"
   else
     : >"$log"
   fi
@@ -179,51 +206,213 @@ start_server() {
     set +a
     exec "$@"
   ) >>"$log" 2>&1 &
-  pids+=("$!")
+  program_pids["$name"]=$!
 }
 
-# Starts the world-director, the social service and the sims; their pids go to `pids` (in the world loop's shell).
-# Each sim reads its world from the edge config this stack's edge runs with (a second world has
-# its own copy), not from the committed example.
-start_world() {
+start_edge() {
+  start_server edge env NW_EDGE_HTTPS_LISTEN="$EDGE_LISTEN" \
+    NW_EDGE_PING_LISTEN="$EDGE_PING_LISTEN" NW_EDGE_METRICS_LISTEN="$EDGE_METRICS_LISTEN" \
+    NW_EDGE_PUBLIC_HTTPS_PORT="$EDGE_PORT" NW_EDGE_PUBLIC_PING_PORT="$EDGE_PING_PORT" \
+    NW_EDGE_AUTH__LOGIN_FAIL_LIMIT="$LOGIN_FAIL_LIMIT" \
+    "$BIN/edge-http" --config "$edge_config" serve
+}
+
+start_director() {
   start_server director env NW_DIRECTOR_WORLD_ID="$WORLD_ID" \
     NW_DIRECTOR_METRICS_LISTEN="$DIRECTOR_METRICS_LISTEN" \
     "$BIN/world-director" --config "$DIRECTOR_CONFIG"
+}
+
+start_social() {
   start_server social env NW_SOCIAL_WORLD_ID="$WORLD_ID" NW_SOCIAL_GAME_DIR="$NW_GAME_DIR" \
     NW_SOCIAL_METRICS_LISTEN="$SOCIAL_METRICS_LISTEN" \
     "$BIN/social" --config "$SOCIAL_CONFIG"
+}
+
+# Starts sim number $1 (from 0). Each sim reads its world from the edge config this stack's edge
+# runs with (a second world has its own copy), not from the committed example.
+start_sim() {
+  local index="$1"
+  local sim_id="sim-$((index + 1))"
+  start_server "$sim_id" env NW_SIM_SIM_ID="$sim_id" NW_SIM_MOB_ID_BLOCK="$((index + 1))" \
+    NW_SIM_WORLD_ID="$WORLD_ID" \
+    NW_SIM_EDGE_CONFIG="$edge_config" \
+    NW_SIM_METRICS_LISTEN="127.0.0.1:${SIM_METRICS_PORTS[index]}" \
+    NW_SIM_TICK_THREADS="$sim_tick_threads" NW_SIM_MAX_PLAYERS="$SIM_MAX_PLAYERS" \
+    NW_SIM_ADMIN__SNAPSHOT_INTERVAL_MS="$snapshot_interval_ms" "$BIN/sim"
+}
+
+start_gateway() {
+  start_server gateway env NW_GATEWAY_WORKERS="$GATEWAY_WORKERS" \
+    NW_GATEWAY_WORLD_ID="$WORLD_ID" NW_GATEWAY_UDP_LISTEN="0.0.0.0:$GATEWAY_PORT" \
+    NW_GATEWAY_METRICS_LISTEN="$GATEWAY_METRICS_LISTEN" \
+    NW_GATEWAY_LIMITS__MAX_CONNECTIONS="$GATEWAY_MAX_CONNECTIONS" \
+    NW_GATEWAY_LIMITS__HANDSHAKES_PER_IP_PER_SECOND="$HANDSHAKES_PER_IP_PER_SECOND" \
+    "$BIN/rep-gateway" serve
+}
+
+# Starts the server named $1 (a name of all_programs).
+start_program() {
+  case "$1" in
+    edge) start_edge ;;
+    director) start_director ;;
+    social) start_social ;;
+    gateway) start_gateway ;;
+    sim-*) start_sim "$((${1#sim-} - 1))" ;;
+  esac
+}
+
+# Whether $1 is a server of this stack.
+known_program() {
+  local name
+  for name in "${all_programs[@]}"; do
+    if [[ "$name" == "$1" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Whether the server named $1 runs.
+program_runs() {
+  local pid="${program_pids[$1]:-}"
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+}
+
+# Stops the servers named in the arguments and waits for them.
+stop_programs() {
+  local name stopping=()
+  for name in "$@"; do
+    if [[ -n "${program_pids[$name]:-}" ]]; then
+      stopping+=("${program_pids[$name]}")
+    fi
+    unset "program_pids[$name]"
+  done
+  if ((${#stopping[@]} > 0)); then
+    kill "${stopping[@]}" 2>/dev/null || true
+    wait "${stopping[@]}" 2>/dev/null || true
+  fi
+}
+
+# Starts the world-director, the social service and the sims.
+start_world() {
+  start_director
+  start_social
   sleep "$DIRECTOR_START_S"
   local index
   for ((index = 0; index < sims; index++)); do
-    local sim_id="sim-$((index + 1))"
-    start_server "$sim_id" env NW_SIM_SIM_ID="$sim_id" NW_SIM_MOB_ID_BLOCK="$((index + 1))" \
-      NW_SIM_WORLD_ID="$WORLD_ID" \
-      NW_SIM_EDGE_CONFIG="$edge_config" \
-      NW_SIM_METRICS_LISTEN="127.0.0.1:${SIM_METRICS_PORTS[index]}" \
-      NW_SIM_TICK_THREADS="$sim_tick_threads" NW_SIM_MAX_PLAYERS="$SIM_MAX_PLAYERS" \
-      NW_SIM_ADMIN__SNAPSHOT_INTERVAL_MS="$snapshot_interval_ms" "$BIN/sim"
+    start_sim "$index"
   done
 }
 
-# Runs in the background: owns the director and the sims, and reads the control FIFO. The FIFO
-# is opened read-write so the open never blocks and a stop signal ends the read at once.
-world_loop() {
-  pids=()
-  trap 'kill "${pids[@]}" 2>/dev/null || true; wait "${pids[@]}" 2>/dev/null || true; exit 0' TERM
+# Starts every server: the sims join after the director runs; the gateway starts after the sims
+# have their cells.
+start_all() {
+  start_edge
   start_world
+  sleep "$SIM_START_S"
+  start_gateway
+}
+
+# Starts the servers that do not run: all of them in order when none runs, else each missing one.
+start_missing() {
+  local name
+  for name in "${all_programs[@]}"; do
+    if program_runs "$name"; then
+      for name in "${all_programs[@]}"; do
+        if ! program_runs "$name"; then
+          start_program "$name"
+        fi
+      done
+      return 0
+    fi
+  done
+  start_all
+}
+
+# Writes the state file (see the top of this script); $1 is the command that runs, or empty.
+write_state() {
+  local busy="null" entries=() name
+  if [[ -n "$1" ]]; then
+    busy="\"$1\""
+  fi
+  for name in "${all_programs[@]}"; do
+    if program_runs "$name"; then
+      entries+=("\"$name\": ${program_pids[$name]}")
+    else
+      entries+=("\"$name\": null")
+    fi
+  done
+  local joined
+  joined="$(printf ', %s' "${entries[@]}")"
+  printf '{"running": %s, "busy": %s, "programs": {%s}, "changed_ms": %s}\n' \
+    "$running" "$busy" "${joined#, }" "$(date +%s%3N)" >"$STATE_FILE.new"
+  mv "$STATE_FILE.new" "$STATE_FILE"
+}
+
+# Runs one control line ($1); the result goes to the control log.
+run_command() {
+  local line="$1" command argument extra
+  read -r command argument extra <<<"$line" || true
+  if [[ -n "$extra" ]]; then
+    command="unknown"
+  fi
+  case "$command" in
+    "$RESTART_WORLD" | stop | start | restart)
+      if [[ -n "$argument" ]] && [[ "$command" != restart ]]; then
+        echo "$(date -Is) unknown: $line" >>"$CONTROL_LOG"
+        return 0
+      fi
+      if [[ -n "$argument" ]] && ! known_program "$argument"; then
+        echo "$(date -Is) unknown program: $line" >>"$CONTROL_LOG"
+        return 0
+      fi
+      ;;
+    *)
+      echo "$(date -Is) unknown: $line" >>"$CONTROL_LOG"
+      return 0
+      ;;
+  esac
+  write_state "$line"
+  log_marker="$line"
+  case "$command" in
+    "$RESTART_WORLD")
+      stop_programs "${world_programs[@]}"
+      start_world
+      ;;
+    stop)
+      stop_programs "${all_programs[@]}"
+      running=false
+      ;;
+    start)
+      start_missing
+      running=true
+      ;;
+    restart)
+      if [[ -n "$argument" ]]; then
+        stop_programs "$argument"
+        start_program "$argument"
+      else
+        stop_programs "${all_programs[@]}"
+        start_all
+        running=true
+      fi
+      ;;
+  esac
+  write_state ""
+  echo "$(date -Is) $line done" >>"$CONTROL_LOG"
+}
+
+# Runs in the background: owns every server and reads the control FIFO. The FIFO is opened
+# read-write so the open never blocks and a stop signal ends the read at once.
+world_loop() {
+  trap 'stop_programs "${all_programs[@]}"; exit 0' TERM
+  start_all
+  write_state ""
   exec 3<>"$CONTROL_FIFO"
   local line
   while read -r line <&3; do
-    if [[ "$line" == "$RESTART_WORLD" ]]; then
-      kill "${pids[@]}" 2>/dev/null || true
-      wait "${pids[@]}" 2>/dev/null || true
-      pids=()
-      append_logs=1
-      start_world
-      echo "$RESTART_WORLD done" >>"$CONTROL_LOG"
-    else
-      echo "unknown: $line" >>"$CONTROL_LOG"
-    fi
+    run_command "$line"
   done
 }
 
@@ -259,28 +448,28 @@ if [[ "$site_url" =~ ^http://(127\.0\.0\.1|localhost):([0-9]+)$ ]] && [[ -d "$NE
   else
     start_server news-site python3 -m http.server "$news_port" --bind 127.0.0.1 \
       --directory "$NEWS_SITE_DIR"
+    # The main shell stops the news site; the world loop does not own it.
+    pids+=("${program_pids[news-site]}")
+    unset "program_pids[news-site]"
   fi
 fi
-start_server edge env NW_EDGE_HTTPS_LISTEN="$EDGE_LISTEN" \
-  NW_EDGE_PING_LISTEN="$EDGE_PING_LISTEN" NW_EDGE_METRICS_LISTEN="$EDGE_METRICS_LISTEN" \
-  NW_EDGE_PUBLIC_HTTPS_PORT="$EDGE_PORT" NW_EDGE_PUBLIC_PING_PORT="$EDGE_PING_PORT" \
-  NW_EDGE_AUTH__LOGIN_FAIL_LIMIT="$LOGIN_FAIL_LIMIT" \
-  "$BIN/edge-http" --config "$edge_config" serve
-rm -f "$CONTROL_FIFO"
+rm -f "$CONTROL_FIFO" "$STATE_FILE"
 mkfifo "$CONTROL_FIFO"
 world_loop &
-pids+=("$!")
+loop_pid=$!
+pids+=("$loop_pid")
 metrics_urls="\"$GATEWAY_METRICS_URL\", \"$DIRECTOR_METRICS_URL\""
 for ((index = 0; index < sims; index++)); do
   metrics_urls+=", \"http://127.0.0.1:${SIM_METRICS_PORTS[index]}/metrics\""
 done
-sleep "$((DIRECTOR_START_S + SIM_START_S))"
-start_server gateway env NW_GATEWAY_WORKERS="$GATEWAY_WORKERS" \
-  NW_GATEWAY_WORLD_ID="$WORLD_ID" NW_GATEWAY_UDP_LISTEN="0.0.0.0:$GATEWAY_PORT" \
-  NW_GATEWAY_METRICS_LISTEN="$GATEWAY_METRICS_LISTEN" \
-  NW_GATEWAY_LIMITS__MAX_CONNECTIONS="$GATEWAY_MAX_CONNECTIONS" \
-  NW_GATEWAY_LIMITS__HANDSHAKES_PER_IP_PER_SECOND="$HANDSHAKES_PER_IP_PER_SECOND" \
-  "$BIN/rep-gateway" serve
+# blighted-admin starts once the loop started every server (its first state file).
+while [[ ! -s "$STATE_FILE" ]]; do
+  if ! kill -0 "$loop_pid" 2>/dev/null; then
+    echo "live stack: the server loop stopped before every server started" >&2
+    exit 1
+  fi
+  sleep "$STATE_POLL_S"
+done
 
 echo "$sims sims run; logs in $LOG_DIR. Open $PANEL_URL. Ctrl-C stops everything."
 # blighted-admin runs in the background and the script waits for it, so a stop signal reaches
@@ -289,7 +478,7 @@ admin_env=(
   NW_BOT_LOGIN_URL="$LOGIN_URL" NW_BOT_GAME_URL="$GAME_URL"
   BLIGHTED_ADMIN_LISTEN="$ADMIN_LISTEN" BLIGHTED_ADMIN_LIVE__WORLD_ID="$WORLD_ID"
   BLIGHTED_ADMIN_LIVE__METRICS_URLS="[$metrics_urls]"
-  BLIGHTED_ADMIN_STUDIO__CONTROL_FIFO="$CONTROL_FIFO"
+  BLIGHTED_ADMIN_STUDIO__CONTROL_FIFO="$CONTROL_FIFO" BLIGHTED_ADMIN_LOGS__DIR="$LOG_DIR"
 )
 if ((INSTANCE > 1)); then
   admin_env+=(

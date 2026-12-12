@@ -64,8 +64,9 @@ else
   echo "PASS: a refused start writes nothing"
 fi
 
-# A fake stack: every program writes its pid and sleeps. The control FIFO restarts the
-# director and the sims; the other programs keep their pids.
+# A fake stack: every program writes its pid and sleeps. The control FIFO restarts the world
+# (director, social, sims), one server, or stops and starts every server; blighted-admin keeps
+# its pid.
 readonly WAIT_STEPS=300
 readonly WAIT_STEP_S=0.1
 readonly FAKE_SLEEP_S=600
@@ -126,6 +127,56 @@ if wait_for test -s "$fake_root/pids/blighted-admin" && wait_for test -p "$contr
     echo "PASS: an unknown control line is logged"
   else
     echo "FAIL: an unknown control line is logged"
+    failures=$((failures + 1))
+  fi
+  state="$fake_root/local-data/logs/live/state.json"
+  if grep -q '"running": true' "$state" &&
+    grep -q "\"edge\": $before_edge" "$state" &&
+    grep -q "\"sim-1\": $(cat "$fake_root/pids/sim")" "$state"; then
+    echo "PASS: the state file names the pid of each server"
+  else
+    echo "FAIL: the state file names the pid of each server ($(cat "$state" 2>/dev/null))"
+    failures=$((failures + 1))
+  fi
+  echo "restart dragon" >"$control"
+  if wait_for grep -qs "unknown program: restart dragon" "$control_log"; then
+    echo "PASS: a restart of an unknown server is refused"
+  else
+    echo "FAIL: a restart of an unknown server is refused"
+    failures=$((failures + 1))
+  fi
+  before_gateway="$(cat "$fake_root/pids/rep-gateway")"
+  before_sim="$(cat "$fake_root/pids/sim")"
+  echo "restart gateway" >"$control"
+  if wait_for grep -qs "restart gateway done" "$control_log" &&
+    [[ "$(cat "$fake_root/pids/rep-gateway")" != "$before_gateway" ]] &&
+    [[ "$(cat "$fake_root/pids/sim")" == "$before_sim" ]] &&
+    grep -q "\"gateway\": $(cat "$fake_root/pids/rep-gateway")" "$state"; then
+    echo "PASS: restart <name> restarts that server only"
+  else
+    echo "FAIL: restart <name> restarts that server only (log: $(cat "$control_log"))"
+    failures=$((failures + 1))
+  fi
+  echo "stop" >"$control"
+  if wait_for grep -qs "stop done" "$control_log" &&
+    grep -q '"running": false' "$state" && grep -q '"edge": null' "$state" &&
+    ! kill -0 "$(cat "$fake_root/pids/edge-http")" 2>/dev/null &&
+    ! kill -0 "$(cat "$fake_root/pids/sim")" 2>/dev/null &&
+    kill -0 "$(cat "$fake_root/pids/blighted-admin")" 2>/dev/null && test -p "$control"; then
+    echo "PASS: stop stops every server and keeps blighted-admin and the control"
+  else
+    echo "FAIL: stop stops every server and keeps blighted-admin and the control ($(cat "$state"))"
+    failures=$((failures + 1))
+  fi
+  echo "start" >"$control"
+  if wait_for grep -qs "start done" "$control_log" &&
+    grep -q '"running": true' "$state" &&
+    kill -0 "$(cat "$fake_root/pids/edge-http")" 2>/dev/null &&
+    kill -0 "$(cat "$fake_root/pids/rep-gateway")" 2>/dev/null &&
+    grep -q "\"sim-1\": $(cat "$fake_root/pids/sim")" "$state"; then
+    echo "PASS: start starts every server again"
+  else
+    echo "FAIL: start starts every server again ($(cat "$state"))"
     failures=$((failures + 1))
   fi
 else
@@ -219,6 +270,7 @@ if wait_for test -s "$fake_root/pids/blighted-admin" &&
   test -f "$fake_root/local-data/logs/live-2/remote-config/public-WorldId-$second_world.json" &&
   test ! -e "$fake_root/local-data/logs/live-2/remote-config/public-WorldId-8d0f4c2e-0000-4000-8000-000000000001.json" &&
   grep -q "BLIGHTED_ADMIN_LISTEN=127.0.0.1:9280" "$fake_root/pids/blighted-admin.env" &&
+  grep -q "BLIGHTED_ADMIN_LOGS__DIR=local-data/logs/live-2" "$fake_root/pids/blighted-admin.env" &&
   grep -q "BLIGHTED_ADMIN_LIVE__BOT_CHARACTER_PREFIX=Instbot" "$fake_root/pids/blighted-admin.env" &&
   grep -q "NW_BOT_LOGIN_URL=https://login.$TEST_DOMAIN:8543" "$fake_root/pids/blighted-admin.env" &&
   grep -q "NW_GATEWAY_UDP_LISTEN=0.0.0.0:33535" "$fake_root/pids/rep-gateway.env" &&
