@@ -36,8 +36,8 @@ const NO_READER: i32 = 6;
 pub const CONTROL_LOG_LINES: usize = 20;
 /// The server names of the stack that take a number (`sim-1` to `sim-8`).
 const SIM_PREFIX: &str = "sim-";
-/// The other server names of the stack.
-const NAMED_PROGRAMS: [&str; 4] = ["edge", "director", "social", "gateway"];
+/// The other server names of the stack (`sim-tutorial` runs the tutorial level).
+const NAMED_PROGRAMS: [&str; 5] = ["edge", "director", "social", "gateway", "sim-tutorial"];
 /// Most sims of a stack.
 pub const MAX_SIMS: u32 = 8;
 const PERCENT: f64 = 100.0;
@@ -358,13 +358,14 @@ impl Control {
     }
 }
 
-/// The place of server `name` in the stack's start order: edge, director, social, the sims by
-/// number, gateway, then any other name.
+/// The place of server `name` in the stack's start order: edge, director, social, the tutorial
+/// sim, the sims by number, gateway, then any other name.
 fn start_order(name: &str) -> (u32, u32, String) {
     match name {
         "edge" => (0, 0, String::new()),
         "director" => (1, 0, String::new()),
         "social" => (2, 0, String::new()),
+        "sim-tutorial" => (3, 0, String::new()),
         "gateway" => (4, 0, String::new()),
         _ => match name
             .strip_prefix(SIM_PREFIX)
@@ -496,7 +497,15 @@ pub(crate) mod tests {
 
     #[test]
     fn server_names_are_the_stacks_only() {
-        for name in ["edge", "director", "social", "gateway", "sim-1", "sim-8"] {
+        for name in [
+            "edge",
+            "director",
+            "social",
+            "gateway",
+            "sim-tutorial",
+            "sim-1",
+            "sim-8",
+        ] {
             assert!(program_name(name), "{name}");
         }
         for name in [
@@ -588,6 +597,13 @@ pub(crate) mod tests {
         )
         .expect("stat");
         assert!(!control.view(4_000).programs[1].running, "an ended process");
+    }
+
+    #[test]
+    fn the_tutorial_sim_comes_before_the_numbered_sims() {
+        let mut names = ["gateway", "sim-1", "sim-tutorial", "social"];
+        names.sort_by_key(|name| start_order(name));
+        assert_eq!(names, ["social", "sim-tutorial", "sim-1", "gateway"]);
     }
 
     #[test]

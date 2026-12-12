@@ -43,7 +43,7 @@ pub fn control_routes() -> Router<AppState> {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ControlRequest {
-    /// One server (edge, director, social, sim-N, gateway); restart only.
+    /// One server (edge, director, social, sim-tutorial, sim-N, gateway); restart only.
     #[serde(default)]
     pub program: Option<String>,
 }
