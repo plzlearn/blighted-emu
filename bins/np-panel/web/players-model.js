@@ -17,6 +17,15 @@ export const BAN_CHOICES = [
   { id: "forever", label: "For good", hours: null },
 ];
 
+// The lengths of a chat mute (the server takes 1 to 43200 minutes).
+export const MUTE_CHOICES = [
+  { minutes: 15, label: "15 minutes" },
+  { minutes: 60, label: "1 hour" },
+  { minutes: 1440, label: "1 day" },
+  { minutes: 10080, label: "7 days" },
+  { minutes: 43200, label: "30 days" },
+];
+
 // The order and names of the place kinds in the teleport list.
 export const PLACE_KINDS = [
   { id: "settlement", label: "Towns" },

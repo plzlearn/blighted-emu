@@ -42,6 +42,7 @@ mod mounts;
 mod music;
 mod notifications;
 mod panel;
+mod panel_chat;
 mod panel_players;
 mod player_raids;
 mod position;
@@ -156,6 +157,10 @@ pub use panel::{
     delete_panel_sessions_of, insert_panel_audit, insert_panel_session, insert_panel_user,
     panel_audit_rows, panel_login, panel_session_user, panel_user, panel_user_count, panel_users,
     set_panel_login_time, update_panel_user,
+};
+pub use panel_chat::{
+    ChatFilter, ChatLineRow, NewChatLine, delete_panel_chat_before, insert_panel_chat,
+    panel_chat_lines,
 };
 pub use panel_players::{
     PlayerAccountRow, PlayerCharacterRow, like_pattern, panel_accounts, panel_character,

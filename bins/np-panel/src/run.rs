@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::auth::store::{Store, StoreError};
 use crate::auth::{CredentialError, PanelUser, Role, check_password, check_username};
+use crate::chat::{Chat, ChatStore};
 use crate::config::{PanelConfig, PanelConfigError, PlayersConfig, load_panel_config};
 use crate::console::Console;
 use crate::perf::Perf;
@@ -128,8 +129,18 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
             let perf = Perf::start(performance, state.console.clone(), closing.clone());
             state = state.with_perf(perf);
         }
-        if let Some(players) = &config.players {
-            let players = open_players(&config, players, closing.clone()).await?;
+        if let Some(players_config) = &config.players {
+            let players = open_players(&config, players_config, closing.clone()).await?;
+            if let (Some(chat), Store::Db(pool)) = (&config.chat, &store) {
+                state = state.with_chat(Chat::start(
+                    chat,
+                    ChatStore::Db(pool.clone()),
+                    players_config.nats_url.clone(),
+                    players_config.world_id,
+                    players.world.clone(),
+                    closing.clone(),
+                ));
+            }
             state = state.with_players(players);
         }
         tokio::spawn(sweep_sessions(store));

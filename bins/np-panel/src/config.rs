@@ -17,6 +17,7 @@ const MIN_SAMPLE_INTERVAL_MS: u64 = 250;
 const MIN_SCRAPE_INTERVAL_MS: u64 = 500;
 /// Longest history of the performance dashboard, in minutes.
 const MAX_HISTORY_MINUTES: u64 = 24 * 60;
+const MAX_RETENTION_DAYS: u64 = 3650;
 
 fn default_sample_interval_ms() -> u64 {
     1_000
@@ -28,6 +29,10 @@ fn default_scrape_interval_ms() -> u64 {
 
 fn default_history_minutes() -> u64 {
     60
+}
+
+fn default_retention_days() -> u64 {
+    30
 }
 
 fn default_heartbeat_interval_ms() -> u64 {
@@ -66,6 +71,9 @@ pub struct PanelConfig {
     /// The Players page; leave it out and it is off.
     #[serde(default)]
     pub players: Option<PlayersConfig>,
+    /// The world chat log; needs `[players]` (its bus and world). Leave it out and it is off.
+    #[serde(default)]
+    pub chat: Option<ChatConfig>,
 }
 
 /// The server console's settings.
@@ -103,6 +111,15 @@ pub struct MetricsTarget {
     pub name: String,
     /// The URL of its Prometheus page.
     pub url: String,
+}
+
+/// The world chat log's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatConfig {
+    /// How long lines are kept, in days (1 to 3650).
+    #[serde(default = "default_retention_days")]
+    pub retention_days: u64,
 }
 
 /// The Players page's settings: the world it manages.
@@ -190,6 +207,20 @@ impl PanelConfig {
                 return Err(PanelConfigError::Invalid {
                     key: "performance.history_minutes",
                     reason: "must be 1 to 1440",
+                });
+            }
+        }
+        if let Some(chat) = &self.chat {
+            if self.players.is_none() {
+                return Err(PanelConfigError::Invalid {
+                    key: "chat",
+                    reason: "needs the [players] section (its bus and world)",
+                });
+            }
+            if !(1..=MAX_RETENTION_DAYS).contains(&chat.retention_days) {
+                return Err(PanelConfigError::Invalid {
+                    key: "chat.retention_days",
+                    reason: "must be 1 to 3650",
                 });
             }
         }

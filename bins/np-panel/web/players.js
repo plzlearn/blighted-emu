@@ -2,9 +2,11 @@
 // The Players page: search (or everyone online), and one player's account with rank, kick, ban
 // and teleport.
 import { api, atLeast, element, toast } from "./api.js";
+import { channelLabel, lineTime } from "./chat-model.js";
 import { createMap } from "./map-view.js";
 import {
   BAN_CHOICES,
+  MUTE_CHOICES,
   RANKS,
   activeUntil,
   banState,
@@ -19,6 +21,7 @@ import {
 } from "./players-model.js";
 
 const ONLINE_EVERY_MS = 5000;
+const RECENT_CHAT = 20;
 
 export function mountPlayers(root, user) {
   const canModerate = atLeast(user, "moderator");
@@ -245,13 +248,59 @@ export function mountPlayers(root, user) {
       );
     }
 
+    sections.push(chatSection(character));
     if (canModerate && account) {
-      sections.push(teleportSection(online), moderationSection(character, ban));
+      sections.push(teleportSection(online), moderationSection(character, ban, muted));
     }
     if (account && canChangeRank(user.role, account.rank || "", "csr")) {
       sections.push(rankSection(account));
     }
     detail.replaceChildren(...sections);
+  }
+
+  // The character's newest chat lines, and a link to all of them on the World chat page.
+  function chatSection(character) {
+    const list = element("ul", { class: "plain chat-recent" }, element("li", { class: "muted" }, "Loading…"));
+    const box = element(
+      "div",
+      { class: "action-box" },
+      element(
+        "div",
+        { class: "card-head" },
+        element("h3", {}, "Recent chat"),
+        element("div", { class: "spacer" }),
+        element(
+          "a",
+          {
+            href: "#chat",
+            onclick: () => sessionStorage.setItem("np-chat-player", JSON.stringify({ id: character.character_id, name: character.name })),
+          },
+          "All lines in World chat",
+        ),
+      ),
+      list,
+    );
+    api(`/api/chat?player=${character.character_id}&limit=${RECENT_CHAT}`)
+      .then((answer) => {
+        list.replaceChildren(
+          ...(answer.lines.length
+            ? answer.lines.map((line) =>
+                element(
+                  "li",
+                  {},
+                  element("span", { class: "muted small", title: new Date(line.at_ms).toLocaleString() }, `${lineTime(line.at_ms)} `),
+                  element("span", { class: "badge" }, channelLabel(line.channel)),
+                  " ",
+                  element("span", { class: "chat-text" }, line.text),
+                ),
+              )
+            : [element("li", { class: "muted" }, `No public chat kept (${answer.retention_days} days).`)]),
+        );
+      })
+      .catch((failure) => {
+        list.replaceChildren(element("li", { class: "muted" }, failure.status === 404 ? "The chat log is off." : failure.message));
+      });
+    return box;
   }
 
   function teleportSection(online) {
@@ -338,13 +387,14 @@ export function mountPlayers(root, user) {
     return box;
   }
 
-  function moderationSection(character, ban) {
+  function moderationSection(character, ban, muted) {
+    const muteLength = element("select", { "aria-label": "Mute length" }, ...MUTE_CHOICES.map((choice) => element("option", { value: String(choice.minutes) }, choice.label)));
     const reason = element("input", { type: "text", placeholder: "Reason (for the audit log)", maxLength: 500, class: "grow" });
     const length = element("select", { "aria-label": "Ban length" }, ...BAN_CHOICES.map((choice) => element("option", { value: choice.id }, choice.label)));
     const box = element(
       "div",
       { class: "action-box" },
-      element("h3", {}, "Kick and ban"),
+      element("h3", {}, "Kick, ban and mute"),
       element("div", { class: "form-row" }, reason),
       element(
         "div",
@@ -384,6 +434,34 @@ export function mountPlayers(root, user) {
                 },
               },
               "Unban",
+            )
+          : null,
+      ),
+      element(
+        "div",
+        { class: "form-row" },
+        muteLength,
+        element(
+          "button",
+          {
+            type: "button",
+            onclick: () => {
+              const choice = MUTE_CHOICES.find((candidate) => String(candidate.minutes) === muteLength.value);
+              if (confirm(`Mute the chat of ${character.name}'s account for ${choice.label}?`)) act("mute", { minutes: choice.minutes, reason: reason.value });
+            },
+          },
+          "Mute chat",
+        ),
+        muted
+          ? element(
+              "button",
+              {
+                type: "button",
+                onclick: () => {
+                  if (confirm(`Lift the chat mute of ${character.name}'s account?`)) act("mute", { minutes: 0, reason: reason.value });
+                },
+              },
+              "Unmute",
             )
           : null,
       ),

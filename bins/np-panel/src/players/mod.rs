@@ -24,7 +24,7 @@ use blighted_admin::gm::{Commands, SendError};
 use blighted_admin::live::state::{LiveState, LiveView, PlayerView};
 use blighted_admin::live::{SharedState, lock};
 use blighted_admin::places::{Place, places_of_bundle};
-use nw_bus::{AdminAction, AdminCommand, AdminReply, BusId, Point};
+use nw_bus::{AdminAction, AdminCommand, AdminReply, BusId, Point, StaffHolds};
 use nw_content::ContentBundle;
 use nw_content::client_build::load_client_build;
 use nw_content::layout::{ContentLayout, MAP_FOLDER, content_dir};
@@ -45,6 +45,7 @@ pub const SEARCH_LIMIT: i64 = 100;
 /// How often silent sims are let go from the live state.
 const EXPIRE_EVERY: Duration = Duration::from_secs(1);
 const MS_PER_HOUR: u64 = 60 * 60 * 1_000;
+const MS_PER_MINUTE: u64 = 60 * 1_000;
 
 /// An online player, as the live state has it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -140,6 +141,24 @@ pub fn ban_until(hours: Option<u32>, now_ms: u64) -> Result<Option<u64>, &'stati
             Ok(Some(now_ms + u64::from(hours) * MS_PER_HOUR))
         }
         Some(_) => Err("a ban lasts 1 to 8760 hours, or leave hours out for a ban for good"),
+    }
+}
+
+/// Longest chat mute, in minutes (30 days, as the admin site).
+pub const MAX_MUTE_MINUTES: u32 = 30 * 24 * 60;
+
+/// The end of a chat mute of `minutes` from `now_ms`; `None` (lift it) for 0.
+///
+/// # Errors
+///
+/// When `minutes` is over [`MAX_MUTE_MINUTES`].
+pub fn mute_until(minutes: u32, now_ms: u64) -> Result<Option<u64>, &'static str> {
+    match minutes {
+        0 => Ok(None),
+        minutes if minutes <= MAX_MUTE_MINUTES => {
+            Ok(Some(now_ms + u64::from(minutes) * MS_PER_MINUTE))
+        }
+        _ => Err("a mute lasts 1 to 43200 minutes (30 days), or 0 to lift it"),
     }
 }
 
@@ -354,6 +373,19 @@ impl Players {
 
     /// Closes every connection of `account` on every sim.
     pub async fn kick_account(&self, account: Uuid) -> KickOutcome {
+        self.tell_every_sim(&AdminAction::KickAccount { account })
+            .await
+    }
+
+    /// Gives `account` its chat mute and jail `holds` on every sim that has it (a sim that does
+    /// not reads them at the next join).
+    pub async fn set_holds(&self, account: Uuid, holds: StaffHolds) -> KickOutcome {
+        self.tell_every_sim(&AdminAction::SetHolds { account, holds })
+            .await
+    }
+
+    /// Sends `action` to every live sim; the sims that did it and those that failed.
+    async fn tell_every_sim(&self, action: &AdminAction) -> KickOutcome {
         let sims = lock(&self.live).sim_ids();
         let mut outcome = KickOutcome {
             kicked_on: Vec::new(),
@@ -363,11 +395,7 @@ impl Players {
             let Ok(id) = BusId::try_from(sim.clone()) else {
                 continue;
             };
-            match self
-                .commands
-                .send(&id, &command(AdminAction::KickAccount { account }))
-                .await
-            {
+            match self.commands.send(&id, &command(action.clone())).await {
                 Ok(AdminReply::NotMine) => {}
                 Ok(AdminReply::Failed { reason }) => outcome.failed.push((sim, reason)),
                 Ok(_) => outcome.kicked_on.push(sim),
@@ -522,6 +550,13 @@ mod tests {
         assert_eq!(ban_until(Some(2), 1_000), Ok(Some(1_000 + 2 * MS_PER_HOUR)));
         assert!(ban_until(Some(0), 0).is_err());
         assert!(ban_until(Some(MAX_BAN_HOURS + 1), 0).is_err());
+    }
+
+    #[test]
+    fn a_mute_of_no_minutes_lifts_it() {
+        assert_eq!(mute_until(0, 5), Ok(None));
+        assert_eq!(mute_until(10, 1_000), Ok(Some(1_000 + 10 * MS_PER_MINUTE)));
+        assert!(mute_until(MAX_MUTE_MINUTES + 1, 0).is_err());
     }
 
     #[test]
