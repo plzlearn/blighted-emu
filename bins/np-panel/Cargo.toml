@@ -17,9 +17,12 @@ hex.workspace = true
 nw-common.workspace = true
 nw-db.workspace = true
 nw-login.workspace = true
+rep-gateway.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sim.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing.workspace = true

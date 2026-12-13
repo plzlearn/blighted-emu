@@ -13,9 +13,21 @@ use serde::Deserialize;
 pub const PANEL_ENV_PREFIX: &str = "NP_PANEL_";
 /// Shortest sample interval of the console.
 const MIN_SAMPLE_INTERVAL_MS: u64 = 250;
+/// Shortest scrape interval of the performance dashboard.
+const MIN_SCRAPE_INTERVAL_MS: u64 = 500;
+/// Longest history of the performance dashboard, in minutes.
+const MAX_HISTORY_MINUTES: u64 = 24 * 60;
 
 fn default_sample_interval_ms() -> u64 {
     1_000
+}
+
+fn default_scrape_interval_ms() -> u64 {
+    2_000
+}
+
+fn default_history_minutes() -> u64 {
+    60
 }
 
 /// The panel's settings.
@@ -40,6 +52,9 @@ pub struct PanelConfig {
     /// The server console; leave it out and the console is off.
     #[serde(default)]
     pub console: Option<ConsoleConfig>,
+    /// The performance dashboard; leave it out and it is off.
+    #[serde(default)]
+    pub performance: Option<PerformanceConfig>,
 }
 
 /// The server console's settings.
@@ -51,6 +66,32 @@ pub struct ConsoleConfig {
     /// How often the server state is read, in ms (250 or more).
     #[serde(default = "default_sample_interval_ms")]
     pub sample_interval_ms: u64,
+}
+
+/// The performance dashboard's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PerformanceConfig {
+    /// How often every metrics page is read, in ms (500 or more).
+    #[serde(default = "default_scrape_interval_ms")]
+    pub scrape_interval_ms: u64,
+    /// How much history the charts keep, in minutes (1 to 1440).
+    #[serde(default = "default_history_minutes")]
+    pub history_minutes: u64,
+    /// The metrics pages, one per server.
+    #[serde(default)]
+    pub targets: Vec<MetricsTarget>,
+}
+
+/// The metrics page of one server.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetricsTarget {
+    /// The server's name in the stack (edge, director, social, sim-1, gateway, ...), so its
+    /// CPU and memory from the console join its metrics.
+    pub name: String,
+    /// The URL of its Prometheus page.
+    pub url: String,
 }
 
 /// The configuration cannot be used.
@@ -100,6 +141,20 @@ impl PanelConfig {
                 reason: "must be 250 or more",
             });
         }
+        if let Some(performance) = &self.performance {
+            if performance.scrape_interval_ms < MIN_SCRAPE_INTERVAL_MS {
+                return Err(PanelConfigError::Invalid {
+                    key: "performance.scrape_interval_ms",
+                    reason: "must be 500 or more",
+                });
+            }
+            if !(1..=MAX_HISTORY_MINUTES).contains(&performance.history_minutes) {
+                return Err(PanelConfigError::Invalid {
+                    key: "performance.history_minutes",
+                    reason: "must be 1 to 1440",
+                });
+            }
+        }
         Ok(())
     }
 }
@@ -133,6 +188,13 @@ mod tests {
             format!("localhost:{}", config.listen.port())
         );
         assert!(config.console.is_some());
+        let performance = config.performance.expect("performance");
+        assert!(
+            performance
+                .targets
+                .iter()
+                .any(|target| target.name == "sim-1")
+        );
     }
 
     #[test]

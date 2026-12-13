@@ -17,6 +17,7 @@ use crate::auth::store::{Store, StoreError};
 use crate::auth::{CredentialError, PanelUser, Role, check_password, check_username};
 use crate::config::{PanelConfig, PanelConfigError, load_panel_config};
 use crate::console::Console;
+use crate::perf::Perf;
 use crate::server::{AppState, router};
 
 /// Password hashes at a time.
@@ -95,6 +96,10 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
                 Duration::from_millis(console.sample_interval_ms),
                 closing.clone(),
             ));
+        }
+        if let Some(performance) = &config.performance {
+            let perf = Perf::start(performance, state.console.clone(), closing.clone());
+            state = state.with_perf(perf);
         }
         tokio::spawn(sweep_sessions(store));
         let listener = tokio::net::TcpListener::bind(config.listen)
