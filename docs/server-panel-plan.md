@@ -95,5 +95,17 @@ rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
    its task tree. Start or reset a quest for an online player (moderator), or finish it with its
    rewards (admin), audited.
 
+After the plan (built):
+
+9. Audit log page (admins): every panel change, newest first, filtered by user, action, text
+   (target or values) and result, with paging; a row opens its values. Replaces the card on Panel
+   users.
+10. Jail and unjail on the Players card (moderator), next to the chat mute: the account's players
+    are held at the sim's jail point at sea for the chosen time. Both holds are always sent as
+    stored, so a mute never lifts a jail or the other way around.
+11. Planned restart on the Server console (admin): a countdown of 1 to 240 minutes; each online
+    player gets a staff warning line at the start and at 60, 30, 15, 10, 5, 2 and 1 minutes, then
+    `restart-world` is sent. Cancel tells the players. Kept in the panel's memory.
+
 Running it: `live-stack.sh` gets an optional `LIVE_STACK_PANEL_PORT` that starts `np-panel` next
 to blighted-admin; until then it is started by hand in WSL against the running stack.

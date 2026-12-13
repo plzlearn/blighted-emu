@@ -384,6 +384,39 @@ impl Players {
             .await
     }
 
+    /// Sends `text` as a staff warning line ("A staff member warns you: ...") to every online
+    /// player that is not a bot; how many got it.
+    ///
+    /// # Errors
+    ///
+    /// When the world database cannot be read for the characters' ids.
+    pub async fn warn_everyone(&self, text: &str) -> Result<usize, nw_db::DbError> {
+        let online: Vec<PlayerView> = self
+            .online()
+            .into_iter()
+            .filter(|player| !player.bot)
+            .collect();
+        let names: Vec<String> = online.iter().map(|player| player.name.clone()).collect();
+        let characters = nw_db::panel_characters_named(&self.world, &names).await?;
+        let mut told = 0;
+        for character in characters {
+            let Some(player) = online
+                .iter()
+                .find(|player| player.name.eq_ignore_ascii_case(&character.name))
+            else {
+                continue;
+            };
+            let warning = AdminAction::WarnCharacter {
+                character: character.character_id,
+                text: text.to_owned(),
+            };
+            if let Ok(AdminReply::Done) = self.send_to_owner(player.entity, warning).await {
+                told += 1;
+            }
+        }
+        Ok(told)
+    }
+
     /// Sends `action` to every live sim; the sims that did it and those that failed.
     async fn tell_every_sim(&self, action: &AdminAction) -> KickOutcome {
         let sims = lock(&self.live).sim_ids();

@@ -9,6 +9,8 @@
 //! ended), and adds the new lines of the control log and the panel's own commands.
 
 pub mod api;
+pub mod planned;
+pub mod restart;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
@@ -233,6 +235,7 @@ pub enum CommandError {
 pub struct Console {
     control: Control,
     logs: Logs,
+    restarts: restart::Restarts,
     latest: Arc<Mutex<Option<ControlView>>>,
     events: Arc<Mutex<EventLog>>,
 }
@@ -243,6 +246,7 @@ impl Console {
         Self {
             control,
             logs,
+            restarts: restart::Restarts::default(),
             latest: Arc::default(),
             events: Arc::default(),
         }
@@ -261,6 +265,11 @@ impl Console {
                 .sample(logs_dir.join(CONTROL_LOG), interval, closing),
         );
         console
+    }
+
+    /// The planned restart.
+    pub fn restarts(&self) -> &restart::Restarts {
+        &self.restarts
     }
 
     /// The logs.

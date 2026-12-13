@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   appendLines,
   confirmText,
+  countdownText,
   filterLines,
   formatBytes,
   formatPercent,
@@ -65,4 +66,11 @@ test("only the stack's server names restart alone", () => {
   assert.ok(restartable("gateway"));
   assert.ok(!restartable("sim-9"));
   assert.ok(!restartable("news-site"));
+});
+
+test("a countdown reads as minutes and seconds", () => {
+  assert.equal(countdownText(61_000), "1:01");
+  assert.equal(countdownText(59_001), "1:00");
+  assert.equal(countdownText(3_725_000), "1:02:05");
+  assert.equal(countdownText(-5), "0:00");
 });

@@ -78,3 +78,15 @@ export function confirmText(action, program) {
 export function restartable(name) {
   return ["edge", "director", "social", "gateway", "sim-tutorial"].includes(name) || /^sim-[1-8]$/.test(name);
 }
+
+// The countdown lengths a planned restart offers, in minutes.
+export const RESTART_CHOICES = [1, 5, 10, 15, 30, 60, 120];
+
+// Time left as "m:ss" (or "h:mm:ss"); "0:00" when past.
+export function countdownText(leftMs) {
+  const total = Math.max(0, Math.ceil(leftMs / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
+}
