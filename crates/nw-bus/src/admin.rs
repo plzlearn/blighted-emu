@@ -194,12 +194,6 @@ pub enum AdminAction {
         /// The warning.
         text: String,
     },
-    /// ProjectNP: sends a server announcement to every player on the sim as a system chat line:
-    /// [`AdminReply::Done`] when the sim had a player to tell, [`AdminReply::NotMine`] when not.
-    Announce {
-        /// The announcement.
-        text: String,
-    },
     /// Gives every player of an account on the sim these staff holds (they replace the holds
     /// it had): [`AdminReply::Done`] when one was here, [`AdminReply::NotMine`] when none was.
     SetHolds {
@@ -258,6 +252,13 @@ pub enum AdminAction {
         entity: u64,
         /// The objective id (`Objectives` `ObjectiveID`).
         objective: String,
+    },
+    /// ProjectNP: sends a server announcement to every player on the sim as a system chat line
+    /// (last, so the postcard numbers of the variants before it stay as older builds have them):
+    /// [`AdminReply::Done`] when the sim had a player to tell, [`AdminReply::NotMine`] when not.
+    Announce {
+        /// The announcement.
+        text: String,
     },
 }
 
