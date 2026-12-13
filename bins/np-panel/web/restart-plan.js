@@ -94,7 +94,7 @@ export function restartPlanCard(user) {
           "Plan restart",
         ),
       ),
-      element("p", { class: "muted small" }, 'Each player online sees "A staff member warns you: the world restarts in 10 minutes." and your text.'),
+      element("p", { class: "muted small" }, 'Each player online sees "Server announcement: The world restarts in 10 minutes." and your text.'),
     );
   }
 

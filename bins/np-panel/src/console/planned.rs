@@ -27,7 +27,7 @@ pub const PLAN_ROUTE: &str = "/api/console/restart-plan";
 /// Cancel the plan.
 pub const CANCEL_ROUTE: &str = "/api/console/restart-plan/cancel";
 const TARGET: &str = "the world";
-const CANCELLED_TEXT: &str = "the planned world restart is called off.";
+const CANCELLED_TEXT: &str = "The planned world restart is called off.";
 
 /// The planned restart routes.
 pub fn planned_routes() -> Router<AppState> {
@@ -137,17 +137,18 @@ async fn cancel(State(state): State<AppState>, Extension(user): Extension<PanelU
     Json(json!({ "result": "cancelled" })).into_response()
 }
 
-/// Warns the players; how it went, for the events and the audit log.
+/// Announces `text` to the players; how it went, for the events and the audit log.
 async fn warn(state: &AppState, text: &str) -> String {
     let Some(players) = state.players.as_ref() else {
-        return "no warning: no [players] in the config".to_owned();
+        return "no announcement: no [players] in the config".to_owned();
     };
-    match players.warn_everyone(text).await {
-        Ok(told) => format!("warned {told} players"),
-        Err(error) => {
-            tracing::warn!(%error, "restart warning not sent");
-            "no warning: the world database cannot be read".to_owned()
-        }
+    let outcome = players.announce(text).await;
+    let reached = outcome.kicked_on.len();
+    let sims = if reached == 1 { "sim" } else { "sims" };
+    if outcome.failed.is_empty() {
+        format!("announced on {reached} {sims}")
+    } else {
+        format!("announced on {reached} {sims}, {}", outcome.result())
     }
 }
 
