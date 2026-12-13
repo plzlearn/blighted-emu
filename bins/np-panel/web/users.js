@@ -14,7 +14,6 @@ function when(ms) {
 export function mountUsers(root, user) {
   root.append(element("h1", {}, "Panel users"));
   if (atLeast(user, "owner")) root.append(usersCard(user));
-  root.append(auditCard());
 }
 
 function roleSelect(value, props = {}) {
@@ -135,38 +134,3 @@ function usersCard(me) {
   );
 }
 
-function auditCard() {
-  const tbody = element("tbody");
-  api("/api/audit?limit=200")
-    .then((rows) =>
-      tbody.replaceChildren(
-        ...rows.map((row) =>
-          element(
-            "tr",
-            {},
-            element("td", { class: "muted" }, when(row.at_ms)),
-            element("td", {}, row.username),
-            element("td", {}, row.action),
-            element("td", {}, row.target),
-            element("td", { class: row.result === "done" ? "" : "error-text" }, row.result),
-          ),
-        ),
-      ),
-    )
-    .catch((failure) => toast(failure.message, true));
-  return element(
-    "section",
-    { class: "card" },
-    element("div", { class: "card-head" }, element("h2", {}, "Audit log")),
-    element(
-      "table",
-      {},
-      element(
-        "thead",
-        {},
-        element("tr", {}, element("th", {}, "When"), element("th", {}, "User"), element("th", {}, "Action"), element("th", {}, "Target"), element("th", {}, "Result")),
-      ),
-      tbody,
-    ),
-  );
-}

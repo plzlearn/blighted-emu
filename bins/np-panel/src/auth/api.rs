@@ -8,14 +8,15 @@
 //! - Owners: `GET /api/users`, `POST /api/users` `{username, password, role}`,
 //!   `PATCH /api/users/{id}` `{role?, disabled?, password?}`. Nobody changes their own role or
 //!   disables themselves, so the panel always keeps an owner.
-//! - Admins: `GET /api/audit?limit=`.
+//! - Admins: `GET /api/audit?user=&action=&q=&result=&before=&limit=`: `{rows, actions}`, newest
+//!   first.
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, patch, post};
 use axum::{Extension, Router};
-use nw_db::{NewPanelUser, PanelAuditEntry, PanelUserChange};
+use nw_db::{NewPanelUser, PanelAuditEntry, PanelAuditFilter, PanelUserChange};
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -414,11 +415,30 @@ async fn change_user(
     Json(changed).into_response()
 }
 
-/// Query of the audit route.
+/// Query of the audit route; empty values are no filter.
 #[derive(Debug, Default, Deserialize)]
 pub struct AuditParams {
     /// Rows to give.
     pub limit: Option<i64>,
+    /// Part of the user name.
+    #[serde(default)]
+    pub user: String,
+    /// This action.
+    #[serde(default)]
+    pub action: String,
+    /// Part of the target or the values.
+    #[serde(default)]
+    pub q: String,
+    /// `done`, `refused` or `failed`.
+    #[serde(default)]
+    pub result: String,
+    /// Rows older than this id.
+    pub before: Option<i64>,
+}
+
+fn filled(value: String) -> Option<String> {
+    let value = value.trim().to_owned();
+    (!value.is_empty()).then_some(value)
 }
 
 async fn audit(
@@ -429,10 +449,21 @@ async fn audit(
     if let Err(refused) = need(&user, Role::Admin) {
         return refused.into_response();
     }
-    let limit = params.limit.unwrap_or(DEFAULT_AUDIT).clamp(1, MAX_AUDIT);
-    match state.store.audit_rows(limit).await {
-        Ok(rows) => Json(rows).into_response(),
-        Err(error) => store_failed(&error),
+    let filter = PanelAuditFilter {
+        username: filled(params.user),
+        action: filled(params.action),
+        text: filled(params.q),
+        result: filled(params.result),
+        before: params.before,
+        limit: params.limit.unwrap_or(DEFAULT_AUDIT).clamp(1, MAX_AUDIT),
+    };
+    let found = state.store.audit_find(&filter).await;
+    let actions = state.store.audit_actions().await;
+    match (found, actions) {
+        (Ok(rows), Ok(actions)) => {
+            Json(serde_json::json!({ "rows": rows, "actions": actions })).into_response()
+        }
+        (Err(error), _) | (_, Err(error)) => store_failed(&error),
     }
 }
 
@@ -635,5 +666,26 @@ mod tests {
         .await;
         assert_eq!(done, StatusCode::OK);
         assert!(body.contains("\"action\":\"login\""));
+        assert!(body.contains("\"actions\":[\"login\"]"), "{body}");
+        let (_, _, body) = send(
+            &state,
+            request(
+                Method::GET,
+                "/api/audit?user=VIEW&result=done",
+                None,
+                Some(&admin),
+            ),
+        )
+        .await;
+        let found: Value = serde_json::from_str(&body).expect("json");
+        let rows = found["rows"].as_array().expect("rows");
+        assert_eq!(rows.len(), 1, "{body}");
+        assert_eq!(rows[0]["username"], "viewer");
+        let (_, _, body) = send(
+            &state,
+            request(Method::GET, "/api/audit?action=kick", None, Some(&admin)),
+        )
+        .await;
+        assert!(body.contains("\"rows\":[]"), "{body}");
     }
 }
