@@ -1,0 +1,38 @@
+[package]
+name = "np-panel"
+version = "0.1.0"
+description = "The Project NP server panel: server console, performance, map, catalogs, players and panel users."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+blighted-admin = { path = "../blighted-admin" }
+clap.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+nw-common.workspace = true
+nw-db.workspace = true
+nw-login.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tempfile.workspace = true
+tower.workspace = true
+
+[features]
+# Tests that need the Docker Compose PostgreSQL (`just test-infra`).
+infra = ["nw-db/infra"]
+
+[lints]
+workspace = true

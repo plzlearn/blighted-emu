@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `serve`: reads the configuration, opens the panel schema of the global database, starts the
+//! console and serves the panel until Ctrl-C or SIGTERM. `create_user`: makes a panel user from
+//! the command line (the first owner).
+
+use std::io::BufRead;
+use std::path::Path;
+use std::time::Duration;
+
+use nw_common::logging::{LoggingError, init_logging};
+use nw_db::NewPanelUser;
+use nw_login::password::PasswordHasher;
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use crate::auth::store::{Store, StoreError};
+use crate::auth::{CredentialError, PanelUser, Role, check_password, check_username};
+use crate::config::{PanelConfig, PanelConfigError, load_panel_config};
+use crate::console::Console;
+use crate::server::{AppState, router};
+
+/// Password hashes at a time.
+const PARALLEL_HASHES: usize = 2;
+/// How often expired sessions are removed.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// The panel failed.
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    /// The configuration cannot be used.
+    #[error(transparent)]
+    Config(#[from] PanelConfigError),
+    /// Logging cannot start.
+    #[error(transparent)]
+    Logging(#[from] LoggingError),
+    /// The variable with the database password is not set.
+    #[error("the variable {0} with the global database password is not set")]
+    MissingSecret(String),
+    /// The database cannot be reached or migrated.
+    #[error("global database: {0}")]
+    Database(#[source] nw_db::DbError),
+    /// The store failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// A name or password breaks the rules.
+    #[error(transparent)]
+    Credential(#[from] CredentialError),
+    /// Hashing failed.
+    #[error("password hash: {0}")]
+    Hash(#[source] nw_login::password::PasswordError),
+    /// The runtime, the listener, the server or stdin failed.
+    #[error("i/o: {0}")]
+    Io(#[source] std::io::Error),
+}
+
+async fn open_store(config: &PanelConfig) -> Result<Store, RunError> {
+    let password = std::env::var(&config.global_database_password_env)
+        .map_err(|_| RunError::MissingSecret(config.global_database_password_env.clone()))?;
+    let pool = nw_db::connect_panel(&config.global_database, &password)
+        .await
+        .map_err(RunError::Database)?;
+    Ok(Store::Db(pool))
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, RunError> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(RunError::Io)
+}
+
+/// Serves the panel of `config_path` until stopped.
+///
+/// # Errors
+///
+/// [`RunError`] when the configuration, the database or the listener cannot be used.
+pub fn serve(config_path: &Path) -> Result<(), RunError> {
+    let config = load_panel_config(config_path)?;
+    let _log_flush = init_logging(&config.log_filter)?;
+    runtime()?.block_on(async {
+        let store = open_store(&config).await?;
+        let users = store.user_count().await?;
+        if users == 0 {
+            tracing::warn!(
+                "the panel has no users yet: run `np-panel create-user <name> --role owner`"
+            );
+        }
+        let hasher = PasswordHasher::new(PARALLEL_HASHES).map_err(RunError::Hash)?;
+        let (close, closing) = watch::channel(false);
+        let mut state = AppState::new(store.clone(), hasher, config.hosts())
+            .with_secure_cookie(config.secure_cookie);
+        if let Some(console) = &config.console {
+            state = state.with_console(Console::start(
+                console.logs_dir.clone(),
+                Duration::from_millis(console.sample_interval_ms),
+                closing.clone(),
+            ));
+        }
+        tokio::spawn(sweep_sessions(store));
+        let listener = tokio::net::TcpListener::bind(config.listen)
+            .await
+            .map_err(RunError::Io)?;
+        tracing::info!(listen = %config.listen, "serving the panel");
+        axum::serve(listener, router(state))
+            .with_graceful_shutdown(async move {
+                if nw_common::shutdown::stop_signal().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+                // The log streams end on this, so the server can finish.
+                let _ = close.send(true);
+            })
+            .await
+            .map_err(RunError::Io)
+    })
+}
+
+async fn sweep_sessions(store: Store) {
+    let mut timer = tokio::time::interval(SWEEP_INTERVAL);
+    loop {
+        timer.tick().await;
+        let now = i64::try_from(nw_common::time::unix_ms()).unwrap_or(i64::MAX);
+        if let Err(error) = store.sweep_sessions(now).await {
+            tracing::debug!(%error, "expired sessions not removed");
+        }
+    }
+}
+
+/// Makes the panel user `username` with `role`; the password is the first line of `password`.
+///
+/// # Errors
+///
+/// [`RunError`] when the name or password breaks the rules, the name is taken, or the database
+/// cannot be used.
+pub fn create_user(
+    config_path: &Path,
+    username: &str,
+    role: Role,
+    password: impl BufRead,
+) -> Result<PanelUser, RunError> {
+    let config = load_panel_config(config_path)?;
+    let mut line = String::new();
+    password
+        .take(1024)
+        .read_line(&mut line)
+        .map_err(RunError::Io)?;
+    let password = line.trim_end_matches(['\r', '\n']).to_owned();
+    check_username(username)?;
+    check_password(&password)?;
+    runtime()?.block_on(async {
+        let store = open_store(&config).await?;
+        let hasher = PasswordHasher::new(1).map_err(RunError::Hash)?;
+        let hash = hasher.hash(password).await.map_err(RunError::Hash)?;
+        let user = store
+            .create_user(NewPanelUser {
+                id: Uuid::new_v4(),
+                username: username.to_owned(),
+                password_hash: hash,
+                role: role.name().to_owned(),
+                created_by: None,
+                created_ms: i64::try_from(nw_common::time::unix_ms()).unwrap_or(i64::MAX),
+            })
+            .await?;
+        store
+            .audit(
+                user.created_ms,
+                nw_db::PanelAuditEntry {
+                    user: None,
+                    username: "command line".to_owned(),
+                    action: "user_create".to_owned(),
+                    target: user.username.clone(),
+                    detail: serde_json::json!({ "role": role.name() }),
+                    result: "done".to_owned(),
+                },
+            )
+            .await?;
+        Ok(user)
+    })
+}
