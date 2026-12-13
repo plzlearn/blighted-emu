@@ -83,8 +83,12 @@ rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
 6. Chat log. Built: public lines from the bus kept in `np_panel.panel_chat` (`[chat] retention_days`,
    30), `GET /api/chat` with channel, player and text filters; a World chat page (live, older
    pages), recent chat on the Players card, and chat mute/unmute there (moderator, told to the sims).
-7. Item catalog: `item-icons` tool, catalog API with search/filters, item cards; then the
-   builder.
+7. Item catalog (built): `just item-icons` writes 4,179 item and perk icons (86 MB) into
+   `<content>/icons/`; `[items]` in config/np-panel.toml. The Items page searches the merged bundle
+   by name, type, tier and rarity, shows an item card (perks, weapon/armor/consumable values, every
+   field), and for admins the builder: change an item or make a new one from it as a design file
+   (`content/items/<id>.toml`, checked by `nw-design`), remove it, Apply (`run_design`) and restart
+   the world. Give an item to an online player from the Players card (admin).
 8. Quest catalog on the same catalog pieces.
 
 Running it: `live-stack.sh` gets an optional `LIVE_STACK_PANEL_PORT` that starts `np-panel` next

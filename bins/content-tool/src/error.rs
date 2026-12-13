@@ -19,6 +19,7 @@ use crate::creature_animations::CreatureAnimationsError;
 use crate::dungeon_scripts::DungeonScriptsBuildError;
 use crate::effect_areas::EffectAreasBuildError;
 use crate::ftue_entities::FtueEntitiesError;
+use crate::panel_icons::PanelIconsError;
 use crate::level_doors::LevelDoorsBuildError;
 use crate::map_tiles::MapTilesError;
 use crate::mob_prefabs::MobPrefabsError;
@@ -33,6 +34,9 @@ use nw_capture::CaptureError;
 /// Any error of a `content-tool` command.
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
+    /// A server panel icon cannot be written.
+    #[error(transparent)]
+    PanelIcons(#[from] PanelIconsError),
     /// A map tile or an item icon cannot be decoded or written.
     #[error(transparent)]
     MapTiles(#[from] MapTilesError),

@@ -34,6 +34,7 @@ pub mod interaction_animations;
 pub mod item_icons;
 pub mod leaderboards;
 pub mod level_doors;
+pub mod panel_icons;
 pub mod map_tiles;
 pub mod melee_shapes;
 pub mod mob_prefabs;

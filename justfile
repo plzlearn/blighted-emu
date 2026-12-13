@@ -122,6 +122,11 @@ map-tiles:
 item-icons:
     cargo run --release -p content-tool -- item-icons
 
+# Write the item and perk icons into local-data/content/icons/ from your install (the server
+# panel's item catalog). Set NW_GAME_DIR first.
+panel-icons:
+    cargo run --release -p content-tool -- panel-icons
+
 # Install the realm data pack zip (the capture-made tables) into the content folder
 # (NW_CONTENT_DIR) and build the tables made from it: `just realm-data <zip>`. `--rebuild` builds
 # the derived tables again, `--replace` replaces differing tables. Build the install tables first

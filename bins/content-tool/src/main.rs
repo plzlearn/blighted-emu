@@ -41,6 +41,7 @@ use content_tool::error::ToolError;
 use content_tool::ftue_entities::{FtueScan, Timeline, read_ledger, write_table};
 use content_tool::interaction_animations::build_interaction_animations;
 use content_tool::item_icons::{ItemIconsReport, run_item_icons};
+use content_tool::panel_icons::{PanelIconsReport, run_panel_icons};
 use content_tool::leaderboards::write_leaderboard_table;
 use content_tool::level_doors::{LevelDoorsReport, build_level_doors};
 use content_tool::map_tiles::{MapTilesReport, YIndex, run_map_tiles};
@@ -215,6 +216,9 @@ enum Command {
         #[arg(long)]
         names: Option<PathBuf>,
     },
+    /// Writes the icons the items and perks name as PNG files into the icons folder of the
+    /// content folder (`<content-dir>/icons/`), for the server panel's item catalog.
+    PanelIcons,
     /// Writes the world map tiles of a level as PNG files with a `tiles.json` index into the
     /// map folder of the content folder (`<content-dir>/map/<level>/`).
     MapTiles {
@@ -1146,6 +1150,11 @@ fn run(cli: Cli) -> Result<(), ToolError> {
                 });
             }
         }
+        Command::PanelIcons => {
+            let source = GameSource::open(game_dir(cli.game_dir.as_deref())?)?;
+            let tables = ContentBundle::load(&layout)?.tables;
+            print_panel_icons(&run_panel_icons(&source, &tables, &layout.icons_dir())?);
+        }
         Command::MapTiles {
             level,
             y_index,
@@ -1842,6 +1851,24 @@ fn print_timeline(name: &str, timeline: &Timeline) {
         timeline.changes.len(),
         timeline.despawns
     );
+}
+
+fn print_panel_icons(report: &PanelIconsReport) {
+    println!(
+        "panel-icons: {} icons named, {} written, {} not in the install",
+        report.wanted, report.written, report.missing_count
+    );
+    println!("formats: {:?}", report.formats);
+    if !report.missing.is_empty() {
+        println!(
+            "not found (first {}): {}",
+            report.missing.len(),
+            report.missing.join(", ")
+        );
+    }
+    for (path, reason) in report.undecodable.iter().chain(&report.unreadable) {
+        println!("  left out {path}: {reason}");
+    }
 }
 
 fn print_map_tiles(report: &MapTilesReport) {

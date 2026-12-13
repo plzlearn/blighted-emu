@@ -104,3 +104,13 @@ level = "newworld_vitaeeterna"
 [chat]
 # Lines older than this are deleted (1 to 3650 days).
 retention_days = 30
+
+# The Items page: the item catalog of the content folder (names, perks, weapon and armor rows),
+# icons from `just item-icons`, and the item builder. The builder writes design files (the same
+# files as the admin site's studio) and Apply merges them into the files the servers read; the
+# world then needs a restart. Leave this section out and the page is off.
+[items]
+# The design files (config/blighted-admin.toml studio.design_dir).
+design_dir = "content"
+# The game build of the content folder.
+client_build_config = "config/client-build.toml"
