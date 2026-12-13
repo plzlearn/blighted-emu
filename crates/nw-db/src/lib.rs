@@ -41,6 +41,7 @@ mod migrate;
 mod mounts;
 mod music;
 mod notifications;
+mod panel;
 mod player_raids;
 mod position;
 mod privacy;
@@ -146,6 +147,13 @@ pub use migrate::{GLOBAL_MIGRATOR, WORLD_MIGRATOR, check_schema};
 pub use mounts::{DYE_LEN, SavedMount, SavedMounts};
 pub use music::SavedMusic;
 pub use notifications::SavedNotifications;
+pub use panel::{
+    NewPanelUser, PANEL_MIGRATOR, PANEL_SCHEMA, PanelAuditEntry, PanelAuditRow, PanelUserChange,
+    PanelUserRow, connect_panel, delete_expired_panel_sessions, delete_panel_session,
+    delete_panel_sessions_of, insert_panel_audit, insert_panel_session, insert_panel_user,
+    panel_audit_rows, panel_login, panel_session_user, panel_user, panel_user_count, panel_users,
+    set_panel_login_time, update_panel_user,
+};
 pub use player_raids::{PlayerRaidRecord, delete_player_raid, load_player_raids, save_player_raid};
 pub use position::{
     SaveOutcome, SavedCharacter, SavedPosition, character_position, save_character_position,

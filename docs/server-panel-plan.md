@@ -1,0 +1,81 @@
+# Project NP Server Panel: plan
+
+Status: proposal, 2026-12-12. A new admin panel, separate from `bins/blighted-admin`.
+
+## 1. Stack
+
+- A new bin, `bins/np-panel` (`np-panel serve`), axum + axum-server like the rest of the repo.
+  Default address `127.0.0.1:9200` (9180 is G HUB on Windows, 9190 is blighted-admin).
+- It depends on the `blighted-admin` **library** and reuses its server-side modules as they are:
+  `control` (FIFO commands, state file, `/proc` CPU and memory), `logs` (list, tail, follow),
+  `chat` (public chat from the bus), `live` (heartbeats, cell table, snapshots, metrics scrape),
+  `gm::Commands` (admin commands to a sim over `sim_admin`), `places` (towns, shrines,
+  outposts, forts, entrances). It never mounts blighted-admin's routes or pages. A few
+  `pub(crate)` items there become `pub` where the panel needs them; nothing else changes.
+- Front end: plain HTML + ES modules + one CSS file in `bins/np-panel/web/`, built into the
+  program with `include_str!` (blighted-admin's way: no build step, no npm). One page shell with
+  a side bar: Console, Performance, Map, Items, Quests, Chat, Players, Panel users.
+  A dark New World look (parchment/gold accents, rarity colours).
+- Tests: Rust unit tests per module, route tests with `tower::ServiceExt::oneshot` and an
+  in-memory store; JS models as `*.test.mjs` run by `node --test`; DB code behind the
+  `infra` feature like `nw-db`.
+
+## 2. Authentication and panel users
+
+- Panel users are **not** game accounts. Global database, but in its own schema `np_panel`
+  with its own migrations (`crates/nw-db/migrations/panel`, `nw_db::PANEL_MIGRATOR`), which
+  `np-panel serve` applies at start. Not a global migration: edge-http and blighted-admin refuse
+  to start when the global schema version is not exactly theirs, so a new global migration
+  would stop the running stack's restarts until every server is rebuilt. The panel pool uses
+  `search_path = np_panel, public`, so it still reads the game tables.
+  - `panel_user (id UUID, username TEXT UNIQUE, password_hash TEXT, role TEXT, disabled BOOL,
+    created_by UUID NULL, created_at, last_login_at)`
+  - `panel_session (token_hash BYTEA PRIMARY KEY, user_id, created_at, expires_at, last_seen_at)`
+  - `panel_audit (id, at, user_id, action, target, detail JSONB, result)`
+- Passwords: Argon2id (the workspace `argon2`). Sessions: 32 random bytes in an `HttpOnly;
+  SameSite=Strict` cookie (`Secure` when served over HTTPS); only the SHA-256 of the token is
+  stored. 12 h idle expiry, logout deletes the row.
+- Request checks: every `/api` call needs a session; writes also need a same-origin `Origin`
+  header and an `X-NP-Panel` header (CSRF), and the `Host` must be one the panel serves (DNS
+rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
+- Roles (a ladder): `owner` > `admin` > `moderator` > `viewer`.
+  - viewer: read everything.
+  - moderator: + kick, teleport, chat tools, temporary bans.
+  - admin: + server start/stop/restart, permanent bans, game admin ranks, item builder.
+  - owner: + create, disable and re-role panel users, reset their passwords.
+- The first owner comes from the command line: `np-panel create-user <name> --role owner`
+  (asks for the password on stdin). After that owners create users in the panel.
+- Every write action goes to `panel_audit`; game-side actions (ban, rank, teleport) also go to
+  `admin_audit` with `account_id` NULL and `rank = 'panel:<username>'`, so blighted-admin's audit
+  view still sees them.
+
+## 3. Where each feature gets its data
+
+| Feature | Data | Actions |
+|---|---|---|
+| 1 Console | `logs` tail + follow (server-sent events) over `local-data/logs/live/*.log`; `control` state; events = sim up/down from heartbeats, control log lines | start / stop / restart / restart one server / restart-world through the control FIFO |
+| 2 Performance | `live` state: heartbeats (players per sim), Prometheus scrape of sim, gateway and director metrics (tick times, bandwidth, connections), `control` view (`/proc` CPU %, RSS, uptime per process). The panel keeps a 1 h ring buffer per series for charts | none |
+| 3 Live map | map tiles from `content-tool map-tiles` (`<content>/map/`), player positions from sim snapshots (`SnapPlayer` x/y), places overlay | click a player: teleport, kick |
+| 4 Item catalog | `nw-content` bundle (master items, weapons, armour, consumables, perks) with English names; icons as PNG from a new `content-tool item-icons` (decodes the DDS icons out of the paks with `nw_formats::dds`, like `map-tiles`) into `<content>/icons/` | builder: a form that writes a design record through `nw-design` (the studio's design files) and Apply; give-item to a player via `gm::Commands` |
+| 5 Quest catalog | `nw-content` objectives/quest tables + `studio::quests` | start a quest for a player (GM command) |
+| 6 Chat log | `chat` module (bus, public channels), with search and filter by channel and player | none at first |
+| 7 Players | global DB (accounts, logins, `admin_rank`, `value_ban`), live state (who is online, on which sim) | rank: `nw_db::set_admin_rank`; ban: `value_ban` row + kick via edge/sims (blighted-admin's `ban`/`kick_account` path); teleport: `AdminAction::Teleport` to the sim that owns the player (live state), target from places, typed coordinates, or a click on the pop-up map |
+| 8 Panel users | `panel_user` | create, disable, change role, reset password |
+
+## 4. Build order
+
+1. **Scaffold + auth** (this session): bin, config (`config/np-panel.toml`, env overrides
+   `NP_PANEL_`), panel schema migrations, store (Postgres + memory), login/logout/me, panel users page,
+   `create-user` CLI, audit. Tests.
+2. **Server console** (this session): state + control buttons, log list, live log follow
+   with level filter, events list. Tests.
+3. Performance dashboard (ring buffers, per-sim and per-server charts).
+4. Players: list/search, roles, bans, teleport (places list, coordinates, pop-up map).
+5. Live map (tiles + players + places, reusing the same map widget as the teleport pop-up).
+6. Chat log.
+7. Item catalog: `item-icons` tool, catalog API with search/filters, item cards; then the
+   builder.
+8. Quest catalog on the same catalog pieces.
+
+Running it: `live-stack.sh` gets an optional `LIVE_STACK_PANEL_PORT` that starts `np-panel` next
+to blighted-admin; until then it is started by hand in WSL against the running stack.

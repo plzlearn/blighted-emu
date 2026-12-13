@@ -1,0 +1,36 @@
+# Settings of the Project NP server panel (np-panel serve). docs/server-panel-plan.md describes
+# the panel.
+#
+# This file holds no secret: the global database password comes from the environment variable
+# that global_database_password_env names (local-data/m3-test.env sets it for the live stack).
+#
+# Any key here can also be set with an environment variable: NP_PANEL_ and the key in capitals.
+# Join the keys of a section with "__", for example NP_PANEL_CONSOLE__LOGS_DIR=/tmp/logs.
+#
+# The first panel user (an owner) is made on the command line:
+#   np-panel create-user <name> --role owner     (reads the password from stdin)
+# After that, owners make the other users on the Panel users page.
+
+# The address of the panel. Only a loopback address: the panel serves plain HTTP. From Windows,
+# WSL forwards localhost, so http://localhost:9200 reaches a panel that runs in WSL.
+# (9180 is taken by Logitech G HUB on Windows; blighted-admin uses 9190 in the live stack.)
+listen = "127.0.0.1:9200"
+# How much the panel logs: "error", "warn", "info", "debug" or "trace", or a filter per module.
+log_filter = "info"
+# More Host names the panel answers for (a reverse proxy's name, for example). The listen
+# address and localhost:<port> are always allowed; requests for any other name are refused.
+hosts = []
+# Mark the session cookie Secure. Only behind an HTTPS reverse proxy.
+secure_cookie = false
+# The global database of config/edge.toml. Panel users, sessions and the panel audit log live
+# in its np_panel schema, which the panel makes and migrates at start.
+global_database = { url = "postgres://nw@127.0.0.1:5432/nw_global", max_connections = 4 }
+global_database_password_env = "NW_SECRET_GLOBAL_DATABASE_PASSWORD"
+
+# The server console: the servers of scripts/live-stack.sh, their logs and their control FIFO.
+# Leave this section out and the console is off.
+[console]
+# The log folder of live-stack.sh (LOG_DIR): its logs, control FIFO and state file.
+logs_dir = "local-data/logs/live"
+# How often, in milliseconds, the panel reads the state of the servers (250 or more).
+sample_interval_ms = 1000
