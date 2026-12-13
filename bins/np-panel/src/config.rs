@@ -74,6 +74,9 @@ pub struct PanelConfig {
     /// The world chat log; needs `[players]` (its bus and world). Leave it out and it is off.
     #[serde(default)]
     pub chat: Option<ChatConfig>,
+    /// The Items page: the catalog and the builder. Leave it out and it is off.
+    #[serde(default)]
+    pub items: Option<ItemsConfig>,
 }
 
 /// The server console's settings.
@@ -111,6 +114,16 @@ pub struct MetricsTarget {
     pub name: String,
     /// The URL of its Prometheus page.
     pub url: String,
+}
+
+/// The Items page's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemsConfig {
+    /// The design files (the studio's `content/`); the builder writes `items/<id>.toml` there.
+    pub design_dir: PathBuf,
+    /// The game build of the content folder (`config/client-build.toml`).
+    pub client_build_config: PathBuf,
 }
 
 /// The world chat log's settings.

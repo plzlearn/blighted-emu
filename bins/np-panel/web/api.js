@@ -3,9 +3,11 @@
 // a 401 sends the page to the login page.
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, body = null) {
     super(message || `request failed (${status})`);
     this.status = status;
+    // A JSON error answer (design problems, an Apply report), or null.
+    this.body = body;
   }
 }
 
@@ -23,7 +25,16 @@ export async function api(path, { method = "GET", body, redirect = true } = {}) 
     throw new ApiError(401, "log in first");
   }
   const text = await response.text();
-  if (!response.ok) throw new ApiError(response.status, text);
+  if (!response.ok) {
+    let body = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // A plain text answer.
+    }
+    const message = body === null ? text : body.error || (body.problems ? "the design check found problems" : body.report ? "Apply found problems" : text);
+    throw new ApiError(response.status, message, body);
+  }
   if (!text) return null;
   try {
     return JSON.parse(text);

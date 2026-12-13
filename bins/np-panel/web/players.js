@@ -25,6 +25,7 @@ const RECENT_CHAT = 20;
 
 export function mountPlayers(root, user) {
   const canModerate = atLeast(user, "moderator");
+  const canGive = atLeast(user, "admin");
   let query = "";
   let selected = null;
   let places = null;
@@ -252,10 +253,65 @@ export function mountPlayers(root, user) {
     if (canModerate && account) {
       sections.push(teleportSection(online), moderationSection(character, ban, muted));
     }
+    if (canGive && account) sections.push(giveSection(online));
     if (account && canChangeRank(user.role, account.rank || "", "csr")) {
       sections.push(rankSection(account));
     }
     detail.replaceChildren(...sections);
+  }
+
+  // Gives an item from the catalog to the online player (admins).
+  function giveSection(online) {
+    const box = element("div", { class: "action-box" }, element("h3", {}, "Give an item"));
+    if (!online) {
+      box.append(element("p", { class: "muted" }, "Only an online player can be given items."));
+      return box;
+    }
+    const options = element("datalist", { id: "give-items" });
+    const item = element("input", { type: "text", list: "give-items", placeholder: "Item name or id", class: "grow", "aria-label": "Item" });
+    const quantity = element("input", { type: "number", min: 1, max: 10000, value: "1", "aria-label": "Quantity", style: "width:6rem" });
+    let found = new Map();
+    let timer = 0;
+    item.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          const answer = await api(`/api/items?q=${encodeURIComponent(item.value)}&limit=30`);
+          found = new Map(answer.items.map((row) => [row.id, row]));
+          options.replaceChildren(...answer.items.map((row) => element("option", { value: row.id }, `${row.name}${row.tier ? ` · T${row.tier}` : ""}`)));
+        } catch {
+          // The list stays as it was.
+        }
+      }, 250);
+    });
+    box.append(
+      options,
+      element(
+        "div",
+        { class: "form-row" },
+        item,
+        quantity,
+        element(
+          "button",
+          {
+            type: "button",
+            class: "primary",
+            onclick: () => {
+              const id = item.value.trim();
+              const count = Number(quantity.value);
+              if (!id || !Number.isInteger(count) || count < 1) {
+                toast("pick an item and a quantity of 1 or more", true);
+                return;
+              }
+              const name = found.get(id)?.name ?? id;
+              if (confirm(`Give ${count} × ${name} to this player?`)) act("give", { item: id, quantity: count });
+            },
+          },
+          "Give",
+        ),
+      ),
+    );
+    return box;
   }
 
   // The character's newest chat lines, and a link to all of them on the World chat page.

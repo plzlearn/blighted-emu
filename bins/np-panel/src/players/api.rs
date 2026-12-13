@@ -16,6 +16,7 @@
 //! - `POST /api/players/{character}/rank` `{rank}`: `csr`, `game_master`, `head_admin` or null.
 //! - `POST /api/players/{character}/teleport` `{x, y, z?, place?}`: the player must be online;
 //!   without `z`, the terrain height there.
+//! - `POST /api/players/{character}/give` `{item, quantity}`: admins; the player must be online.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -29,6 +30,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::auth::{PanelUser, Role};
+use crate::items::{CatalogState, Items};
 use crate::players::{
     Places, PlayerSummary, Players, SEARCH_LIMIT, ban_until, mute_until, point_of, reply_answer,
     role_for_rank, summaries,
@@ -51,6 +53,10 @@ pub const UNBAN_ROUTE: &str = "/api/players/{character}/unban";
 pub const RANK_ROUTE: &str = "/api/players/{character}/rank";
 /// Chat mute.
 pub const MUTE_ROUTE: &str = "/api/players/{character}/mute";
+/// Give an item.
+pub const GIVE_ROUTE: &str = "/api/players/{character}/give";
+/// Most of one item given at once.
+const MAX_GIVE: u32 = 10_000;
 /// Teleport.
 pub const TELEPORT_ROUTE: &str = "/api/players/{character}/teleport";
 /// How far above the terrain height a teleport without z aims. The sim puts the player on a floor
@@ -74,6 +80,7 @@ pub fn players_routes() -> Router<AppState> {
         .route(MUTE_ROUTE, post(mute))
         .route(RANK_ROUTE, post(rank))
         .route(TELEPORT_ROUTE, post(teleport))
+        .route(GIVE_ROUTE, post(give))
 }
 
 fn players_of(state: &AppState) -> Result<Players, Answer> {
@@ -630,6 +637,73 @@ async fn teleport(
     let (status, result) = reply_answer(&reply);
     record(
         &state, &players, &user, "teleport", &target, detail, &result,
+    )
+    .await;
+    result_answer(status, result, json!({}))
+}
+
+#[derive(Debug, Deserialize)]
+struct GiveRequest {
+    item: String,
+    #[serde(default = "one")]
+    quantity: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+async fn give(
+    State(state): State<AppState>,
+    Extension(user): Extension<PanelUser>,
+    Path(character): Path<Uuid>,
+    Json(request): Json<GiveRequest>,
+) -> Response {
+    let (players, row, _) = match start_change(&state, &user, Role::Admin, character).await {
+        Ok(found) => found,
+        Err(answer) => return answer.into_response(),
+    };
+    if !(1..=MAX_GIVE).contains(&request.quantity) {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("quantity must be 1 to {MAX_GIVE}"),
+        )
+            .into_response();
+    }
+    if let Some(CatalogState::Ready(catalog)) = state.items.as_ref().map(Items::catalog)
+        && catalog.summary(&request.item).is_none()
+    {
+        return (StatusCode::BAD_REQUEST, "no such item").into_response();
+    }
+    let Some(online) = players.online_named(&row.name) else {
+        return (StatusCode::CONFLICT, "the player is not online").into_response();
+    };
+    let target = target_of(&row);
+    let detail = json!({
+        "entity": online.entity,
+        "sim": online.sim,
+        "item": request.item,
+        "quantity": request.quantity,
+    });
+    let reply = players
+        .send_to_owner(
+            online.entity,
+            AdminAction::GiveItem {
+                entity: online.entity,
+                item: request.item.clone(),
+                quantity: request.quantity,
+            },
+        )
+        .await;
+    let (status, result) = reply_answer(&reply);
+    record(
+        &state,
+        &players,
+        &user,
+        "give_item",
+        &target,
+        detail,
+        &result,
     )
     .await;
     result_answer(status, result, json!({}))

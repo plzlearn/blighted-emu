@@ -1122,6 +1122,11 @@ impl ContentLayout {
         self.content_dir.join(ITEM_ICONS_FOLDER)
     }
 
+    /// The folder of the item and perk icons: `<content_dir>/icons/`.
+    pub fn icons_dir(&self) -> PathBuf {
+        self.content_dir.join(crate::item_icons::ICONS_FOLDER)
+    }
+
     /// The path of a file per build.
     pub fn file(&self, file: BuildFile) -> PathBuf {
         self.build_dir.join(relative_path(file.0, None))

@@ -25,6 +25,8 @@ use crate::chat::Chat;
 use crate::chat::api::chat_routes;
 use crate::console::Console;
 use crate::console::api::console_routes;
+use crate::items::Items;
+use crate::items::api::items_routes;
 use crate::perf::Perf;
 use crate::perf::api::perf_routes;
 use crate::players::Players;
@@ -49,6 +51,7 @@ pub struct AppState {
     pub(crate) perf: Option<Perf>,
     pub(crate) players: Option<Players>,
     pub(crate) chat: Option<Chat>,
+    pub(crate) items: Option<Items>,
 }
 
 impl AppState {
@@ -64,6 +67,7 @@ impl AppState {
             perf: None,
             players: None,
             chat: None,
+            items: None,
         }
     }
 
@@ -90,6 +94,15 @@ impl AppState {
     pub fn with_players(self, players: Players) -> Self {
         Self {
             players: Some(players),
+            ..self
+        }
+    }
+
+    /// The same panel with the Items page.
+    #[must_use]
+    pub fn with_items(self, items: Items) -> Self {
+        Self {
+            items: Some(items),
             ..self
         }
     }
@@ -172,6 +185,7 @@ pub fn router(state: AppState) -> Router {
         .merge(players_routes())
         .merge(map_routes())
         .merge(chat_routes())
+        .merge(items_routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,

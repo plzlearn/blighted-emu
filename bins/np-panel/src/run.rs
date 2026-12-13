@@ -18,6 +18,7 @@ use crate::auth::{CredentialError, PanelUser, Role, check_password, check_userna
 use crate::chat::{Chat, ChatStore};
 use crate::config::{PanelConfig, PanelConfigError, PlayersConfig, load_panel_config};
 use crate::console::Console;
+use crate::items::Items;
 use crate::perf::Perf;
 use crate::players::Players;
 use crate::server::{AppState, router};
@@ -142,6 +143,12 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
                 ));
             }
             state = state.with_players(players);
+        }
+        if let Some(items) = &config.items {
+            match Items::start(items) {
+                Ok(items) => state = state.with_items(items),
+                Err(error) => tracing::warn!(%error, "the Items page is off"),
+            }
         }
         tokio::spawn(sweep_sessions(store));
         let listener = tokio::net::TcpListener::bind(config.listen)
