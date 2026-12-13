@@ -251,7 +251,7 @@ export function mountPlayers(root, user) {
 
     sections.push(chatSection(character));
     if (canModerate && account) {
-      sections.push(teleportSection(online), moderationSection(character, ban, muted));
+      sections.push(teleportSection(online), moderationSection(character, ban, muted, jailed));
     }
     if (canGive && account) sections.push(giveSection(online));
     if (account && canChangeRank(user.role, account.rank || "", "csr")) {
@@ -443,14 +443,15 @@ export function mountPlayers(root, user) {
     return box;
   }
 
-  function moderationSection(character, ban, muted) {
+  function moderationSection(character, ban, muted, jailed) {
     const muteLength = element("select", { "aria-label": "Mute length" }, ...MUTE_CHOICES.map((choice) => element("option", { value: String(choice.minutes) }, choice.label)));
+    const jailLength = element("select", { "aria-label": "Jail length" }, ...MUTE_CHOICES.map((choice) => element("option", { value: String(choice.minutes) }, choice.label)));
     const reason = element("input", { type: "text", placeholder: "Reason (for the audit log)", maxLength: 500, class: "grow" });
     const length = element("select", { "aria-label": "Ban length" }, ...BAN_CHOICES.map((choice) => element("option", { value: choice.id }, choice.label)));
     const box = element(
       "div",
       { class: "action-box" },
-      element("h3", {}, "Kick, ban and mute"),
+      element("h3", {}, "Kick, ban, mute and jail"),
       element("div", { class: "form-row" }, reason),
       element(
         "div",
@@ -521,6 +522,37 @@ export function mountPlayers(root, user) {
             )
           : null,
       ),
+      element(
+        "div",
+        { class: "form-row" },
+        jailLength,
+        element(
+          "button",
+          {
+            type: "button",
+            onclick: () => {
+              const choice = MUTE_CHOICES.find((candidate) => String(candidate.minutes) === jailLength.value);
+              if (confirm(`Jail ${character.name}'s account for ${choice.label}? Its players are moved to the jail at sea and kept there.`)) {
+                act("jail", { minutes: choice.minutes, reason: reason.value });
+              }
+            },
+          },
+          "Jail",
+        ),
+        jailed
+          ? element(
+              "button",
+              {
+                type: "button",
+                onclick: () => {
+                  if (confirm(`Lift the jail of ${character.name}'s account? The player stays at sea until teleported.`)) act("jail", { minutes: 0, reason: reason.value });
+                },
+              },
+              "Unjail",
+            )
+          : null,
+      ),
+      jailed ? element("p", { class: "muted small" }, "After an unjail, teleport the player to a town (the box above).") : null,
     );
     return box;
   }

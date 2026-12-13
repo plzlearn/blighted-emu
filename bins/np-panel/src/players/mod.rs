@@ -158,7 +158,7 @@ pub fn mute_until(minutes: u32, now_ms: u64) -> Result<Option<u64>, &'static str
         minutes if minutes <= MAX_MUTE_MINUTES => {
             Ok(Some(now_ms + u64::from(minutes) * MS_PER_MINUTE))
         }
-        _ => Err("a mute lasts 1 to 43200 minutes (30 days), or 0 to lift it"),
+        _ => Err("a mute or jail lasts 1 to 43200 minutes (30 days), or 0 to lift it"),
     }
 }
 
