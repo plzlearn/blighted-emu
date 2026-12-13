@@ -69,7 +69,9 @@ rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
    `create-user` CLI, audit. Tests.
 2. **Server console** (this session): state + control buttons, log list, live log follow
    with level filter, events list. Tests.
-3. Performance dashboard (ring buffers, per-sim and per-server charts).
+3. Performance dashboard (ring buffers, per-sim and per-server charts). Done: the panel scrapes the
+   `[[performance.targets]]` metrics pages itself (no NATS, no blighted-admin needed), joins CPU
+   and memory from the console, and keeps `history_minutes` in memory; `GET /api/perf?after=`.
 4. Players: list/search, roles, bans, teleport (places list, coordinates, pop-up map).
 5. Live map (tiles + players + places, reusing the same map widget as the teleport pop-up).
 6. Chat log.

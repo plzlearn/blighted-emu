@@ -7,5 +7,6 @@ pub mod assets;
 pub mod auth;
 pub mod config;
 pub mod console;
+pub mod perf;
 pub mod run;
 pub mod server;

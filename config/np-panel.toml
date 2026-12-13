@@ -34,3 +34,43 @@ global_database_password_env = "NW_SECRET_GLOBAL_DATABASE_PASSWORD"
 logs_dir = "local-data/logs/live"
 # How often, in milliseconds, the panel reads the state of the servers (250 or more).
 sample_interval_ms = 1000
+
+# The performance dashboard: tick times, players, bandwidth, CPU and memory, per server. The panel
+# reads every metrics page below each scrape_interval_ms and keeps history_minutes of samples
+# (in memory: a panel restart starts the charts empty). CPU and memory come from the console.
+# Leave this section out and the dashboard is off.
+[performance]
+# How often, in milliseconds, the metrics pages are read (500 or more).
+scrape_interval_ms = 2000
+# How many minutes of history the charts keep (1 to 1440).
+history_minutes = 60
+
+# The metrics page of each server, by its name in live-stack.sh. These are live-stack.sh's ports
+# for instance 1 (each later instance adds 100). A page that does not answer shows as down.
+[[performance.targets]]
+name = "edge"
+url = "http://127.0.0.1:9100/metrics"
+
+[[performance.targets]]
+name = "gateway"
+url = "http://127.0.0.1:9101/metrics"
+
+[[performance.targets]]
+name = "director"
+url = "http://127.0.0.1:9103/metrics"
+
+[[performance.targets]]
+name = "social"
+url = "http://127.0.0.1:9111/metrics"
+
+[[performance.targets]]
+name = "sim-tutorial"
+url = "http://127.0.0.1:9112/metrics"
+
+[[performance.targets]]
+name = "sim-1"
+url = "http://127.0.0.1:9102/metrics"
+
+[[performance.targets]]
+name = "sim-2"
+url = "http://127.0.0.1:9104/metrics"

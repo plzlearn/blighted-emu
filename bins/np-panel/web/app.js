@@ -2,12 +2,13 @@
 // The panel shell: who is logged in, the side bar, and one page at a time (by the URL hash).
 import { api, atLeast, element, toast } from "./api.js";
 import { mountConsole } from "./console.js";
+import { mountPerformance } from "./perf.js";
 import { mountUsers } from "./users.js";
 
 // The pages; `mount` returns a function that stops the page's timers and streams.
 const PAGES = [
   { id: "console", title: "Server console", mount: mountConsole },
-  { id: "performance", title: "Performance" },
+  { id: "performance", title: "Performance", mount: mountPerformance },
   { id: "map", title: "Live map" },
   { id: "items", title: "Items" },
   { id: "quests", title: "Quests" },

@@ -21,6 +21,8 @@ use crate::auth::store::Store;
 use crate::auth::{Lockout, PanelUser, Role, SESSION_IDLE_MS, session_token, token_hash};
 use crate::console::Console;
 use crate::console::api::console_routes;
+use crate::perf::Perf;
+use crate::perf::api::perf_routes;
 
 /// The header every write must carry (with the same-origin `Origin`): a form on another site
 /// cannot set it.
@@ -37,6 +39,7 @@ pub struct AppState {
     hosts: Arc<Vec<String>>,
     pub(crate) secure_cookie: bool,
     pub(crate) console: Option<Console>,
+    pub(crate) perf: Option<Perf>,
 }
 
 impl AppState {
@@ -49,6 +52,7 @@ impl AppState {
             hosts: Arc::new(hosts),
             secure_cookie: false,
             console: None,
+            perf: None,
         }
     }
 
@@ -57,6 +61,15 @@ impl AppState {
     pub fn with_console(self, console: Console) -> Self {
         Self {
             console: Some(console),
+            ..self
+        }
+    }
+
+    /// The same panel with the performance dashboard.
+    #[must_use]
+    pub fn with_perf(self, perf: Perf) -> Self {
+        Self {
+            perf: Some(perf),
             ..self
         }
     }
@@ -126,6 +139,7 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .merge(auth_routes())
         .merge(console_routes())
+        .merge(perf_routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
