@@ -6,13 +6,14 @@
 //! then `public`, so the panel still reads the game tables. Times are Unix milliseconds.
 
 use serde::Serialize;
-use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use crate::connect::{DatabaseConfig, connect_options};
 use crate::error::{DbError, is_unique_violation};
+use crate::panel_players::like_pattern;
 
 /// The schema of the panel tables.
 pub const PANEL_SCHEMA: &str = "np_panel";
@@ -375,6 +376,98 @@ type AuditRecord = (
     String,
 );
 
+/// What an audit search asks for; every filter is optional.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PanelAuditFilter {
+    /// Part of the user name, any case.
+    pub username: Option<String>,
+    /// This action exactly.
+    pub action: Option<String>,
+    /// Part of the target or the values, any case.
+    pub text: Option<String>,
+    /// Results that start with this (`done`, `refused`, `failed`).
+    pub result: Option<String>,
+    /// Only rows older than this id (the next page).
+    pub before: Option<i64>,
+    /// Most rows.
+    pub limit: i64,
+}
+
+/// The audit rows `filter` asks for, newest first.
+///
+/// # Errors
+///
+/// [`DbError::Database`] when the query fails.
+pub async fn panel_audit_find(
+    pool: &PgPool,
+    filter: &PanelAuditFilter,
+) -> Result<Vec<PanelAuditRow>, DbError> {
+    let mut query: QueryBuilder<Postgres> = QueryBuilder::new(
+        "SELECT id, at_ms, user_id, username, action, target, detail, result FROM panel_audit \
+         WHERE TRUE",
+    );
+    if let Some(username) = &filter.username {
+        query
+            .push(" AND username ILIKE ")
+            .push_bind(like_pattern(username));
+    }
+    if let Some(action) = &filter.action {
+        query.push(" AND action = ").push_bind(action);
+    }
+    if let Some(text) = &filter.text {
+        let pattern = like_pattern(text);
+        query
+            .push(" AND (target ILIKE ")
+            .push_bind(pattern.clone())
+            .push(" OR detail::text ILIKE ")
+            .push_bind(pattern)
+            .push(")");
+    }
+    if let Some(result) = &filter.result {
+        query
+            .push(" AND result LIKE ")
+            .push_bind(format!("{}%", result.replace(['%', '_', '\\'], "")));
+    }
+    if let Some(before) = filter.before {
+        query.push(" AND id < ").push_bind(before);
+    }
+    query
+        .push(" ORDER BY id DESC LIMIT ")
+        .push_bind(filter.limit);
+    let rows: Vec<AuditRecord> = query.build_query_as().fetch_all(pool).await?;
+    Ok(rows.into_iter().map(audit_row).collect())
+}
+
+/// The actions in the audit log, in name order.
+///
+/// # Errors
+///
+/// [`DbError::Database`] when the query fails.
+pub async fn panel_audit_actions(pool: &PgPool) -> Result<Vec<String>, DbError> {
+    let rows: Vec<(String,)> =
+        sqlx::query_as("SELECT DISTINCT action FROM panel_audit ORDER BY action")
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().map(|(action,)| action).collect())
+}
+
+fn audit_row(
+    (id, at_ms, user, username, action, target, detail, result): AuditRecord,
+) -> PanelAuditRow {
+    PanelAuditRow {
+        id,
+        at_ms,
+        entry: PanelAuditEntry {
+            user,
+            username,
+            action,
+            target,
+            detail,
+            result,
+        },
+    }
+}
+
 /// The newest `limit` panel audit rows, newest first.
 pub async fn panel_audit_rows(pool: &PgPool, limit: i64) -> Result<Vec<PanelAuditRow>, DbError> {
     let rows: Vec<AuditRecord> = sqlx::query_as(
@@ -514,6 +607,29 @@ mod infra_tests {
             let rows = panel_audit_rows(pool, 10).await.expect("rows");
             let actions: Vec<&str> = rows.iter().map(|row| row.entry.action.as_str()).collect();
             assert_eq!(actions, ["server_restart", "login"]);
+            let filter =
+                |action: Option<&str>, text: Option<&str>, before: Option<i64>| PanelAuditFilter {
+                    action: action.map(str::to_owned),
+                    text: text.map(str::to_owned),
+                    before,
+                    limit: 10,
+                    ..PanelAuditFilter::default()
+                };
+            let found = panel_audit_find(pool, &filter(Some("login"), None, None))
+                .await
+                .expect("find");
+            assert_eq!(found.len(), 1);
+            let none = panel_audit_find(pool, &filter(None, Some("nobody"), None))
+                .await
+                .expect("find");
+            assert!(none.is_empty());
+            let older = panel_audit_find(pool, &filter(None, Some("EVERY"), Some(rows[0].id)))
+                .await
+                .expect("find");
+            assert_eq!(older.len(), 1);
+            assert_eq!(older[0].entry.action, "login");
+            let actions = panel_audit_actions(pool).await.expect("actions");
+            assert_eq!(actions, ["login", "server_restart"]);
         })
         .await;
     }

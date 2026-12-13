@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use nw_db::{
-    DbError, NewPanelUser, PanelAuditEntry, PanelAuditRow, PanelUserChange, PanelUserRow, PgPool,
+    DbError, NewPanelUser, PanelAuditEntry, PanelAuditFilter, PanelAuditRow, PanelUserChange,
+    PanelUserRow, PgPool,
 };
 use uuid::Uuid;
 
@@ -319,6 +320,62 @@ impl Store {
                 .take(usize::try_from(limit).unwrap_or(0))
                 .cloned()
                 .collect()),
+        }
+    }
+
+    /// The audit rows `filter` asks for, newest first.
+    pub async fn audit_find(
+        &self,
+        filter: &PanelAuditFilter,
+    ) -> Result<Vec<PanelAuditRow>, StoreError> {
+        match self {
+            Self::Db(pool) => Ok(nw_db::panel_audit_find(pool, filter).await?),
+            Self::Memory(memory) => {
+                let holds = |field: &str, part: &Option<String>| {
+                    part.as_ref()
+                        .is_none_or(|part| field.to_lowercase().contains(&part.to_lowercase()))
+                };
+                Ok(Self::mem(memory)
+                    .audit
+                    .iter()
+                    .rev()
+                    .filter(|row| holds(&row.entry.username, &filter.username))
+                    .filter(|row| {
+                        filter
+                            .action
+                            .as_ref()
+                            .is_none_or(|action| *action == row.entry.action)
+                    })
+                    .filter(|row| {
+                        holds(&row.entry.target, &filter.text)
+                            || holds(&row.entry.detail.to_string(), &filter.text)
+                    })
+                    .filter(|row| {
+                        filter
+                            .result
+                            .as_ref()
+                            .is_none_or(|result| row.entry.result.starts_with(result.as_str()))
+                    })
+                    .filter(|row| filter.before.is_none_or(|before| row.id < before))
+                    .take(usize::try_from(filter.limit).unwrap_or(0))
+                    .cloned()
+                    .collect())
+            }
+        }
+    }
+
+    /// The actions in the audit log, in name order.
+    pub async fn audit_actions(&self) -> Result<Vec<String>, StoreError> {
+        match self {
+            Self::Db(pool) => Ok(nw_db::panel_audit_actions(pool).await?),
+            Self::Memory(memory) => {
+                let actions: std::collections::BTreeSet<String> = Self::mem(memory)
+                    .audit
+                    .iter()
+                    .map(|row| row.entry.action.clone())
+                    .collect();
+                Ok(actions.into_iter().collect())
+            }
         }
     }
 }

@@ -152,11 +152,12 @@ pub use mounts::{DYE_LEN, SavedMount, SavedMounts};
 pub use music::SavedMusic;
 pub use notifications::SavedNotifications;
 pub use panel::{
-    NewPanelUser, PANEL_MIGRATOR, PANEL_SCHEMA, PanelAuditEntry, PanelAuditRow, PanelUserChange,
-    PanelUserRow, connect_panel, delete_expired_panel_sessions, delete_panel_session,
-    delete_panel_sessions_of, insert_panel_audit, insert_panel_session, insert_panel_user,
-    panel_audit_rows, panel_login, panel_session_user, panel_user, panel_user_count, panel_users,
-    set_panel_login_time, update_panel_user,
+    NewPanelUser, PANEL_MIGRATOR, PANEL_SCHEMA, PanelAuditEntry, PanelAuditFilter, PanelAuditRow,
+    PanelUserChange, PanelUserRow, connect_panel, delete_expired_panel_sessions,
+    delete_panel_session, delete_panel_sessions_of, insert_panel_audit, insert_panel_session,
+    insert_panel_user, panel_audit_actions, panel_audit_find, panel_audit_rows, panel_login,
+    panel_session_user, panel_user, panel_user_count, panel_users, set_panel_login_time,
+    update_panel_user,
 };
 pub use panel_chat::{
     ChatFilter, ChatLineRow, NewChatLine, delete_panel_chat_before, insert_panel_chat,

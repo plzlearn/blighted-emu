@@ -41,6 +41,8 @@ pub fn asset(name: &str) -> Option<Asset> {
         "items-model.js" => (JS, include_str!("../web/items-model.js")),
         "quests.js" => (JS, include_str!("../web/quests.js")),
         "quests-model.js" => (JS, include_str!("../web/quests-model.js")),
+        "audit.js" => (JS, include_str!("../web/audit.js")),
+        "audit-model.js" => (JS, include_str!("../web/audit-model.js")),
         _ => return None,
     };
     Some(Asset { content_type, body })
@@ -70,6 +72,8 @@ mod tests {
             ("items-model.js", JS),
             ("quests.js", JS),
             ("quests-model.js", JS),
+            ("audit.js", JS),
+            ("audit-model.js", JS),
         ] {
             assert_eq!(
                 asset(name).map(|asset| asset.content_type),
