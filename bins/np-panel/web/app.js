@@ -5,6 +5,7 @@ import { mountConsole } from "./console.js";
 import { mountChat } from "./chat.js";
 import { mountItems } from "./items.js";
 import { mountMap } from "./map.js";
+import { mountQuests } from "./quests.js";
 import { mountPerformance } from "./perf.js";
 import { mountPlayers } from "./players.js";
 import { mountUsers } from "./users.js";
@@ -15,7 +16,7 @@ const PAGES = [
   { id: "performance", title: "Performance", mount: mountPerformance },
   { id: "map", title: "Live map", mount: mountMap },
   { id: "items", title: "Items", mount: mountItems },
-  { id: "quests", title: "Quests" },
+  { id: "quests", title: "Quests", mount: mountQuests },
   { id: "chat", title: "World chat", mount: mountChat },
   { id: "players", title: "Players", mount: mountPlayers },
   { id: "users", title: "Panel users", mount: mountUsers, role: "admin" },

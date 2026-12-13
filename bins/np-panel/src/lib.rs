@@ -11,5 +11,6 @@ pub mod console;
 pub mod items;
 pub mod perf;
 pub mod players;
+pub mod quests;
 pub mod run;
 pub mod server;

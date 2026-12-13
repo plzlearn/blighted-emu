@@ -17,6 +17,8 @@
 //! - `POST /api/players/{character}/teleport` `{x, y, z?, place?}`: the player must be online;
 //!   without `z`, the terrain height there.
 //! - `POST /api/players/{character}/give` `{item, quantity}`: admins; the player must be online.
+//! - `POST /api/players/{character}/quest` `{action, objective}`: start or reset (moderators) or
+//!   finish (admins, with its rewards) a quest; the player must be online.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -35,6 +37,7 @@ use crate::players::{
     Places, PlayerSummary, Players, SEARCH_LIMIT, ban_until, mute_until, point_of, reply_answer,
     role_for_rank, summaries,
 };
+use crate::quests::api::quests_of;
 use crate::server::{AppState, audit_entry, need};
 
 /// The players list and search.
@@ -53,6 +56,8 @@ pub const UNBAN_ROUTE: &str = "/api/players/{character}/unban";
 pub const RANK_ROUTE: &str = "/api/players/{character}/rank";
 /// Chat mute.
 pub const MUTE_ROUTE: &str = "/api/players/{character}/mute";
+/// Start, reset or finish a quest.
+pub const QUEST_ROUTE: &str = "/api/players/{character}/quest";
 /// Give an item.
 pub const GIVE_ROUTE: &str = "/api/players/{character}/give";
 /// Most of one item given at once.
@@ -81,6 +86,7 @@ pub fn players_routes() -> Router<AppState> {
         .route(RANK_ROUTE, post(rank))
         .route(TELEPORT_ROUTE, post(teleport))
         .route(GIVE_ROUTE, post(give))
+        .route(QUEST_ROUTE, post(quest))
 }
 
 fn players_of(state: &AppState) -> Result<Players, Answer> {
@@ -701,6 +707,67 @@ async fn give(
         &players,
         &user,
         "give_item",
+        &target,
+        detail,
+        &result,
+    )
+    .await;
+    result_answer(status, result, json!({}))
+}
+
+#[derive(Debug, Deserialize)]
+struct QuestRequest {
+    action: String,
+    objective: String,
+}
+
+async fn quest(
+    State(state): State<AppState>,
+    Extension(user): Extension<PanelUser>,
+    Path(character): Path<Uuid>,
+    Json(request): Json<QuestRequest>,
+) -> Response {
+    // Finishing hands out the quest's rewards: admins only.
+    let role = match request.action.as_str() {
+        "start" | "reset" => Role::Moderator,
+        "finish" => Role::Admin,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                "the action is start, reset or finish",
+            )
+                .into_response();
+        }
+    };
+    let (players, row, _) = match start_change(&state, &user, role, character).await {
+        Ok(found) => found,
+        Err(answer) => return answer.into_response(),
+    };
+    if let Ok(quests) = quests_of(&state)
+        && quests.summary(&request.objective).is_none()
+    {
+        return (StatusCode::BAD_REQUEST, "no such quest").into_response();
+    }
+    let Some(online) = players.online_named(&row.name) else {
+        return (StatusCode::CONFLICT, "the player is not online").into_response();
+    };
+    let entity = online.entity;
+    let objective = request.objective.clone();
+    let action = match request.action.as_str() {
+        "start" => AdminAction::StartQuest { entity, objective },
+        "reset" => AdminAction::ResetQuest { entity, objective },
+        _ => AdminAction::FinishQuest { entity, objective },
+    };
+    let target = target_of(&row);
+    let detail = json!({ "entity": entity, "sim": online.sim, "objective": request.objective });
+    let reply = players.send_to_owner(entity, action).await;
+    let (status, result) = reply_answer(&reply);
+    let audit_action = format!("quest_{}", request.action);
+    record(
+        &state,
+        &players,
+        &user,
+        &audit_action,
         &target,
         detail,
         &result,

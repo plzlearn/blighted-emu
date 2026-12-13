@@ -32,6 +32,7 @@ use crate::perf::api::perf_routes;
 use crate::players::Players;
 use crate::players::api::players_routes;
 use crate::players::map::map_routes;
+use crate::quests::api::quest_routes;
 
 /// The header every write must carry (with the same-origin `Origin`): a form on another site
 /// cannot set it.
@@ -186,6 +187,7 @@ pub fn router(state: AppState) -> Router {
         .merge(map_routes())
         .merge(chat_routes())
         .merge(items_routes())
+        .merge(quest_routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
