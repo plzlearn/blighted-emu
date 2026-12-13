@@ -3,6 +3,7 @@
 import { api, atLeast, element, toast } from "./api.js";
 import { mountConsole } from "./console.js";
 import { mountPerformance } from "./perf.js";
+import { mountPlayers } from "./players.js";
 import { mountUsers } from "./users.js";
 
 // The pages; `mount` returns a function that stops the page's timers and streams.
@@ -13,7 +14,7 @@ const PAGES = [
   { id: "items", title: "Items" },
   { id: "quests", title: "Quests" },
   { id: "chat", title: "World chat" },
-  { id: "players", title: "Players" },
+  { id: "players", title: "Players", mount: mountPlayers },
   { id: "users", title: "Panel users", mount: mountUsers, role: "admin" },
 ];
 

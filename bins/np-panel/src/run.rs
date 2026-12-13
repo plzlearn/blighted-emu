@@ -15,9 +15,10 @@ use uuid::Uuid;
 
 use crate::auth::store::{Store, StoreError};
 use crate::auth::{CredentialError, PanelUser, Role, check_password, check_username};
-use crate::config::{PanelConfig, PanelConfigError, load_panel_config};
+use crate::config::{PanelConfig, PanelConfigError, PlayersConfig, load_panel_config};
 use crate::console::Console;
 use crate::perf::Perf;
+use crate::players::Players;
 use crate::server::{AppState, router};
 
 /// Password hashes at a time.
@@ -35,11 +36,14 @@ pub enum RunError {
     #[error(transparent)]
     Logging(#[from] LoggingError),
     /// The variable with the database password is not set.
-    #[error("the variable {0} with the global database password is not set")]
+    #[error("the variable {0} with a database password is not set")]
     MissingSecret(String),
     /// The database cannot be reached or migrated.
     #[error("global database: {0}")]
     Database(#[source] nw_db::DbError),
+    /// A database of the Players page cannot be opened.
+    #[error("players database: {0}")]
+    PlayersDatabase(#[source] sqlx::Error),
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -61,6 +65,29 @@ async fn open_store(config: &PanelConfig) -> Result<Store, RunError> {
         .await
         .map_err(RunError::Database)?;
     Ok(Store::Db(pool))
+}
+
+/// The Players page of `players`: the global and world databases, the bus reader and the places.
+async fn open_players(
+    config: &PanelConfig,
+    players: &PlayersConfig,
+    closing: watch::Receiver<bool>,
+) -> Result<Players, RunError> {
+    let secret =
+        |name: &String| std::env::var(name).map_err(|_| RunError::MissingSecret(name.clone()));
+    let global = nw_db::connect(
+        &config.global_database,
+        &secret(&config.global_database_password_env)?,
+    )
+    .await
+    .map_err(RunError::PlayersDatabase)?;
+    let world = nw_db::connect(
+        &players.world_database,
+        &secret(&players.world_database_password_env)?,
+    )
+    .await
+    .map_err(RunError::PlayersDatabase)?;
+    Ok(Players::start(players, global, world, closing))
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, RunError> {
@@ -100,6 +127,10 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
         if let Some(performance) = &config.performance {
             let perf = Perf::start(performance, state.console.clone(), closing.clone());
             state = state.with_perf(perf);
+        }
+        if let Some(players) = &config.players {
+            let players = open_players(&config, players, closing.clone()).await?;
+            state = state.with_players(players);
         }
         tokio::spawn(sweep_sessions(store));
         let listener = tokio::net::TcpListener::bind(config.listen)

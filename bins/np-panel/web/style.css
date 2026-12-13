@@ -326,3 +326,37 @@ canvas.chart { display: block; }
 @media (max-width: 1100px) { .grid-2.even { grid-template-columns: 1fr; } }
 td.num { white-space: nowrap; }
 td:first-child { white-space: nowrap; }
+
+/* Players */
+
+.grow { flex: 1; min-width: 12rem; }
+.badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0 0.45em;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-size: 0.75em;
+  color: var(--text-dim);
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.badge.gold { border-color: var(--gold-dim); color: var(--gold); }
+.badge.ok { border-color: #3f5f33; color: var(--ok); }
+.badge.danger { border-color: #7a3229; color: #f0a196; }
+table.clickable tbody tr { cursor: pointer; }
+table.clickable tbody tr:hover { background: #221d16; }
+table.clickable tbody tr.selected { background: #2a2419; }
+table.clickable tbody tr:focus-visible { outline: 1px solid var(--gold-dim); }
+.player-detail .card-head { flex-wrap: wrap; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0.25rem 0 0.75rem; }
+.facts dt { color: var(--text-dim); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts code { font-family: var(--mono); font-size: 0.85em; color: var(--text-dim); }
+ul.plain { list-style: none; padding: 0; margin: 0.25rem 0 0.75rem; }
+ul.plain li { padding: 0.15rem 0; }
+.action-box { border-top: 1px solid var(--line); padding-top: 0.6rem; margin-top: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.action-box h3 { margin: 0; }
+.action-box .form-row input[type="number"] { width: 7.5rem; }
+select.places { width: 100%; background: var(--bg-sunk); }
+.small { font-size: 0.82em; margin: 0; }

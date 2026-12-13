@@ -23,6 +23,8 @@ use crate::console::Console;
 use crate::console::api::console_routes;
 use crate::perf::Perf;
 use crate::perf::api::perf_routes;
+use crate::players::Players;
+use crate::players::api::players_routes;
 
 /// The header every write must carry (with the same-origin `Origin`): a form on another site
 /// cannot set it.
@@ -40,6 +42,7 @@ pub struct AppState {
     pub(crate) secure_cookie: bool,
     pub(crate) console: Option<Console>,
     pub(crate) perf: Option<Perf>,
+    pub(crate) players: Option<Players>,
 }
 
 impl AppState {
@@ -53,6 +56,7 @@ impl AppState {
             secure_cookie: false,
             console: None,
             perf: None,
+            players: None,
         }
     }
 
@@ -70,6 +74,15 @@ impl AppState {
     pub fn with_perf(self, perf: Perf) -> Self {
         Self {
             perf: Some(perf),
+            ..self
+        }
+    }
+
+    /// The same panel with the Players page.
+    #[must_use]
+    pub fn with_players(self, players: Players) -> Self {
+        Self {
+            players: Some(players),
             ..self
         }
     }
@@ -140,6 +153,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth_routes())
         .merge(console_routes())
         .merge(perf_routes())
+        .merge(players_routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,

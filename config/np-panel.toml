@@ -74,3 +74,25 @@ url = "http://127.0.0.1:9102/metrics"
 [[performance.targets]]
 name = "sim-2"
 url = "http://127.0.0.1:9104/metrics"
+
+# The Players page: find players, change their admin rank, kick, ban and teleport them. It reads
+# who is online from the world's NATS bus (the sims' heartbeats and snapshots), accounts from the
+# global database above, characters from the world database, and the teleport places (towns,
+# shrines, outposts) from the content of the game build. Kicks and teleports go to the sims as
+# admin commands. Leave this section out and the page is off.
+[players]
+# The bus and world of config/sim.toml.
+nats_url = "nats://127.0.0.1:4222"
+world_id = "8d0f4c2e-0000-4000-8000-000000000001"
+# The world database of config/sim.toml; the password comes from world_database_password_env.
+world_database = { url = "postgres://nw@127.0.0.1:5432/nw_world_1", max_connections = 4 }
+world_database_password_env = "NW_SECRET_WORLD_1_DATABASE_PASSWORD"
+# Characters whose names start with one of these are test bots (live.bot_character_prefix and
+# live.other_bot_prefixes of config/blighted-admin.toml).
+bot_prefixes = ["Adminbot", "Swarm", "Mobsb"]
+# A sim silent for heartbeat_interval_ms x heartbeat_misses has stopped (as the world director).
+heartbeat_interval_ms = 1000
+heartbeat_misses = 3
+# The game build and level of the teleport places (as config/blighted-admin.toml).
+client_build_config = "config/client-build.toml"
+level = "newworld_vitaeeterna"

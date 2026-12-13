@@ -72,7 +72,11 @@ rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
 3. Performance dashboard (ring buffers, per-sim and per-server charts). Done: the panel scrapes the
    `[[performance.targets]]` metrics pages itself (no NATS, no blighted-admin needed), joins CPU
    and memory from the console, and keeps `history_minutes` in memory; `GET /api/perf?after=`.
-4. Players: list/search, roles, bans, teleport (places list, coordinates, pop-up map).
+4. Players: list/search, roles, bans, teleport (places list, coordinates, pop-up map). Done except
+   the pop-up map (it comes with the live map): search over both databases, online players from
+   the bus (joined by name), game rank (admin; head admin owner), kick, ban/unban (moderator),
+   teleport to a place or coordinates (moderator), each written to `panel_audit` and `admin_audit`.
+   There is no `value_ban`: bans are `account.banned` / `banned_until`.
 5. Live map (tiles + players + places, reusing the same map widget as the teleport pop-up).
 6. Chat log.
 7. Item catalog: `item-icons` tool, catalog API with search/filters, item cards; then the
