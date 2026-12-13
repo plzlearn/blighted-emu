@@ -33,7 +33,7 @@ test("merge appends only newer points and drops what is older than the history",
   assert.deepEqual(store.order, ["edge"]);
 });
 
-test("a server keeps its colour by its place in the stack", () => {
+test("a server keeps its color by its place in the stack", () => {
   const colors = colorsOf(["edge", "director", "social", "sim-tutorial", "sim-1", "sim-2", "gateway", "x", "y"]);
   assert.equal(colors.get("edge"), SERIES_COLORS[0]);
   assert.equal(colors.get("sim-1"), SERIES_COLORS[4]);

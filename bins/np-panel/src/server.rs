@@ -18,13 +18,16 @@ use nw_login::password::PasswordHasher;
 use crate::assets::asset;
 use crate::auth::api::{auth_routes, login_routes};
 use crate::auth::store::Store;
-use crate::auth::{Lockout, PanelUser, Role, SESSION_IDLE_MS, session_token, token_hash};
+use crate::auth::{
+    Lockout, PanelUser, Role, SESSION_IDLE_MS, session_cookie, session_token, token_hash,
+};
 use crate::console::Console;
 use crate::console::api::console_routes;
 use crate::perf::Perf;
 use crate::perf::api::perf_routes;
 use crate::players::Players;
 use crate::players::api::players_routes;
+use crate::players::map::map_routes;
 
 /// The header every write must carry (with the same-origin `Origin`): a form on another site
 /// cannot set it.
@@ -154,6 +157,7 @@ pub fn router(state: AppState) -> Router {
         .merge(console_routes())
         .merge(perf_routes())
         .merge(players_routes())
+        .merge(map_routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
@@ -250,7 +254,16 @@ async fn require_session(
     match found {
         Ok(Some(user)) => {
             request.extensions_mut().insert(user);
-            next.run(request).await
+            let mut response = next.run(request).await;
+            // The cookie lives as long as the session: each use renews both. A route that sets
+            // its own cookie (logout, a password change) keeps it.
+            if !response.headers().contains_key(header::SET_COOKIE)
+                && let Ok(cookie) =
+                    header::HeaderValue::from_str(&session_cookie(&token, state.secure_cookie))
+            {
+                response.headers_mut().insert(header::SET_COOKIE, cookie);
+            }
+            response
         }
         Ok(None) => (StatusCode::UNAUTHORIZED, NO_SESSION).into_response(),
         Err(error) => {
@@ -422,5 +435,19 @@ pub(crate) mod tests {
         let (missing, _, _) =
             send(&state, request(Method::GET, "/assets/nope.js", None, None)).await;
         assert_eq!(missing, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn each_request_with_a_session_renews_its_cookie() {
+        let state = state();
+        add_user(&state, "viewer", Role::Viewer).await;
+        let token = log_in(&state, "viewer").await;
+        let (status, renewed, _) = send(
+            &state,
+            request(Method::GET, "/api/auth/me", None, Some(&token)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(renewed.as_deref(), Some(token.as_str()));
     }
 }

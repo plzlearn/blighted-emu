@@ -15,7 +15,7 @@ Status: proposal, 2026-12-12. A new admin panel, separate from `bins/blighted-ad
 - Front end: plain HTML + ES modules + one CSS file in `bins/np-panel/web/`, built into the
   program with `include_str!` (blighted-admin's way: no build step, no npm). One page shell with
   a side bar: Console, Performance, Map, Items, Quests, Chat, Players, Panel users.
-  A dark New World look (parchment/gold accents, rarity colours).
+  A dark New World look (parchment/gold accents, rarity colors).
 - Tests: Rust unit tests per module, route tests with `tower::ServiceExt::oneshot` and an
   in-memory store; JS models as `*.test.mjs` run by `node --test`; DB code behind the
   `infra` feature like `nw-db`.
@@ -56,7 +56,7 @@ rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
 | 1 Console | `logs` tail + follow (server-sent events) over `local-data/logs/live/*.log`; `control` state; events = sim up/down from heartbeats, control log lines | start / stop / restart / restart one server / restart-world through the control FIFO |
 | 2 Performance | `live` state: heartbeats (players per sim), Prometheus scrape of sim, gateway and director metrics (tick times, bandwidth, connections), `control` view (`/proc` CPU %, RSS, uptime per process). The panel keeps a 1 h ring buffer per series for charts | none |
 | 3 Live map | map tiles from `content-tool map-tiles` (`<content>/map/`), player positions from sim snapshots (`SnapPlayer` x/y), places overlay | click a player: teleport, kick |
-| 4 Item catalog | `nw-content` bundle (master items, weapons, armour, consumables, perks) with English names; icons as PNG from a new `content-tool item-icons` (decodes the DDS icons out of the paks with `nw_formats::dds`, like `map-tiles`) into `<content>/icons/` | builder: a form that writes a design record through `nw-design` (the studio's design files) and Apply; give-item to a player via `gm::Commands` |
+| 4 Item catalog | `nw-content` bundle (master items, weapons, armor, consumables, perks) with English names; icons as PNG from a new `content-tool item-icons` (decodes the DDS icons out of the paks with `nw_formats::dds`, like `map-tiles`) into `<content>/icons/` | builder: a form that writes a design record through `nw-design` (the studio's design files) and Apply; give-item to a player via `gm::Commands` |
 | 5 Quest catalog | `nw-content` objectives/quest tables + `studio::quests` | start a quest for a player (GM command) |
 | 6 Chat log | `chat` module (bus, public channels), with search and filter by channel and player | none at first |
 | 7 Players | global DB (accounts, logins, `admin_rank`, `value_ban`), live state (who is online, on which sim) | rank: `nw_db::set_admin_rank`; ban: `value_ban` row + kick via edge/sims (blighted-admin's `ban`/`kick_account` path); teleport: `AdminAction::Teleport` to the sim that owns the player (live state), target from places, typed coordinates, or a click on the pop-up map |
@@ -77,7 +77,9 @@ rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
    the bus (joined by name), game rank (admin; head admin owner), kick, ban/unban (moderator),
    teleport to a place or coordinates (moderator), each written to `panel_audit` and `admin_audit`.
    There is no `value_ban`: bans are `account.banned` / `banned_until`.
-5. Live map (tiles + players + places, reusing the same map widget as the teleport pop-up).
+5. Live map (tiles + players + places, reusing the same map widget as the teleport pop-up). Built: `/api/map/{index,tiles,live,ground}`
+   on the Players live state; a canvas map widget (`web/map-view.js`) shared with the Players
+   teleport pop-up; a click without z teleports to the terrain height (`WorldFile::height_at`).
 6. Chat log.
 7. Item catalog: `item-icons` tool, catalog API with search/filters, item cards; then the
    builder.

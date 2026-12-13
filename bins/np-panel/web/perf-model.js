@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The performance page's data: merging samples, picking colours, summing tiles, and the number
+// The performance page's data: merging samples, picking colors, summing tiles, and the number
 // formats and axis steps of the charts. No DOM here, so node --test can check it.
 
-// Series colours, in this fixed order (a validated categorical palette, stepped for a dark
-// surface). A server keeps its colour on every chart: the colour follows the server, by its place
+// Series colors, in this fixed order (a validated categorical palette, stepped for a dark
+// surface). A server keeps its color on every chart: the color follows the server, by its place
 // in the stack, not its place in one chart.
 export const SERIES_COLORS = [
   "#338ced", // blue
@@ -15,7 +15,7 @@ export const SERIES_COLORS = [
   "#9887ef", // violet
   "#eb6263", // red
 ];
-// Colour for any server past the eighth.
+// Color for any server past the eighth.
 export const OTHER_COLOR = "#8a8170";
 
 export const RANGES = [
@@ -71,7 +71,7 @@ export function lastTime(store) {
   return last;
 }
 
-// The colour of each server, by its place in `order`.
+// The color of each server, by its place in `order`.
 export function colorsOf(order) {
   return new Map(order.map((name, index) => [name, SERIES_COLORS[index] ?? OTHER_COLOR]));
 }

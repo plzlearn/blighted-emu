@@ -73,12 +73,18 @@ export function placeKey(place) {
   return `${place.kind}:${place.name}:${Math.round(place.x)}:${Math.round(place.y)}`;
 }
 
-// Coordinates typed in the teleport form; null when one is not a number.
+// Coordinates typed in the teleport form; null when x or y is not a number. An empty z is left
+// out: the server takes the terrain height there.
 export function typedPoint(x, y, z) {
-  const values = [x, y, z].map((value) => (typeof value === "string" ? value.trim() : value));
-  if (values.some((value) => value === "" || value === null || value === undefined)) return null;
-  const numbers = values.map(Number);
-  return numbers.every(Number.isFinite) ? { x: numbers[0], y: numbers[1], z: numbers[2] } : null;
+  const clean = (value) => (typeof value === "string" ? value.trim() : value);
+  const empty = (value) => value === "" || value === null || value === undefined;
+  const [cx, cy, cz] = [x, y, z].map(clean);
+  if (empty(cx) || empty(cy)) return null;
+  const numbers = [cx, cy].map(Number);
+  if (!numbers.every(Number.isFinite)) return null;
+  if (empty(cz)) return { x: numbers[0], y: numbers[1] };
+  const height = Number(cz);
+  return Number.isFinite(height) ? { x: numbers[0], y: numbers[1], z: height } : null;
 }
 
 export function formatPoint(point) {

@@ -46,6 +46,8 @@ test("places group by kind in a fixed order and filter by name or region", () =>
 test("typed coordinates must all be numbers", () => {
   assert.deepEqual(typedPoint("1", " 2.5 ", "-3"), { x: 1, y: 2.5, z: -3 });
   assert.equal(typedPoint("1", "", "3"), null);
+  assert.deepEqual(typedPoint("1", "2", " "), { x: 1, y: 2 });
+  assert.equal(typedPoint("1", "2", "z"), null);
   assert.equal(typedPoint("1", "x", "3"), null);
   assert.equal(formatPoint([1.4, 2.6, 3]), "1, 3, 3");
 });
