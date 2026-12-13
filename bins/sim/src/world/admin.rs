@@ -139,6 +139,7 @@ impl SimWorld {
             AdminAction::SetAzoth { entity, azoth } => self.set_azoth(*entity, *azoth),
             AdminAction::GiveMarks { entity, amount } => self.give_marks(*entity, *amount),
             AdminAction::WarnCharacter { character, text } => self.warn_character(*character, text),
+            AdminAction::Announce { text } => self.announce(text),
             AdminAction::SetHolds { account, holds } => self.set_holds(*account, *holds),
             AdminAction::TakeGoods {
                 character,

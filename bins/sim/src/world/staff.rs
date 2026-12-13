@@ -35,6 +35,8 @@ pub(super) const JAIL_Y_M: f32 = 640.0;
 pub(super) const JAIL_RADIUS_M: f32 = 50.0;
 /// The start of the system chat line of a staff warning.
 pub(super) const WARNING_PREFIX: &str = "A staff member warns you: ";
+/// The start of the system chat line of a server announcement (ProjectNP).
+pub(super) const ANNOUNCEMENT_PREFIX: &str = "Server announcement: ";
 /// Milliseconds per minute, for the minutes a mute has left.
 const MS_PER_MINUTE: u64 = 60_000;
 
@@ -54,6 +56,23 @@ impl SimWorld {
             return AdminReply::NotMine;
         };
         self.answer_gm_chat(&connection, vec![format!("{WARNING_PREFIX}{text}")]);
+        AdminReply::Done
+    }
+
+    /// Sends the server announcement `text` to every player on this sim as a system chat line.
+    pub(super) fn announce(&mut self, text: &str) -> AdminReply {
+        let connections: Vec<_> = self
+            .world
+            .query::<&Player>()
+            .iter(&self.world)
+            .map(|player| player.connection.clone())
+            .collect();
+        if connections.is_empty() {
+            return AdminReply::NotMine;
+        }
+        for connection in &connections {
+            self.answer_gm_chat(connection, vec![format!("{ANNOUNCEMENT_PREFIX}{text}")]);
+        }
         AdminReply::Done
     }
 
@@ -240,6 +259,26 @@ mod tests {
             text: "no spam".to_owned(),
         });
         assert_eq!(world.admin(&elsewhere, NOW), AdminReply::NotMine);
+    }
+
+    #[test]
+    fn an_announcement_reaches_every_player() {
+        let (mut world, _) = admitted(&[PLAYER, OTHER]);
+        let announce = command(AdminAction::Announce {
+            text: "The world restarts in 5 minutes.".to_owned(),
+        });
+        for number in [PLAYER, OTHER] {
+            // `answers` takes every queued message, so each player is checked on its own send.
+            assert_eq!(world.admin(&announce, NOW), AdminReply::Done);
+            let lines = answers(&mut world, number);
+            assert_eq!(lines.len(), 1);
+            assert_eq!(
+                lines[0].body,
+                format!("{ANNOUNCEMENT_PREFIX}The world restarts in 5 minutes.")
+            );
+        }
+        let (mut empty, _) = admitted(&[]);
+        assert_eq!(empty.admin(&announce, NOW), AdminReply::NotMine);
     }
 
     #[test]

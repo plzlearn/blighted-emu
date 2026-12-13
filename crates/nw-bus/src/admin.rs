@@ -194,6 +194,12 @@ pub enum AdminAction {
         /// The warning.
         text: String,
     },
+    /// ProjectNP: sends a server announcement to every player on the sim as a system chat line:
+    /// [`AdminReply::Done`] when the sim had a player to tell, [`AdminReply::NotMine`] when not.
+    Announce {
+        /// The announcement.
+        text: String,
+    },
     /// Gives every player of an account on the sim these staff holds (they replace the holds
     /// it had): [`AdminReply::Done`] when one was here, [`AdminReply::NotMine`] when none was.
     SetHolds {
@@ -379,6 +385,9 @@ mod tests {
             AdminAction::WarnCharacter {
                 character: Uuid::from_u128(3),
                 text: "stop spamming".to_owned(),
+            },
+            AdminAction::Announce {
+                text: "The world restarts in 10 minutes.".to_owned(),
             },
             AdminAction::SetHolds {
                 account: Uuid::from_u128(4),

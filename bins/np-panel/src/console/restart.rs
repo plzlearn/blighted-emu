@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A planned world restart: the panel counts down, warns the players in the game at set marks
-//! (a staff warning line to each, `Players::warn_everyone`), and at the end sends
+//! (a server announcement on every sim, `Players::announce`), and at the end sends
 //! `restart-world` to the stack's control, as the console's button does. The plan lives in the
 //! panel's memory: a panel restart drops it.
 
@@ -132,11 +132,11 @@ pub fn due_warning(left_ms: u64, warned: &[u64]) -> Option<u64> {
         .min()
 }
 
-/// The warning text with `left_ms` to go: "the world restarts in 5 minutes. <message>".
+/// The warning text with `left_ms` to go: "The world restarts in 5 minutes. <message>".
 pub fn warning_text(left_ms: u64, message: Option<&str>) -> String {
     let minutes = left_ms.div_ceil(MS_PER_MINUTE).max(1);
     let unit = if minutes == 1 { "minute" } else { "minutes" };
-    let mut text = format!("the world restarts in {minutes} {unit}.");
+    let mut text = format!("The world restarts in {minutes} {unit}.");
     if let Some(message) = message.filter(|message| !message.is_empty()) {
         text.push(' ');
         text.push_str(message);
@@ -185,7 +185,7 @@ mod tests {
         );
         assert_eq!(
             restarts.step(plan.id, 0),
-            Step::Warn("the world restarts in 12 minutes. Back soon.".to_owned())
+            Step::Warn("The world restarts in 12 minutes. Back soon.".to_owned())
         );
         assert_eq!(
             restarts.step(plan.id, MINUTE),
@@ -194,7 +194,7 @@ mod tests {
         );
         assert_eq!(
             restarts.step(plan.id, 2 * MINUTE),
-            Step::Warn("the world restarts in 10 minutes. Back soon.".to_owned())
+            Step::Warn("The world restarts in 10 minutes. Back soon.".to_owned())
         );
         assert_eq!(restarts.step(plan.id, 2 * MINUTE + 1), Step::Wait);
         let mut warnings = 2;
@@ -236,7 +236,7 @@ mod tests {
         assert!(check_request(5, Some("x".repeat(MAX_MESSAGE + 1))).is_err());
         assert_eq!(
             warning_text(30_000, None),
-            "the world restarts in 1 minute."
+            "The world restarts in 1 minute."
         );
         assert_eq!(due_warning(90 * MINUTE, &[90]), None);
         assert_eq!(due_warning(60 * MINUTE, &[90]), Some(60));

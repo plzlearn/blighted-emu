@@ -104,7 +104,7 @@ After the plan (built):
     are held at the sim's jail point at sea for the chosen time. Both holds are always sent as
     stored, so a mute never lifts a jail or the other way around.
 11. Planned restart on the Server console (admin): a countdown of 1 to 240 minutes; each online
-    player gets a staff warning line at the start and at 60, 30, 15, 10, 5, 2 and 1 minutes, then
+    player gets a server announcement line at the start and at 60, 30, 15, 10, 5, 2 and 1 minutes, then
     `restart-world` is sent. Cancel tells the players. Kept in the panel's memory.
 
 Running it: `live-stack.sh` gets an optional `LIVE_STACK_PANEL_PORT` that starts `np-panel` next
