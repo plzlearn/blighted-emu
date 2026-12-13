@@ -642,7 +642,9 @@ Each canvas's script still loads its own copy of a module, so a shared file shar
 state: two mods (or two canvases of one mod) never see each other's variables.
 
 - `hidden-channel.lua`: talking to the sim. `Send("!word ...")` sends a line through the chat
-  system, which the sim takes and never shows. `Watch(element, owner, "[Word] ", onLine,
+  system as area chat, which the sim takes and never shows. Not global chat: the client
+  refuses to send global chat while the account is in probation (younger than 72 hours; live
+  2026-12-13 also with the game master rank), and then no mod got an answer. `Watch(element, owner, "[Word] ", onLine,
   restoreDelay)` reads the answers the sim puts on `Chat.GroupAlertMessage`, then puts the
   group alert back as it was (at once, or after `restoreDelay(line)` seconds, so another
   copy of the same mod still sees the line). Lines of other mods are left alone. Also

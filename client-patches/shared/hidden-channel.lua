@@ -25,10 +25,15 @@ function Channel.IsHidden(value)
   return type(value) == "string" and string.match(value, "^%[%a+%] ") ~= nil
 end
 
--- Sends `line` to the sim through the chat system (the sim never shows it).
+-- Sends `line` to the sim through the chat system (the sim never shows it). It goes as area
+-- chat, not global: the client refuses to send global (and trade) chat while the account is in
+-- probation (younger than javelin.account-probation-time-hours, 72), also in its own code under
+-- this bus call, and then every line of ours was lost (live 2026-12-13: a 15-hour-old account
+-- with the game master rank still got "...older than 72 hours" for global). Area chat is never
+-- blocked by probation.
 function Channel.Send(line)
   pcall(function()
-    ChatComponentBus.Broadcast.SendChatMessage(eChatMessageType_Global, line, "", vector_ItemDescriptor())
+    ChatComponentBus.Broadcast.SendChatMessage(eChatMessageType_Area, line, "", vector_ItemDescriptor())
   end)
 end
 
