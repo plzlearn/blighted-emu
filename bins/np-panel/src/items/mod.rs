@@ -25,6 +25,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::config::ItemsConfig;
 use crate::items::catalog::Catalog;
+use crate::quests::catalog::QuestCatalog;
 
 /// The schema number of the design files.
 const DESIGN_SCHEMA: i64 = 1;
@@ -47,6 +48,8 @@ pub enum CatalogState {
 #[derive(Debug, Clone)]
 pub struct Items {
     catalog: Arc<RwLock<CatalogState>>,
+    /// The quest catalog, read from the same bundle as the items.
+    quests: Arc<RwLock<Option<Arc<QuestCatalog>>>>,
     paths: Arc<DesignPaths>,
     /// One Apply at a time.
     apply: Arc<AsyncMutex<()>>,
@@ -108,6 +111,7 @@ impl Items {
             ContentLayout::open(content_dir(), &build).map_err(|error| error.to_string())?;
         let items = Self {
             catalog: Arc::default(),
+            quests: Arc::default(),
             paths: Arc::new(DesignPaths {
                 design_dir: config.design_dir.clone(),
                 layout,
@@ -122,6 +126,7 @@ impl Items {
     pub fn with_catalog(catalog: Catalog, design_dir: PathBuf, layout: ContentLayout) -> Self {
         Self {
             catalog: Arc::new(RwLock::new(CatalogState::Ready(Arc::new(catalog)))),
+            quests: Arc::default(),
             paths: Arc::new(DesignPaths { design_dir, layout }),
             apply: Arc::default(),
         }
@@ -131,6 +136,7 @@ impl Items {
     /// until the new one is read.
     pub fn reload(&self) {
         let slot = self.catalog.clone();
+        let quest_slot = self.quests.clone();
         let layout = self.paths.layout.clone();
         tokio::task::spawn_blocking(move || {
             let read = read_catalog(&layout);
@@ -139,7 +145,12 @@ impl Items {
             }
             let mut state = slot.write().unwrap_or_else(|poison| poison.into_inner());
             *state = match (read, &*state) {
-                (Ok(catalog), _) => CatalogState::Ready(Arc::new(catalog)),
+                (Ok((catalog, quests)), _) => {
+                    *quest_slot
+                        .write()
+                        .unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::new(quests));
+                    CatalogState::Ready(Arc::new(catalog))
+                }
                 (Err(_), CatalogState::Ready(old)) => CatalogState::Ready(old.clone()),
                 (Err(error), _) => CatalogState::Failed(error),
             };
@@ -152,6 +163,24 @@ impl Items {
             .read()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone()
+    }
+
+    /// The quest catalog, once read; [`Items::catalog`] says why not.
+    pub fn quests(&self) -> Option<Arc<QuestCatalog>> {
+        self.quests
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// The same items with quest catalog `quests` (tests).
+    #[must_use]
+    pub fn with_quests(self, quests: QuestCatalog) -> Self {
+        *self
+            .quests
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::new(quests));
+        self
     }
 
     /// The icons folder.
@@ -253,13 +282,10 @@ impl Items {
     }
 }
 
-fn read_catalog(layout: &ContentLayout) -> Result<Catalog, String> {
+fn read_catalog(layout: &ContentLayout) -> Result<(Catalog, QuestCatalog), String> {
     let bundle = ContentBundle::load(layout).map_err(|error| error.to_string())?;
-    Ok(Catalog::new(
-        &bundle.tables,
-        &bundle.text,
-        icon_keys(&layout.icons_dir()),
-    ))
+    let items = Catalog::new(&bundle.tables, &bundle.text, icon_keys(&layout.icons_dir()));
+    Ok((items, QuestCatalog::new(&bundle.tables, &bundle.text)))
 }
 
 /// The icon keys of the PNG files in `dir`; none when it does not exist.

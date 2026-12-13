@@ -89,7 +89,11 @@ rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
    field), and for admins the builder: change an item or make a new one from it as a design file
    (`content/items/<id>.toml`, checked by `nw-design`), remove it, Apply (`run_design`) and restart
    the world. Give an item to an online player from the Players card (admin).
-8. Quest catalog on the same catalog pieces.
+8. Quest catalog (built): read with the item catalog from the same merged bundle (needs
+   `[items]`). The Quests page searches every objective by title, type and level and shows a card:
+   texts, item reward, the NPC to turn in to, the quests before and after it (by achievement) and
+   its task tree. Start or reset a quest for an online player (moderator), or finish it with its
+   rewards (admin), audited.
 
 Running it: `live-stack.sh` gets an optional `LIVE_STACK_PANEL_PORT` that starts `np-panel` next
 to blighted-admin; until then it is started by hand in WSL against the running stack.
