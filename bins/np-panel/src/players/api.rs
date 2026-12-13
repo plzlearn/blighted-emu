@@ -12,7 +12,8 @@
 //! - `POST /api/players/{character}/ban` `{hours?, reason}`: for good without `hours`. Kicks.
 //! - `POST /api/players/{character}/unban`
 //! - `POST /api/players/{character}/rank` `{rank}`: `csr`, `game_master`, `head_admin` or null.
-//! - `POST /api/players/{character}/teleport` `{x, y, z, place?}`: the player must be online.
+//! - `POST /api/players/{character}/teleport` `{x, y, z?, place?}`: the player must be online;
+//!   without `z`, the terrain height there.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -48,6 +49,10 @@ pub const UNBAN_ROUTE: &str = "/api/players/{character}/unban";
 pub const RANK_ROUTE: &str = "/api/players/{character}/rank";
 /// Teleport.
 pub const TELEPORT_ROUTE: &str = "/api/players/{character}/teleport";
+/// How far above the terrain height a teleport without z aims. The sim puts the player on a floor
+/// from 1 m above to 2 m below the point, and the height grid reads up to a few meters under the
+/// real ground (shrines: 0-4 m), so 2 m finds floors from the grid height to 3 m above it.
+const GROUND_LIFT_M: f64 = 2.0;
 /// Longest reason kept.
 const MAX_REASON: usize = 500;
 
@@ -480,7 +485,9 @@ async fn rank(
 struct TeleportRequest {
     x: f64,
     y: f64,
-    z: f64,
+    /// Left out (a click on the map): the terrain height there, plus [`GROUND_LIFT_M`].
+    #[serde(default)]
+    z: Option<f64>,
     #[serde(default)]
     place: Option<String>,
 }
@@ -495,7 +502,21 @@ async fn teleport(
         Ok(found) => found,
         Err(answer) => return answer.into_response(),
     };
-    let to = match point_of(request.x, request.y, request.z) {
+    #[allow(clippy::cast_possible_truncation)]
+    let z = match request.z {
+        Some(z) => z,
+        None => match players.ground_at(request.x as f32, request.y as f32) {
+            Some(ground) => f64::from(ground) + GROUND_LIFT_M,
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    "no terrain height there yet: give z",
+                )
+                    .into_response();
+            }
+        },
+    };
+    let to = match point_of(request.x, request.y, z) {
         Ok(to) => to,
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };

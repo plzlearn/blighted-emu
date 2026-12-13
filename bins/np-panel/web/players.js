@@ -2,6 +2,7 @@
 // The Players page: search (or everyone online), and one player's account with rank, kick, ban
 // and teleport.
 import { api, atLeast, element, toast } from "./api.js";
+import { createMap } from "./map-view.js";
 import {
   BAN_CHOICES,
   RANKS,
@@ -263,7 +264,7 @@ export function mountPlayers(root, user) {
     const select = element("select", { "aria-label": "Place", size: 8, class: "places" });
     const x = element("input", { type: "number", step: "any", placeholder: "x (east)", "aria-label": "x" });
     const y = element("input", { type: "number", step: "any", placeholder: "y (north)", "aria-label": "y" });
-    const z = element("input", { type: "number", step: "any", placeholder: "z (up)", "aria-label": "z", value: String(Math.round(online.position[2])) });
+    const z = element("input", { type: "number", step: "any", placeholder: "z (up), or ground", "aria-label": "z" });
     let chosen = null;
     const fill = () => {
       if (!places) {
@@ -304,10 +305,10 @@ export function mountPlayers(root, user) {
         onclick: () => {
           const point = typedPoint(x.value, y.value, z.value);
           if (!point) {
-            toast("x, y and z must all be numbers", true);
+            toast("x and y must be numbers (z may be empty)", true);
             return;
           }
-          const where = chosen ? chosen.name : formatPoint(point);
+          const where = chosen ? chosen.name : `${Math.round(point.x)}, ${Math.round(point.y)}${point.z === undefined ? " (ground height)" : `, ${Math.round(point.z)}`}`;
           if (!confirm(`Teleport to ${where}?`)) return;
           act("teleport", { ...point, place: chosen?.name ?? null });
         },
@@ -317,8 +318,22 @@ export function mountPlayers(root, user) {
     box.append(
       filter,
       select,
-      element("div", { class: "form-row" }, x, y, z, go),
-      element("p", { class: "muted small" }, "The sim puts the player on the floor within 1 m above or 2 m below z. Picking from the map comes with the Live map page."),
+      element(
+        "div",
+        { class: "form-row" },
+        x,
+        y,
+        z,
+        element("button", { type: "button", onclick: () => pickOnMap(online, (point) => {
+          chosen = null;
+          select.value = "";
+          x.value = point.x.toFixed(1);
+          y.value = point.y.toFixed(1);
+          z.value = "";
+        }) }, "Pick on map"),
+        go,
+      ),
+      element("p", { class: "muted small" }, "The sim puts the player on the floor within 1 m above or 2 m below z. Leave z empty for the terrain height there (not inside buildings or caves)."),
     );
     return box;
   }
@@ -420,6 +435,46 @@ export function mountPlayers(root, user) {
     return places;
   }
 
+  // A dialog with the world map; a click on it gives `done` the point.
+  async function pickOnMap(online, done) {
+    let index;
+    try {
+      index = await api("/api/map/index");
+    } catch (failure) {
+      toast(failure.message, true);
+      return;
+    }
+    const box = element("div", { class: "map-box dialog-map" });
+    const note = element("span", { class: "muted" }, "Click where the player should go. Drag to move, wheel to zoom.");
+    const dialog = element(
+      "dialog",
+      { class: "map-dialog" },
+      element("div", { class: "card-head" }, element("h2", {}, "Pick a spot"), element("div", { class: "spacer" }), note),
+      box,
+      element("div", { class: "form-row" }, element("button", { type: "button", onclick: () => dialog.close() }, "Cancel")),
+    );
+    document.body.append(dialog);
+    dialog.showModal();
+    const map = createMap(box, {
+      index,
+      onClick: ({ x, y }) => {
+        done({ x, y });
+        dialog.close();
+      },
+    });
+    map.setData({ players: [{ name: "", x: online.position[0], y: online.position[1], bot: false }], places: places || [] });
+    map.centerOn(online.position[0], online.position[1], 8);
+    dialog.addEventListener("close", () => {
+      map.destroy();
+      dialog.remove();
+    });
+  }
+
+  const wanted = sessionStorage.getItem("np-open-player");
+  if (wanted) {
+    sessionStorage.removeItem("np-open-player");
+    open(wanted);
+  }
   refreshList();
   return () => {
     stopped = true;

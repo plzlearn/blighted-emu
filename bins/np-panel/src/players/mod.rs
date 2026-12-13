@@ -11,21 +11,23 @@
 //! has the account answers), a teleport to the sim that owns the player.
 
 pub mod api;
+pub mod map;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use axum::http::StatusCode;
 use blighted_admin::config::SimSilence;
 use blighted_admin::gm::{Commands, SendError};
-use blighted_admin::live::state::{LiveState, PlayerView};
+use blighted_admin::live::state::{LiveState, LiveView, PlayerView};
 use blighted_admin::live::{SharedState, lock};
 use blighted_admin::places::{Place, places_of_bundle};
 use nw_bus::{AdminAction, AdminCommand, AdminReply, BusId, Point};
 use nw_content::ContentBundle;
 use nw_content::client_build::load_client_build;
-use nw_content::layout::{ContentLayout, content_dir};
+use nw_content::layout::{ContentLayout, MAP_FOLDER, content_dir};
 use nw_db::{AdminRank, PlayerAccountRow, PlayerCharacterRow};
 use nw_world::WorldFile;
 use serde::Serialize;
@@ -51,7 +53,7 @@ pub struct Online {
     pub entity: u64,
     /// The sim.
     pub sim: String,
-    /// Where it is, in metres.
+    /// Where it is, in meters.
     pub position: [f32; 3],
     /// Dead.
     pub dead: bool,
@@ -227,6 +229,8 @@ pub struct Players {
     live: SharedState,
     commands: Commands,
     places: Arc<RwLock<Places>>,
+    ground: Arc<RwLock<Option<Arc<WorldFile>>>>,
+    map_dir: PathBuf,
 }
 
 /// The teleport places, once read.
@@ -262,6 +266,8 @@ impl Players {
         tokio::spawn(expire(live.clone(), reader, closing));
         let places = Arc::new(RwLock::new(Places::Loading));
         let loading = places.clone();
+        let ground = Arc::new(RwLock::new(None));
+        let ground_slot = ground.clone();
         let build = config.client_build_config.clone();
         let level = config.level.clone();
         tokio::task::spawn_blocking(move || {
@@ -271,7 +277,12 @@ impl Players {
             }
             let mut places = loading.write().unwrap_or_else(|poison| poison.into_inner());
             *places = match read {
-                Ok(read) => Places::Ready(read),
+                Ok((read, world)) => {
+                    *ground_slot
+                        .write()
+                        .unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::new(world));
+                    Places::Ready(read)
+                }
                 Err(error) => Places::Failed(error),
             };
         });
@@ -282,7 +293,29 @@ impl Players {
             live,
             commands: Commands::over_bus(&config.nats_url, config.world_id),
             places,
+            ground,
+            map_dir: content_dir().join(MAP_FOLDER).join(&config.level),
         }
+    }
+
+    /// Everything the live state knows: players, mobs, sims.
+    pub fn live_view(&self) -> LiveView {
+        lock(&self.live).view()
+    }
+
+    /// The terrain height at (`x`, `y`), in meters; `None` before the world is read or off the
+    /// terrain.
+    pub fn ground_at(&self, x: f32, y: f32) -> Option<f32> {
+        self.ground
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+            .and_then(|world| world.height_at(x, y))
+    }
+
+    /// The folder of the level's map tiles (`content-tool map-tiles`).
+    pub fn map_dir(&self) -> &std::path::Path {
+        &self.map_dir
     }
 
     /// The players online now (bots too).
@@ -376,13 +409,37 @@ async fn expire(
     }
 }
 
-/// The towns, shrines, outposts and other places of `level` in the build of `build_config`.
-fn read_places(build_config: &std::path::Path, level: &str) -> Result<Vec<Place>, String> {
+/// The towns, shrines, outposts and other places of `level` in the build of `build_config`, and the
+/// level's world file with only what the ground height needs (the level and its regions).
+fn read_places(
+    build_config: &std::path::Path,
+    level: &str,
+) -> Result<(Vec<Place>, WorldFile), String> {
     let build = load_client_build(build_config).map_err(|error| error.to_string())?;
     let layout = ContentLayout::open(content_dir(), &build).map_err(|error| error.to_string())?;
     let world = WorldFile::load(&layout, level).map_err(|error| error.to_string())?;
     let bundle = ContentBundle::load(&layout).map_err(|error| error.to_string())?;
-    Ok(places_of_bundle(&world, &bundle))
+    let places = places_of_bundle(&world, &bundle);
+    Ok((places, ground_only(world)))
+}
+
+/// `world` without its points, spawns and paths: the ground height reads only the level and the
+/// regions' height grids.
+fn ground_only(mut world: WorldFile) -> WorldFile {
+    world.npcs = Vec::new();
+    world.vitals = Vec::new();
+    world.gatherables = Vec::new();
+    world.lore = Vec::new();
+    world.landmarks = Vec::new();
+    world.encounters = Vec::new();
+    world.capitals = Vec::new();
+    world.spawned = Vec::new();
+    world.stations = Vec::new();
+    world.npc_keys = Vec::new();
+    world.vitals_keys = Vec::new();
+    world.ai_profiles = std::collections::BTreeMap::new();
+    world.paths = std::collections::BTreeMap::new();
+    world
 }
 
 #[cfg(test)]

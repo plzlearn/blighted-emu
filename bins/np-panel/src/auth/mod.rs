@@ -174,13 +174,15 @@ pub fn session_token(headers: &HeaderMap) -> Option<String> {
         .map(|(_, value)| value.to_owned())
 }
 
-/// The `Set-Cookie` value of a session token; `secure` adds `Secure` (HTTPS only). It has no
-/// `Max-Age`: the browser keeps it until it closes, and the server ends the session after
-/// [`SESSION_IDLE_MS`] without use (a fixed `Max-Age` would log out a panel in use 12 hours
-/// after its login, however busy).
+/// The `Set-Cookie` value of a session token; `secure` adds `Secure` (HTTPS only). Its `Max-Age`
+/// is the idle time of a session; every request with the session sends it again, so the cookie
+/// ends when the session does, not a fixed time after the login.
 pub fn session_cookie(token: &str, secure: bool) -> String {
+    let max_age_s = SESSION_IDLE_MS / 1000;
     let secure = if secure { "; Secure" } else { "" };
-    format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/{secure}")
+    format!(
+        "{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age_s}{secure}"
+    )
 }
 
 /// The `Set-Cookie` value that removes the session cookie.
@@ -271,10 +273,7 @@ mod tests {
         assert_eq!(session_token(&headers).as_deref(), Some("abc"));
         assert!(session_cookie("abc", false).contains("HttpOnly; SameSite=Strict"));
         assert!(session_cookie("abc", true).ends_with("; Secure"));
-        assert!(
-            !session_cookie("abc", false).contains("Max-Age"),
-            "the server ends idle sessions"
-        );
+        assert!(session_cookie("abc", false).contains("Max-Age=43200"));
         assert!(cleared_cookie(false).contains("Max-Age=0"));
     }
 
