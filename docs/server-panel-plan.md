@@ -80,7 +80,9 @@ rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
 5. Live map (tiles + players + places, reusing the same map widget as the teleport pop-up). Built: `/api/map/{index,tiles,live,ground}`
    on the Players live state; a canvas map widget (`web/map-view.js`) shared with the Players
    teleport pop-up; a click without z teleports to the terrain height (`WorldFile::height_at`).
-6. Chat log.
+6. Chat log. Built: public lines from the bus kept in `np_panel.panel_chat` (`[chat] retention_days`,
+   30), `GET /api/chat` with channel, player and text filters; a World chat page (live, older
+   pages), recent chat on the Players card, and chat mute/unmute there (moderator, told to the sims).
 7. Item catalog: `item-icons` tool, catalog API with search/filters, item cards; then the
    builder.
 8. Quest catalog on the same catalog pieces.

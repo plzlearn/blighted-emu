@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Players routes. Every panel user reads them; kick, ban, unban and teleport need the
+//! The Players routes. Every panel user reads them; kick, ban, unban, mute and teleport need the
 //! moderator role, rank changes the admin role (owner for head admin). Every change is written to
 //! the panel audit log and to the game's `admin_audit` (command `panel_<action>`, the panel user
 //! in its detail).
@@ -11,6 +11,8 @@
 //! - `POST /api/players/{character}/kick` `{reason}`
 //! - `POST /api/players/{character}/ban` `{hours?, reason}`: for good without `hours`. Kicks.
 //! - `POST /api/players/{character}/unban`
+//! - `POST /api/players/{character}/mute` `{minutes, reason}`: the account's chat goes to nobody
+//!   for `minutes` (0 lifts the mute); the sims that have it are told at once.
 //! - `POST /api/players/{character}/rank` `{rank}`: `csr`, `game_master`, `head_admin` or null.
 //! - `POST /api/players/{character}/teleport` `{x, y, z?, place?}`: the player must be online;
 //!   without `z`, the terrain height there.
@@ -20,16 +22,16 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
-use nw_bus::AdminAction;
-use nw_db::{AdminRank, AuditEntry, DbError, PlayerAccountRow, PlayerCharacterRow};
+use nw_bus::{AdminAction, StaffHolds};
+use nw_db::{AccountHold, AdminRank, AuditEntry, DbError, PlayerAccountRow, PlayerCharacterRow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::auth::{PanelUser, Role};
 use crate::players::{
-    Places, PlayerSummary, Players, SEARCH_LIMIT, ban_until, point_of, reply_answer, role_for_rank,
-    summaries,
+    Places, PlayerSummary, Players, SEARCH_LIMIT, ban_until, mute_until, point_of, reply_answer,
+    role_for_rank, summaries,
 };
 use crate::server::{AppState, audit_entry, need};
 
@@ -47,6 +49,8 @@ pub const BAN_ROUTE: &str = "/api/players/{character}/ban";
 pub const UNBAN_ROUTE: &str = "/api/players/{character}/unban";
 /// Admin rank.
 pub const RANK_ROUTE: &str = "/api/players/{character}/rank";
+/// Chat mute.
+pub const MUTE_ROUTE: &str = "/api/players/{character}/mute";
 /// Teleport.
 pub const TELEPORT_ROUTE: &str = "/api/players/{character}/teleport";
 /// How far above the terrain height a teleport without z aims. The sim puts the player on a floor
@@ -67,6 +71,7 @@ pub fn players_routes() -> Router<AppState> {
         .route(KICK_ROUTE, post(kick))
         .route(BAN_ROUTE, post(ban))
         .route(UNBAN_ROUTE, post(unban))
+        .route(MUTE_ROUTE, post(mute))
         .route(RANK_ROUTE, post(rank))
         .route(TELEPORT_ROUTE, post(teleport))
 }
@@ -374,6 +379,88 @@ async fn ban(
         result,
         json!({ "until_ms": until, "kicked_on": outcome.kicked_on }),
     )
+}
+
+#[derive(Debug, Deserialize)]
+struct MuteRequest {
+    minutes: u32,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+async fn mute(
+    State(state): State<AppState>,
+    Extension(user): Extension<PanelUser>,
+    Path(character): Path<Uuid>,
+    Json(request): Json<MuteRequest>,
+) -> Response {
+    let (players, row, _) = match start_change(&state, &user, Role::Moderator, character).await {
+        Ok(found) => found,
+        Err(answer) => return answer.into_response(),
+    };
+    let reason = match reason_of(request.reason) {
+        Ok(reason) => reason,
+        Err(answer) => return answer.into_response(),
+    };
+    let until = match mute_until(request.minutes, nw_common::time::unix_ms()) {
+        Ok(until) => until,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let action = if until.is_some() { "mute" } else { "unmute" };
+    let target = target_of(&row);
+    let detail = json!({
+        "account": row.account_id,
+        "minutes": request.minutes,
+        "until_ms": until,
+        "reason": reason,
+    });
+    let stored = nw_db::set_account_hold(
+        &players.global,
+        row.account_id,
+        AccountHold::ChatMute,
+        until,
+    )
+    .await;
+    let holds = match stored {
+        Ok(true) => nw_db::account_holds(&players.global, row.account_id).await,
+        Ok(false) => {
+            record(
+                &state,
+                &players,
+                &user,
+                action,
+                &target,
+                detail,
+                "no account",
+            )
+            .await;
+            return (StatusCode::NOT_FOUND, "the character has no account").into_response();
+        }
+        Err(error) => Err(error),
+    };
+    let holds = match holds {
+        Ok(holds) => holds,
+        Err(error) => {
+            let result = "failed: database";
+            record(&state, &players, &user, action, &target, detail, result).await;
+            return db_failed(&error).into_response();
+        }
+    };
+    let outcome = players
+        .set_holds(
+            row.account_id,
+            StaffHolds {
+                chat_muted_until_ms: holds.chat_muted_until_unix_ms,
+                jailed_until_ms: holds.jailed_until_unix_ms,
+            },
+        )
+        .await;
+    let result = match outcome.result().as_str() {
+        "not online" => "stored; not online: it holds from the next join".to_owned(),
+        sims => format!("stored; sims: {sims}"),
+    };
+    record(&state, &players, &user, action, &target, detail, &result).await;
+    result_answer(StatusCode::OK, result, json!({ "until_ms": until }))
 }
 
 async fn unban(

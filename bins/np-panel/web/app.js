@@ -2,6 +2,7 @@
 // The panel shell: who is logged in, the side bar, and one page at a time (by the URL hash).
 import { api, atLeast, element, toast } from "./api.js";
 import { mountConsole } from "./console.js";
+import { mountChat } from "./chat.js";
 import { mountMap } from "./map.js";
 import { mountPerformance } from "./perf.js";
 import { mountPlayers } from "./players.js";
@@ -14,7 +15,7 @@ const PAGES = [
   { id: "map", title: "Live map", mount: mountMap },
   { id: "items", title: "Items" },
   { id: "quests", title: "Quests" },
-  { id: "chat", title: "World chat" },
+  { id: "chat", title: "World chat", mount: mountChat },
   { id: "players", title: "Players", mount: mountPlayers },
   { id: "users", title: "Panel users", mount: mountUsers, role: "admin" },
 ];

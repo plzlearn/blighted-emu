@@ -96,3 +96,11 @@ heartbeat_misses = 3
 # The game build and level of the teleport places (as config/blighted-admin.toml).
 client_build_config = "config/client-build.toml"
 level = "newworld_vitaeeterna"
+
+# The World chat page: the public chat lines (area, global, faction, war, recruitment, help,
+# trading, lobby, emote) read from the world's bus of [players], kept in the np_panel schema of
+# the global database. Group, company and raid lines and whispers are never read. Leave this
+# section out and the page is off.
+[chat]
+# Lines older than this are deleted (1 to 3650 days).
+retention_days = 30

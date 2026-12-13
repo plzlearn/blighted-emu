@@ -21,6 +21,8 @@ use crate::auth::store::Store;
 use crate::auth::{
     Lockout, PanelUser, Role, SESSION_IDLE_MS, session_cookie, session_token, token_hash,
 };
+use crate::chat::Chat;
+use crate::chat::api::chat_routes;
 use crate::console::Console;
 use crate::console::api::console_routes;
 use crate::perf::Perf;
@@ -46,6 +48,7 @@ pub struct AppState {
     pub(crate) console: Option<Console>,
     pub(crate) perf: Option<Perf>,
     pub(crate) players: Option<Players>,
+    pub(crate) chat: Option<Chat>,
 }
 
 impl AppState {
@@ -60,6 +63,7 @@ impl AppState {
             console: None,
             perf: None,
             players: None,
+            chat: None,
         }
     }
 
@@ -86,6 +90,15 @@ impl AppState {
     pub fn with_players(self, players: Players) -> Self {
         Self {
             players: Some(players),
+            ..self
+        }
+    }
+
+    /// The same panel with the world chat log.
+    #[must_use]
+    pub fn with_chat(self, chat: Chat) -> Self {
+        Self {
+            chat: Some(chat),
             ..self
         }
     }
@@ -158,6 +171,7 @@ pub fn router(state: AppState) -> Router {
         .merge(perf_routes())
         .merge(players_routes())
         .merge(map_routes())
+        .merge(chat_routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
