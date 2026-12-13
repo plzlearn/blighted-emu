@@ -471,3 +471,4 @@ a.chip { text-decoration: none; color: var(--text); }
 .result-failed { color: var(--error); }
 td.nowrap { white-space: nowrap; }
 
+.restart-plan .countdown { font-family: var(--mono); font-size: 1.4em; color: var(--warn); }

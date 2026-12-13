@@ -25,6 +25,7 @@ use crate::chat::Chat;
 use crate::chat::api::chat_routes;
 use crate::console::Console;
 use crate::console::api::console_routes;
+use crate::console::planned::planned_routes;
 use crate::items::Items;
 use crate::items::api::items_routes;
 use crate::perf::Perf;
@@ -182,6 +183,7 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .merge(auth_routes())
         .merge(console_routes())
+        .merge(planned_routes())
         .merge(perf_routes())
         .merge(players_routes())
         .merge(map_routes())

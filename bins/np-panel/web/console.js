@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The server console: the servers with start, stop and restart, the events, and a live log.
 import { api, atLeast, element, toast } from "./api.js";
+import { restartPlanCard } from "./restart-plan.js";
 import {
   LEVELS,
   appendLines,
@@ -215,9 +216,11 @@ export function mountConsole(root, user) {
     }
   }
 
+  const planned = restartPlanCard(user);
   root.append(
     element("h1", {}, "Server console"),
     banner,
+    planned.card,
     element(
       "div",
       { class: "grid-2" },
@@ -268,6 +271,7 @@ export function mountConsole(root, user) {
   timers.push(setInterval(refreshState, STATE_EVERY_MS), setInterval(refreshEvents, EVENTS_EVERY_MS));
   return () => {
     timers.forEach(clearInterval);
+    planned.stop();
     stream?.close();
   };
 }
