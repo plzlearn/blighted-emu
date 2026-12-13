@@ -13,6 +13,8 @@
 //! - `POST /api/players/{character}/unban`
 //! - `POST /api/players/{character}/mute` `{minutes, reason}`: the account's chat goes to nobody
 //!   for `minutes` (0 lifts the mute); the sims that have it are told at once.
+//! - `POST /api/players/{character}/jail` `{minutes, reason}`: the account's players stay in the
+//!   jail (a point of the open sea) for `minutes` (0 lifts it; the player stays where it is).
 //! - `POST /api/players/{character}/rank` `{rank}`: `csr`, `game_master`, `head_admin` or null.
 //! - `POST /api/players/{character}/teleport` `{x, y, z?, place?}`: the player must be online;
 //!   without `z`, the terrain height there.
@@ -56,6 +58,8 @@ pub const UNBAN_ROUTE: &str = "/api/players/{character}/unban";
 pub const RANK_ROUTE: &str = "/api/players/{character}/rank";
 /// Chat mute.
 pub const MUTE_ROUTE: &str = "/api/players/{character}/mute";
+/// Jail.
+pub const JAIL_ROUTE: &str = "/api/players/{character}/jail";
 /// Start, reset or finish a quest.
 pub const QUEST_ROUTE: &str = "/api/players/{character}/quest";
 /// Give an item.
@@ -83,6 +87,7 @@ pub fn players_routes() -> Router<AppState> {
         .route(BAN_ROUTE, post(ban))
         .route(UNBAN_ROUTE, post(unban))
         .route(MUTE_ROUTE, post(mute))
+        .route(JAIL_ROUTE, post(jail))
         .route(RANK_ROUTE, post(rank))
         .route(TELEPORT_ROUTE, post(teleport))
         .route(GIVE_ROUTE, post(give))
@@ -395,7 +400,7 @@ async fn ban(
 }
 
 #[derive(Debug, Deserialize)]
-struct MuteRequest {
+struct HoldRequest {
     minutes: u32,
     #[serde(default)]
     reason: Option<String>,
@@ -405,9 +410,30 @@ async fn mute(
     State(state): State<AppState>,
     Extension(user): Extension<PanelUser>,
     Path(character): Path<Uuid>,
-    Json(request): Json<MuteRequest>,
+    Json(request): Json<HoldRequest>,
 ) -> Response {
-    let (players, row, _) = match start_change(&state, &user, Role::Moderator, character).await {
+    change_hold(&state, &user, character, request, AccountHold::ChatMute).await
+}
+
+async fn jail(
+    State(state): State<AppState>,
+    Extension(user): Extension<PanelUser>,
+    Path(character): Path<Uuid>,
+    Json(request): Json<HoldRequest>,
+) -> Response {
+    change_hold(&state, &user, character, request, AccountHold::Jail).await
+}
+
+/// Sets or lifts hold `kind` of the account of `character`, then tells the sims that have it
+/// (both holds, as stored, so one never clears the other).
+async fn change_hold(
+    state: &AppState,
+    user: &PanelUser,
+    character: Uuid,
+    request: HoldRequest,
+    kind: AccountHold,
+) -> Response {
+    let (players, row, _) = match start_change(state, user, Role::Moderator, character).await {
         Ok(found) => found,
         Err(answer) => return answer.into_response(),
     };
@@ -419,7 +445,12 @@ async fn mute(
         Ok(until) => until,
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
-    let action = if until.is_some() { "mute" } else { "unmute" };
+    let action = match (kind, until.is_some()) {
+        (AccountHold::ChatMute, true) => "mute",
+        (AccountHold::ChatMute, false) => "unmute",
+        (AccountHold::Jail, true) => "jail",
+        (AccountHold::Jail, false) => "unjail",
+    };
     let target = target_of(&row);
     let detail = json!({
         "account": row.account_id,
@@ -427,26 +458,11 @@ async fn mute(
         "until_ms": until,
         "reason": reason,
     });
-    let stored = nw_db::set_account_hold(
-        &players.global,
-        row.account_id,
-        AccountHold::ChatMute,
-        until,
-    )
-    .await;
+    let stored = nw_db::set_account_hold(&players.global, row.account_id, kind, until).await;
     let holds = match stored {
         Ok(true) => nw_db::account_holds(&players.global, row.account_id).await,
         Ok(false) => {
-            record(
-                &state,
-                &players,
-                &user,
-                action,
-                &target,
-                detail,
-                "no account",
-            )
-            .await;
+            record(state, &players, user, action, &target, detail, "no account").await;
             return (StatusCode::NOT_FOUND, "the character has no account").into_response();
         }
         Err(error) => Err(error),
@@ -455,7 +471,7 @@ async fn mute(
         Ok(holds) => holds,
         Err(error) => {
             let result = "failed: database";
-            record(&state, &players, &user, action, &target, detail, result).await;
+            record(state, &players, user, action, &target, detail, result).await;
             return db_failed(&error).into_response();
         }
     };
@@ -472,7 +488,7 @@ async fn mute(
         "not online" => "stored; not online: it holds from the next join".to_owned(),
         sims => format!("stored; sims: {sims}"),
     };
-    record(&state, &players, &user, action, &target, detail, &result).await;
+    record(state, &players, user, action, &target, detail, &result).await;
     result_answer(StatusCode::OK, result, json!({ "until_ms": until }))
 }
 
