@@ -30,6 +30,14 @@ fn default_history_minutes() -> u64 {
     60
 }
 
+fn default_heartbeat_interval_ms() -> u64 {
+    1_000
+}
+
+fn default_heartbeat_misses() -> u32 {
+    3
+}
+
 /// The panel's settings.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +63,9 @@ pub struct PanelConfig {
     /// The performance dashboard; leave it out and it is off.
     #[serde(default)]
     pub performance: Option<PerformanceConfig>,
+    /// The Players page; leave it out and it is off.
+    #[serde(default)]
+    pub players: Option<PlayersConfig>,
 }
 
 /// The server console's settings.
@@ -92,6 +103,33 @@ pub struct MetricsTarget {
     pub name: String,
     /// The URL of its Prometheus page.
     pub url: String,
+}
+
+/// The Players page's settings: the world it manages.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayersConfig {
+    /// The NATS server of the world: who is online, and commands to the sims.
+    pub nats_url: String,
+    /// The world.
+    pub world_id: uuid::Uuid,
+    /// The world database: the characters.
+    pub world_database: DatabaseConfig,
+    /// The variable with the world database password.
+    pub world_database_password_env: String,
+    /// Character name starts of test bots, shown as bots.
+    #[serde(default)]
+    pub bot_prefixes: Vec<String>,
+    /// Time between two sim heartbeats, in ms (as the world director has it).
+    #[serde(default = "default_heartbeat_interval_ms")]
+    pub heartbeat_interval_ms: u64,
+    /// Missed heartbeats before a sim counts as gone.
+    #[serde(default = "default_heartbeat_misses")]
+    pub heartbeat_misses: u32,
+    /// The file that names the game client build (for the teleport places).
+    pub client_build_config: PathBuf,
+    /// The level whose towns, shrines and outposts are the teleport places.
+    pub level: String,
 }
 
 /// The configuration cannot be used.
@@ -188,6 +226,7 @@ mod tests {
             format!("localhost:{}", config.listen.port())
         );
         assert!(config.console.is_some());
+        assert!(config.players.is_some());
         let performance = config.performance.expect("performance");
         assert!(
             performance
