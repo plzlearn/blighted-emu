@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bevy_ecs::entity::Entity;
+use nw_content::character_points::TerritoryBonusKind;
 use nw_content::factions::faction_name;
 use nw_content::progression::{Mastery, MasteryKind, RankPerks};
 use nw_content::rewards::{EventGrant, Reward};
@@ -42,6 +43,7 @@ use super::gear::ItemReason;
 use super::quest_objects::{gain_experience, grant};
 use super::seasons::SeasonEvent;
 use super::status_effects::GainKind;
+use super::territory_bonuses::bonus_total;
 use super::wallet::CoinReason;
 use super::{Player, SimWorld};
 use crate::charting::{NEUTRAL_STANDING_MODIFIER, RANK_UP_EVENT};
@@ -415,12 +417,24 @@ impl SimWorld {
         let Some(entity) = self.player_by_number(number) else {
             return;
         };
+        // The territory standing bonus of the gain: standing gains in the standing's own
+        // territory, reputation in the territory the player is in.
+        let territory_share = match kind {
+            GainKind::Standing => self.world.get::<Player>(entity).map_or(0.0, |player| {
+                bonus_total(player, id, TerritoryBonusKind::Standing)
+            }),
+            GainKind::FactionReputation => {
+                self.territory_bonus_here(entity, TerritoryBonusKind::FactionReputation)
+            }
+            _ => 0.0,
+        };
         let Some(mut player) = self.world.get_mut::<Player>(entity) else {
             return;
         };
         let bonus = player
             .status_effects
-            .gain_scale(&content.status_effects, id, kind);
+            .gain_scale(&content.status_effects, id, kind)
+            * (1.0 + territory_share);
         let gain = event_gain(
             per_firing,
             times,
@@ -449,12 +463,18 @@ impl SimWorld {
     /// every one.
     pub(super) fn current_territory(&mut self, number: u64) -> Option<String> {
         let entity = self.player_by_number(number)?;
-        let territories = self.world.get::<Player>(entity)?.territories.clone();
-        territories
-            .into_iter()
+        self.territory_of_entity(entity)
+    }
+
+    /// [`Self::current_territory`] of player `entity`.
+    pub(super) fn territory_of_entity(&self, entity: Entity) -> Option<String> {
+        self.world
+            .get::<Player>(entity)?
+            .territories
+            .iter()
             .rev()
             .map(|id| {
-                let id = u32::from(id);
+                let id = u32::from(*id);
                 self.content.charting.territory_of(id).unwrap_or(id)
             })
             .map(|id| id.to_string())

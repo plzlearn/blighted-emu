@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use bevy_ecs::entity::Entity;
+use nw_content::character_points::TerritoryBonusKind::StationFee;
 use nw_content::crafting::{
     IngredientGearScore, IngredientKind, Recipe, RecipeDetails, Recipes, StructureCosts,
 };
@@ -601,7 +602,11 @@ impl SimWorld {
                     .allows(&recipe.id, cooldown, crafts, now_ns)
             })
         });
-        let charged = station_fee(&details, crafts);
+        let charged = station_fee(
+            &details,
+            crafts,
+            self.territory_bonus_here(entity, StationFee),
+        );
         if fee != charged {
             tracing::debug!(
                 player = number,
@@ -911,7 +916,11 @@ impl SimWorld {
     /// while `EtherealDust_Wood`, of no fee, was made.
     pub(super) fn unpaid_fee(&self, entity: Entity, recipe: &Recipe) -> Option<u32> {
         let details = self.content.recipes.details(lowercase_crc32(&recipe.id));
-        let fee = station_fee(&details, ONE_CRAFT);
+        let fee = station_fee(
+            &details,
+            ONE_CRAFT,
+            self.territory_bonus_here(entity, StationFee),
+        );
         let coins = self
             .world
             .get::<super::Player>(entity)

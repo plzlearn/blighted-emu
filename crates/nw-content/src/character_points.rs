@@ -84,12 +84,51 @@ const TERRITORY_STANDING_RANK_TABLE: &str = "Territory_Standing";
 /// The territory standing bonus that raises the character experience gained in its territory
 /// (`ProgressionPointData` `TerritoryBonusCategory` `GainXP`).
 pub const TERRITORY_EXPERIENCE_BONUS: &str = "TB_GainXP";
-/// The experience share of the first [`TERRITORY_EXPERIENCE_BONUS`] point (Observed: 129
-/// retail kills at 1 point fit only shares in [0.02941, 0.03030)).
-const FIRST_EXPERIENCE_POINT_SHARE: f64 = 0.03;
-/// What each later [`TERRITORY_EXPERIENCE_BONUS`] point is worth of the one before (Inferred,
-/// fitted: [`territory_experience_share`]).
-const NEXT_EXPERIENCE_POINT_WORTH: f64 = 0.9;
+/// What the [`TERRITORY_EXPERIENCE_BONUS`] points are worth ([`territory_experience_share`]):
+/// 3 % for the first (Observed: 129 retail kills at 1 point fit only shares in
+/// [0.02941, 0.03030)), each later point 0.9 of the one before, and never less than 0.25 %
+/// (fitted: see [`territory_experience_share`]).
+const EXPERIENCE_POINTS: BonusPointRule = BonusPointRule {
+    first: 0.03,
+    worth_of_last: 0.9,
+    least: 0.0025,
+};
+
+/// What each point of a territory standing bonus adds: the first point `first`, each later
+/// point `worth_of_last` of the one before, and never less than `least` a point (the flat
+/// rate a long run of points tapers to). A flat bonus has `worth_of_last` 1 and `least` equal
+/// to `first`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BonusPointRule {
+    /// What the first point adds.
+    pub first: f64,
+    /// What each later point adds, as a share of the point before it.
+    pub worth_of_last: f64,
+    /// The least a point adds.
+    pub least: f64,
+}
+
+impl BonusPointRule {
+    /// A bonus whose every point adds `per_point`.
+    pub const fn flat(per_point: f64) -> Self {
+        Self {
+            first: per_point,
+            worth_of_last: 1.0,
+            least: per_point,
+        }
+    }
+
+    /// What `points` points add together.
+    pub fn total(&self, points: u16) -> f64 {
+        let mut point = self.first;
+        let mut total = 0.0;
+        for _ in 0..points {
+            total += point.max(self.least);
+            point *= self.worth_of_last;
+        }
+        total
+    }
+}
 
 /// The CRC-32 of the territory standing bonus pool of territory `territory` (`2` gives
 /// `TerritoryRankBonus_2`), as the 4040 call and the point list name it.
@@ -103,15 +142,113 @@ pub fn territory_experience_point_crc() -> u32 {
 }
 
 /// The share of character experience that `points` points of [`TERRITORY_EXPERIENCE_BONUS`]
-/// add in their territory: 3 % for the first point and each later point 0.9 of the one before,
-/// 0.3 x (1 - 0.9^points). Observed for 0 to 5 points (findings
-/// `2026-11-13-kill-xp-rounding.md`, the share intervals of 2,213 retail kills: 1 point
-/// [0.02941, 0.03030), 2 [0.05128, 0.06410), 3 [0.08088, 0.08209), 4 [0.10256, 0.10345), 5
-/// [0.12000, 0.12500); this curve gives 0.03, 0.057, 0.0813, 0.10317, 0.12285); the curve for 6
-/// and more points is Inferred (no ledger holds more than 5).
+/// add in their territory ([`EXPERIENCE_POINTS`]): 3 % for the first point, each later point
+/// 0.9 of the one before, and 0.25 % for each point from the 25th on. Observed for 0 to 5
+/// points (findings `2026-11-13-kill-xp-rounding.md`, the share intervals of 2,213 retail
+/// kills: 1 point [0.02941, 0.03030), 2 [0.05128, 0.06410), 3 [0.08088, 0.08209), 4 [0.10256,
+/// 0.10345), 5 [0.12000, 0.12500); this rule gives 0.03, 0.057, 0.0813, 0.10317, 0.12285) and
+/// at 52 points (the retail client's territory screen, Windward 2026-12-13: +34.6 %; this rule
+/// gives 0.34607). Where the points turn flat is fitted to that one reading.
 pub fn territory_experience_share(points: u16) -> f64 {
-    let kept = NEXT_EXPERIENCE_POINT_WORTH.powi(i32::from(points));
-    FIRST_EXPERIENCE_POINT_SHARE * (1.0 - kept) / (1.0 - NEXT_EXPERIENCE_POINT_WORTH)
+    EXPERIENCE_POINTS.total(points)
+}
+
+/// A territory standing bonus with an effect in play other than [`TERRITORY_EXPERIENCE_BONUS`]
+/// (`ProgressionPointData` `TerritoryBonusCategory`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerritoryBonusKind {
+    /// `TB_GainStanding`: more territory standing gained in its territory.
+    Standing,
+    /// `TB_GainStorage`: more storage in its territory.
+    Storage,
+    /// `TB_GainGatherRate`: faster gathering in its territory.
+    GatherRate,
+    /// `TB_GainFactionRep`: more faction reputation gained in its territory.
+    FactionReputation,
+    /// `TB_GainHousePoints`: more placed items in a house of its territory.
+    HouseItems,
+    /// `TB_TaxStations`: a lower crafting and refining station fee in its territory.
+    StationFee,
+    /// `TB_TaxTradingPost`: a lower trading post fee in its territory.
+    TradingPostFee,
+    /// `TB_TaxProperty`: a lower property tax on a house of its territory.
+    PropertyTax,
+}
+
+impl TerritoryBonusKind {
+    /// Every bonus.
+    pub const ALL: [Self; 8] = [
+        Self::Standing,
+        Self::Storage,
+        Self::GatherRate,
+        Self::FactionReputation,
+        Self::HouseItems,
+        Self::StationFee,
+        Self::TradingPostFee,
+        Self::PropertyTax,
+    ];
+
+    /// Its `ProgressionPointId`.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Standing => "TB_GainStanding",
+            Self::Storage => "TB_GainStorage",
+            Self::GatherRate => "TB_GainGatherRate",
+            Self::FactionReputation => "TB_GainFactionRep",
+            Self::HouseItems => "TB_GainHousePoints",
+            Self::StationFee => "TB_TaxStations",
+            Self::TradingPostFee => "TB_TaxTradingPost",
+            Self::PropertyTax => "TB_TaxProperty",
+        }
+    }
+
+    /// The CRC-32 of its id: its id on the wire and in the point list.
+    pub fn crc(self) -> u32 {
+        lowercase_crc32(self.id())
+    }
+
+    /// What its points are worth; `None` while that is not measured, and then its points do
+    /// nothing in play. The per-point values come from native client code
+    /// (`GetAvailableProgressionPointsData`); no datasheet holds them, so each rule is read off
+    /// the client's territory screen (the bonus's total after a known count of points).
+    ///
+    /// Readings (retail client, Windward, 2026-12-13; totals the screen showed):
+    /// - Storage: 100 points +2500 (the screen shows a tenth of the weight units of
+    ///   `EncumbranceData`, so 25000), flat +25 a point (the user's reading).
+    /// - House Items: 9 points +45, flat 5 a point.
+    /// - Gathering 75 points +48.8 %; Faction Reputation 45 points +41.3 %; each fee 5 points
+    ///   -19.1 %; Standing 4 points +16.3 %. One total each does not give a first value, a
+    ///   taper and a flat rate, and these do not fit the experience rule's shape with the
+    ///   first-point values of the reward cards (5 %, 9.3 %), so they wait for more readings.
+    pub const fn rule(self) -> Option<BonusPointRule> {
+        match self {
+            Self::Storage => Some(BonusPointRule::flat(250.0)),
+            Self::HouseItems => Some(BonusPointRule::flat(5.0)),
+            Self::Standing
+            | Self::GatherRate
+            | Self::FactionReputation
+            | Self::StationFee
+            | Self::TradingPostFee
+            | Self::PropertyTax => None,
+        }
+    }
+
+    /// What `points` points of it add in its territory ([`Self::rule`]; 0 without a rule):
+    /// storage (tenths of the shown weight) and house items as amounts, the rest as a share (a
+    /// gain or a fee cut).
+    pub fn total(self, points: u16) -> f64 {
+        self.rule().map_or(0.0, |rule| rule.total(points))
+    }
+
+    /// [`Self::total`] as a whole amount, rounded down (storage and house items).
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the total is at least 0 and a few thousand at most"
+    )]
+    pub fn whole_total(self, points: u16) -> u32 {
+        self.total(points).floor() as u32
+    }
 }
 
 /// The values one attribute may take: the `Level` rows of its `AttributeDefinition` table.
@@ -637,6 +774,36 @@ pub(crate) mod tests {
             lowercase_crc32("TerritoryRankBonus_12")
         );
         assert_eq!(territory_experience_point_crc(), 238_159_249);
+    }
+
+    #[test]
+    fn the_territory_bonus_rules_give_the_retail_screen_totals() {
+        const CLOSE: f64 = 1e-9;
+        // The retail client's territory screen (Windward, 2026-12-13).
+        assert!((TerritoryBonusKind::Storage.total(100) - 25_000.0).abs() < CLOSE);
+        assert!((TerritoryBonusKind::Storage.total(1) - 250.0).abs() < CLOSE);
+        assert_eq!(TerritoryBonusKind::HouseItems.whole_total(9), 45);
+        assert!((territory_experience_share(52) - 0.346).abs() < 0.000_5);
+        // The experience rule: 0.9 of the point before, then flat from the 25th point.
+        assert!((territory_experience_share(3) - 0.03 * 2.71).abs() < CLOSE);
+        let twenty_fifth = territory_experience_share(25) - territory_experience_share(24);
+        assert!((twenty_fifth - 0.0025).abs() < CLOSE);
+        // Unmeasured bonuses do nothing yet.
+        for bonus in TerritoryBonusKind::ALL {
+            assert!(bonus.total(0).abs() < CLOSE, "{bonus:?}");
+            if bonus.rule().is_none() {
+                assert!(bonus.total(50).abs() < CLOSE, "{bonus:?}");
+            }
+        }
+        let crcs: std::collections::BTreeSet<u32> = TerritoryBonusKind::ALL
+            .iter()
+            .map(|bonus| bonus.crc())
+            .collect();
+        assert_eq!(crcs.len(), TerritoryBonusKind::ALL.len());
+        assert_eq!(
+            TerritoryBonusKind::StationFee.crc(),
+            lowercase_crc32("TB_TaxStations")
+        );
     }
 
     #[test]

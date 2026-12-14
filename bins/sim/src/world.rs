@@ -203,6 +203,7 @@ mod storage_search;
 pub(crate) mod store_purchase;
 mod supply_generators;
 mod swing_hits;
+mod territory_bonuses;
 mod title_choice;
 mod town_projects;
 mod town_props;
@@ -6264,6 +6265,7 @@ impl SimWorld {
             world_map: &self.world_map,
             charting: &content.charting,
             territory_projects: &content.territory_projects,
+            equip_loads: &content.equip_loads,
             wars: &self.wars,
             war_unix_ms: self.unix_ms(),
             replicas,
@@ -7003,6 +7005,8 @@ struct Neighbourhood<'a> {
     charting: &'a crate::charting::ChartRules,
     /// The town projects of the content, for the planning boards.
     territory_projects: &'a nw_content::territory_projects::TerritoryProjects,
+    /// The item weights of the content, for the storage amounts.
+    equip_loads: &'a nw_content::equip_load::EquipLoads,
     /// The territory wars.
     wars: &'a wars::Wars,
     /// Unix ms of this tick, for the wars' phases.

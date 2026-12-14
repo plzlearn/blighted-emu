@@ -57,6 +57,21 @@ pub(in crate::world) enum ItemRefusal {
     WrongSlot,
 }
 
+/// What a storage chest the player has open lets it move (retail
+/// `eGlobalStorageAllowTransactionType`; the client works it out itself, Observed in
+/// `lyshineui/container/catcontainer.luac` `UpdateOutpostData`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::world) enum StorageAccess {
+    /// Items go in and out: the storage the player stands at, or that of a settlement it
+    /// visited (`AllowGiveAndTake`).
+    GiveAndTake,
+    /// Items only come out: a settlement it did not visit that still holds its items
+    /// (`AllowTake`).
+    Take,
+    /// It is only shown (`AllowNone`).
+    ViewOnly,
+}
+
 /// A stack that leaves the player's items whole (a drop 1838, 826, 3938, a trade, a sale): its
 /// item, quantity and, for gear, its own values, which the place it goes to keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +131,19 @@ pub(super) struct Holdings {
     hidden_skins: BTreeMap<u32, bool>,
     /// What the second container shows; `None` before anything was opened.
     opened: Option<Opened>,
+    /// The storage amounts last sent ([`Gear::take_storage_summary`]); `None` before any.
+    summary_sent: Option<Vec<StorageSummary>>,
+}
+
+/// What one storage chest holds, as the storage window lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::world) struct StorageSummary {
+    /// The chest.
+    pub storage: [u8; RAW_ID_LEN],
+    /// The weight of its items, tenths (the item tables' units), rounded.
+    pub weight: u32,
+    /// Its used slots.
+    pub slots: u32,
 }
 
 /// Puts `stack` into the first free slot of `slots`, a new slot when none is free and the
@@ -483,8 +511,8 @@ impl Gear {
 
     /// The second container's view.
     fn open_container(&self) -> Option<OpenContainer> {
-        let view =
-            |stacks: &[Option<Stack>], sync_reason, slots_listed, empty_reason| OpenContainer {
+        let view = |stacks: &[Option<Stack>], sync_reason, slots_listed, empty_reason, bonus| {
+            OpenContainer {
                 items: stacks
                     .iter()
                     .map(|stack| stack.as_ref().map(|stack| stack.item))
@@ -494,7 +522,9 @@ impl Gear {
                 was_emptied: stacks.iter().all(Option::is_none),
                 slots_listed,
                 empty_reason,
-            };
+                bonus_max_encumbrance: bonus,
+            }
+        };
         Some(match self.holdings.opened.as_ref()? {
             Opened::Storage { storage, near, .. } => {
                 let slots = self
@@ -509,10 +539,10 @@ impl Gear {
                 } else {
                     SYNC_STORAGE_AFAR
                 };
-                view(slots, reason, *near, reason)
+                view(slots, reason, *near, reason, *bonus)
             }
             Opened::Dropped { items, .. } => {
-                view(items.as_slice(), SYNC_DROPPED_BAG, true, SYNC_LOGIN)
+                view(items.as_slice(), SYNC_DROPPED_BAG, true, SYNC_LOGIN, 0)
             }
             Opened::Closed => OpenContainer {
                 items: vec![None; CLOSED_SLOTS],
@@ -521,6 +551,7 @@ impl Gear {
                 was_emptied: false,
                 slots_listed: true,
                 empty_reason: SYNC_LOGIN,
+                bonus_max_encumbrance: 0,
             },
         })
     }
@@ -549,6 +580,16 @@ impl Gear {
         put_in(&mut self.bag, stack).inspect(|index| {
             self.emptied.remove(index);
         })
+    }
+
+    /// Puts `stack` onto the bag's stacks it joins, the rest as [`Self::fill_bag`] does
+    /// ([`join_or_put_in`]); whether the bag had room.
+    fn join_bag(&mut self, stack: Stack) -> bool {
+        let (fit, slot) = join_or_put_in(&mut self.bag, stack);
+        if let Some(index) = slot {
+            self.emptied.remove(&index);
+        }
+        fit
     }
 
     /// Puts `stack` into bag slot `index`, which forgets the reason it was emptied with.
@@ -1004,6 +1045,15 @@ impl Gear {
         Some(slots.iter().flatten().map(|stack| stack.item).collect())
     }
 
+    /// The item id and quantity of the bag stack of instance `instance`.
+    pub(in crate::world) fn bag_stack_of(&self, instance: [u8; RAW_ID_LEN]) -> Option<(&str, u32)> {
+        self.bag
+            .iter()
+            .flatten()
+            .find(|stack| stack.item.instance == instance)
+            .map(|stack| (stack.item_id.as_str(), stack.item.quantity))
+    }
+
     /// The bag's stacks in slot order: each one's bag slot, item id, instance id and lock.
     pub(in crate::world) fn bag_stacks(&self) -> Vec<(u32, String, [u8; RAW_ID_LEN], bool)> {
         (0_u32..)
@@ -1053,6 +1103,47 @@ impl Gear {
             .collect()
     }
 
+    /// What each storage chest holding items holds, the items weighing `weight_of` each, when
+    /// it differs from what was last taken, or every time with `again` (the client's first
+    /// states); `None` while it is the same.
+    pub(in crate::world) fn take_storage_summary(
+        &mut self,
+        again: bool,
+        weight_of: impl Fn(&str) -> f64,
+    ) -> Option<Vec<StorageSummary>> {
+        let summary: Vec<StorageSummary> = self
+            .holdings
+            .storages
+            .iter()
+            .filter_map(|(storage, slots)| {
+                let stacks: Vec<&Stack> = slots.iter().flatten().collect();
+                if stacks.is_empty() {
+                    return None;
+                }
+                let weight: f64 = stacks
+                    .iter()
+                    .map(|stack| weight_of(&stack.item_id) * f64::from(stack.item.quantity))
+                    .sum();
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a weight of tenths, clamped to the u32 range"
+                )]
+                let weight = weight.round().clamp(0.0, f64::from(u32::MAX)) as u32;
+                Some(StorageSummary {
+                    storage: *storage,
+                    weight,
+                    slots: u32::try_from(stacks.len()).unwrap_or(u32::MAX),
+                })
+            })
+            .collect();
+        if !again && self.holdings.summary_sent.as_ref() == Some(&summary) {
+            return None;
+        }
+        self.holdings.summary_sent = Some(summary.clone());
+        Some(summary)
+    }
+
     /// The total quantity of each item over every storage chest of the player, by item id.
     pub(in crate::world) fn stored_totals(&self) -> BTreeMap<String, u32> {
         let mut totals = BTreeMap::new();
@@ -1088,6 +1179,12 @@ impl Gear {
     /// The open storage chest's slots, when the player uses it where it stands.
     fn open_slots(&mut self) -> Result<&mut Vec<Option<Stack>>, ItemRefusal> {
         let storage = self.open_storage_id().ok_or(ItemRefusal::NoContainer)?;
+        Ok(self.holdings.storages.entry(storage).or_default())
+    }
+
+    /// The open storage chest's slots, when items may come out of it.
+    fn takeable_slots(&mut self) -> Result<&mut Vec<Option<Stack>>, ItemRefusal> {
+        let storage = self.takeable_storage_id().ok_or(ItemRefusal::NoContainer)?;
         Ok(self.holdings.storages.entry(storage).or_default())
     }
 
@@ -1136,10 +1233,18 @@ impl Gear {
         instance: [u8; RAW_ID_LEN],
         quantity: u32,
     ) -> Result<(), ItemRefusal> {
-        if !has_room(&self.bag) {
+        let held = self
+            .takeable_slots()?
+            .iter()
+            .flatten()
+            .find(|stack| stack.item.instance == instance)
+            .ok_or(ItemRefusal::NoSuchItem)?
+            .clone();
+        let moving = moved_quantity(quantity, held.item.quantity);
+        if !has_room_for(&self.bag, &held, moving) {
             return Err(ItemRefusal::Full);
         }
-        let moved = take_out(self.open_slots()?, instance, quantity)?;
+        let moved = take_out(self.takeable_slots()?, instance, quantity)?;
         let moved = self.stored_move(moved);
         self.fill_bag(moved);
         self.open_storage_touched();
@@ -1643,12 +1748,91 @@ mod tests {
     }
 
     #[test]
+    fn an_open_storage_shows_its_standing_bonus_and_a_closed_one_none() {
+        const BONUS: u32 = 2_500;
+        let mut gear = gear();
+        gear.open_storage(STORAGE, true, StorageAccess::GiveAndTake, BONUS);
+        let view = gear.extras().open_container.expect("open");
+        assert_eq!(view.bonus_max_encumbrance, BONUS);
+        assert!(gear.close_container());
+        let view = gear.extras().open_container.expect("closed");
+        assert_eq!(view.bonus_max_encumbrance, 0);
+    }
+
+    #[test]
+    fn the_storage_summary_weighs_each_chest_and_goes_again_only_after_a_change() {
+        const OTHER: [u8; RAW_ID_LEN] = [9; RAW_ID_LEN];
+        let weight_of = |_: &str| 2.5;
+        let mut gear = gear();
+        assert_eq!(gear.take_storage_summary(true, weight_of), Some(Vec::new()));
+        let flint = bag_instance(&gear, FLINT);
+        gear.open_storage(STORAGE, true, StorageAccess::GiveAndTake, 0);
+        assert_eq!(gear.deposit(flint, 0), Ok(()));
+        gear.open_storage(OTHER, true, StorageAccess::GiveAndTake, 0);
+        let summary = gear
+            .take_storage_summary(false, weight_of)
+            .expect("changed");
+        let quantity = gear.stored_totals()[FLINT];
+        assert_eq!(
+            summary,
+            [StorageSummary {
+                storage: STORAGE,
+                weight: (2.5 * f64::from(quantity)).round() as u32,
+                slots: 1,
+            }],
+            "the empty chest is left out"
+        );
+        assert_eq!(gear.take_storage_summary(false, weight_of), None, "same");
+        assert!(
+            gear.take_storage_summary(true, weight_of).is_some(),
+            "first states"
+        );
+    }
+
+    #[test]
+    fn a_resource_moved_twice_joins_its_stack_in_the_storage_and_back_in_the_bag() {
+        let mut gear = gear();
+        let total = gear.bag_count(FLINT);
+        assert!(total >= 2, "the kit holds flints to split");
+        gear.open_storage(STORAGE, true, StorageAccess::GiveAndTake, 0);
+        // Two deposits of one flint each: one stack of two in the storage.
+        assert_eq!(gear.deposit(bag_instance(&gear, FLINT), 1), Ok(()));
+        assert_eq!(gear.deposit(bag_instance(&gear, FLINT), 1), Ok(()));
+        let stored = gear.open_stacks();
+        assert_eq!(stored.len(), 1, "one stored stack");
+        assert_eq!(gear.stored_totals()[FLINT], 2);
+        // Taken back one at a time: they join the bag's stack.
+        let stacks_before = gear.bag_stacks().len();
+        assert_eq!(gear.withdraw(stored[0].1, 1), Ok(()));
+        let stored = gear.open_stacks();
+        assert_eq!(gear.withdraw(stored[0].1, 0), Ok(()));
+        assert_eq!(gear.bag_count(FLINT), total);
+        assert_eq!(gear.bag_stacks().len(), stacks_before, "no new bag stack");
+        assert!(gear.open_stacks().is_empty());
+    }
+
+    #[test]
+    fn a_take_only_storage_gives_items_back_and_takes_none() {
+        let mut gear = gear();
+        let flint = bag_instance(&gear, FLINT);
+        gear.open_storage(STORAGE, true, StorageAccess::GiveAndTake, 0);
+        assert_eq!(gear.deposit(flint, 0), Ok(()));
+        gear.open_storage(STORAGE, false, StorageAccess::Take, 0);
+        let stored = gear.open_stacks()[0].1;
+        assert_eq!(gear.withdraw(stored, 0), Ok(()));
+        let flint = bag_instance(&gear, FLINT);
+        assert_eq!(gear.deposit(flint, 0), Err(ItemRefusal::NoContainer));
+        gear.open_storage(STORAGE, false, StorageAccess::ViewOnly, 0);
+        assert_eq!(gear.withdraw(flint, 0), Err(ItemRefusal::NoContainer));
+    }
+
+    #[test]
     fn a_storage_takes_and_gives_back_the_same_stack() {
         let mut gear = gear();
         let flint = bag_instance(&gear, FLINT);
         set_durability(&mut gear, flint, 0);
         assert_eq!(gear.deposit(flint, 0), Err(ItemRefusal::NoContainer));
-        gear.open_storage(STORAGE, true);
+        gear.open_storage(STORAGE, true, StorageAccess::GiveAndTake, 0);
         let view = gear.extras().open_container.expect("open");
         assert!(view.can_transfer && view.was_emptied);
         // A part of the stack goes in with an id of its own.
@@ -1742,7 +1926,7 @@ mod tests {
         let mut gear = gear();
         let flint = bag_instance(&gear, FLINT);
         let counter = set_durability(&mut gear, flint, DURABILITY);
-        gear.open_storage(STORAGE, true);
+        gear.open_storage(STORAGE, true, StorageAccess::GiveAndTake, 0);
         assert_eq!(gear.deposit(flint, 0), Ok(()));
         let stored = gear.holdings.storages[&STORAGE][0].clone().expect("stored");
         assert_eq!(
@@ -1755,7 +1939,7 @@ mod tests {
             (near.sync_reason, near.slots_listed, near.empty_reason),
             (SYNC_STORAGE_NEAR, true, SYNC_STORAGE_NEAR)
         );
-        gear.open_storage(STORAGE, false);
+        gear.open_storage(STORAGE, false, StorageAccess::ViewOnly, 0);
         let afar = gear.extras().open_container.expect("afar");
         assert_eq!(
             (afar.sync_reason, afar.slots_listed, afar.empty_reason),
