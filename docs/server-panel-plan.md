@@ -106,6 +106,13 @@ After the plan (built):
 11. Planned restart on the Server console (admin): a countdown of 1 to 240 minutes; each online
     player gets a server announcement line at the start and at 60, 30, 15, 10, 5, 2 and 1 minutes, then
     `restart-world` is sent. Cancel tells the players. Kept in the panel's memory.
+12. Sim cells on the Live map (a layer, off by default): the world director's cell table drawn
+    over the map, each cell in its sim's color with the sim's name, a legend with each sim's
+    cells and players, and the sim under the pointer in the readout.
+13. Bots page (moderators see it, admins run it): test bot batches of 1, 10, 100 or 1,000, each
+    one `nw-testclient swarm` process run by the panel (blighted-admin's batch code) with its own
+    `npbot`/`Npbot` name prefixes; per-batch stop, stop all, a limit (`[bots] max_bots`) and the
+    batch events. Stopping the panel stops its batches.
 
 Running it: `live-stack.sh` gets an optional `LIVE_STACK_PANEL_PORT` that starts `np-panel` next
 to blighted-admin; until then it is started by hand in WSL against the running stack.

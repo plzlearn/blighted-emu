@@ -5,6 +5,7 @@
 
 pub mod assets;
 pub mod auth;
+pub mod bots;
 pub mod chat;
 pub mod config;
 pub mod console;

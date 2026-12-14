@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A pannable, zoomable world map on a canvas: the tiles of `content-tool map-tiles`, with places,
-// players, mobs and a picked point on top. World x is east, y north, in meters. Used by the Live
+// players, mobs and a picked point on top, and (if wanted) the sims' cells under them. World x is east, y north, in meters. Used by the Live
 // map page and the Players page's teleport picker.
 
 // Pixels a tile is drawn at when choosing a level (the tiles are about this size).
@@ -79,6 +79,60 @@ export function nearestOnScreen(view, items, px, py, radius = PICK_RADIUS_PX) {
   return best;
 }
 
+// The colors of the sims' cells: the dark steps of the panel's categorical palette without blue,
+// which the player dots use. A sim keeps its color while others come and go (see simColor).
+export const SIM_COLORS = ["#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
+
+// The color of sim `id`: by the number its id ends in (sim-3 is the third color), else by a hash
+// of the id, so the color follows the sim and not its place in the list.
+export function simColor(id) {
+  const number = /(\d+)$/.exec(id ?? "");
+  if (number) return SIM_COLORS[(Number(number[1]) + SIM_COLORS.length - 1) % SIM_COLORS.length];
+  let hash = 0;
+  for (const char of String(id ?? "")) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return SIM_COLORS[hash % SIM_COLORS.length];
+}
+
+// The short name of a sim id for the map ("sim-2" of "8d0f…/sim-2").
+export function simLabel(id) {
+  const text = String(id ?? "");
+  return text.slice(text.lastIndexOf("/") + 1) || text;
+}
+
+// The cells of the director's cell table `table` as {x, y, size, sim} (x, y the south-west
+// corner; sim the owner's id, null for a cell nobody holds). Row 0 is the south edge.
+export function cellsOf(table) {
+  if (!table || !(table.cell_size_m > 0)) return [];
+  const cells = [];
+  for (let row = 0; row < table.rows; row += 1) {
+    for (let column = 0; column < table.columns; column += 1) {
+      const owner = table.owners[row * table.columns + column];
+      const sim = owner === null || owner === undefined ? null : (table.sims[owner]?.id ?? null);
+      cells.push({ x: column * table.cell_size_m, y: row * table.cell_size_m, size: table.cell_size_m, sim });
+    }
+  }
+  return cells;
+}
+
+// The id of the sim that owns world point (x, y) in `table`, or null.
+export function simAt(table, x, y) {
+  if (!table || !(table.cell_size_m > 0) || x < 0 || y < 0) return null;
+  const column = Math.floor(x / table.cell_size_m);
+  const row = Math.floor(y / table.cell_size_m);
+  if (column >= table.columns || row >= table.rows) return null;
+  const owner = table.owners[row * table.columns + column];
+  return owner === null || owner === undefined ? null : (table.sims[owner]?.id ?? null);
+}
+
+// Each sim of `table` with its cell count, in the table's order.
+export function simCellCounts(table) {
+  const counts = new Map((table?.sims ?? []).map((slot) => [slot.id, 0]));
+  for (const cell of cellsOf(table)) {
+    if (cell.sim !== null) counts.set(cell.sim, (counts.get(cell.sim) ?? 0) + 1);
+  }
+  return [...counts].map(([id, cells]) => ({ id, cells }));
+}
+
 const PLACE_STYLE = {
   settlement: { shape: "square", size: 7, labelBelow: 12 },
   outpost: { shape: "diamond", size: 7, labelBelow: 12 },
@@ -98,7 +152,7 @@ export function createMap(container, { index, onClick, onHover } = {}) {
   canvas.setAttribute("aria-label", "World map");
   container.append(canvas);
   const tiles = new Map();
-  let data = { players: [], mobs: [], places: [], selected: null, pick: null, showLabels: true };
+  let data = { players: [], mobs: [], places: [], selected: null, pick: null, showLabels: true, cells: null };
   let view = { cx: index.world_m / 2, cy: index.world_m / 2, mpp: 8, width: 1, height: 1 };
   let frame = 0;
 
@@ -162,10 +216,59 @@ export function createMap(container, { index, onClick, onHover } = {}) {
         context.drawImage(entry.image, Math.floor(left), Math.floor(top), Math.ceil(edge) + 1, Math.ceil(edge) + 1);
       }
     }
+    drawCells(context);
     drawMobs(context);
     drawPlaces(context);
     drawPlayers(context);
     drawPick(context);
+  }
+
+  // Each cell of the cell table: a light wash and an inset outline in its sim's color (so two
+  // sims' cells side by side keep a gap), and the sim's name in the middle when the cell is big
+  // enough on screen. A cell no sim holds gets a gray hatch.
+  function drawCells(context) {
+    if (!data.cells) return;
+    context.font = "600 13px 'Segoe UI', system-ui, sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    for (const cell of cellsOf(data.cells)) {
+      const [left, top] = worldToScreen(view, cell.x, cell.y + cell.size);
+      const edge = cell.size / view.mpp;
+      if (left > view.width || top > view.height || left + edge < 0 || top + edge < 0) continue;
+      if (cell.sim === null) {
+        context.save();
+        context.beginPath();
+        context.rect(left, top, edge, edge);
+        context.clip();
+        context.strokeStyle = "rgba(160, 160, 160, 0.35)";
+        context.lineWidth = 1;
+        context.beginPath();
+        for (let offset = -edge; offset < edge; offset += 12) {
+          context.moveTo(left + offset, top + edge);
+          context.lineTo(left + offset + edge, top);
+        }
+        context.stroke();
+        context.restore();
+        continue;
+      }
+      const color = simColor(cell.sim);
+      context.globalAlpha = 0.2;
+      context.fillStyle = color;
+      context.fillRect(left, top, edge, edge);
+      context.globalAlpha = 0.9;
+      context.strokeStyle = color;
+      context.lineWidth = 2;
+      context.strokeRect(left + 2, top + 2, Math.max(0, edge - 4), Math.max(0, edge - 4));
+      context.globalAlpha = 1;
+      if (edge >= 56) {
+        const label = simLabel(cell.sim);
+        context.lineWidth = 3;
+        context.strokeStyle = "#12100d";
+        context.strokeText(label, left + edge / 2, top + edge / 2);
+        context.fillStyle = "#ffffff";
+        context.fillText(label, left + edge / 2, top + edge / 2);
+      }
+    }
   }
 
   function drawMobs(context) {

@@ -77,6 +77,9 @@ pub struct PanelConfig {
     /// The Items page: the catalog and the builder. Leave it out and it is off.
     #[serde(default)]
     pub items: Option<ItemsConfig>,
+    /// The Bots page: test bot batches; needs `[players]`. Leave it out and it is off.
+    #[serde(default)]
+    pub bots: Option<BotsConfig>,
 }
 
 /// The server console's settings.
@@ -124,6 +127,55 @@ pub struct ItemsConfig {
     pub design_dir: PathBuf,
     /// The game build of the content folder (`config/client-build.toml`).
     pub client_build_config: PathBuf,
+}
+
+/// The Bots page's settings: the test client that runs the batches.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotsConfig {
+    /// The `nw-testclient` program.
+    pub testclient_bin: PathBuf,
+    /// Its configuration (its `[swarm]` section: start position, walking, login rate).
+    pub testclient_config: PathBuf,
+    /// The `KEY=VALUE` file whose `NW_SECRET_*` lines the batches get.
+    pub testclient_env_file: PathBuf,
+    /// Account names of the bots start with this (letters and digits); the batch letters follow.
+    pub account_prefix: String,
+    /// Character names of the bots start with this (letters only); the batch letters follow.
+    pub character_prefix: String,
+    /// Most bots of all batches together (1 to 20,000).
+    pub max_bots: u32,
+}
+
+/// Most bots `[bots] max_bots` may allow.
+pub const MAX_BOTS_LIMIT: u32 = 20_000;
+
+/// Checks `[bots]`; `has_players`: `[players]` is there too.
+fn check_bots(bots: &BotsConfig, has_players: bool) -> Result<(), PanelConfigError> {
+    let invalid = |key, reason| Err(PanelConfigError::Invalid { key, reason });
+    if !has_players {
+        return invalid("bots", "needs the [players] section (who is online)");
+    }
+    let account_ok = !bots.account_prefix.is_empty()
+        && bots
+            .account_prefix
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric());
+    if !account_ok {
+        return invalid("bots.account_prefix", "must be letters and digits");
+    }
+    let character_ok = !bots.character_prefix.is_empty()
+        && bots
+            .character_prefix
+            .chars()
+            .all(|c| c.is_ascii_alphabetic());
+    if !character_ok {
+        return invalid("bots.character_prefix", "must be letters only");
+    }
+    if !(1..=MAX_BOTS_LIMIT).contains(&bots.max_bots) {
+        return invalid("bots.max_bots", "must be 1 to 20000");
+    }
+    Ok(())
 }
 
 /// The world chat log's settings.
@@ -236,6 +288,9 @@ impl PanelConfig {
                     reason: "must be 1 to 3650",
                 });
             }
+        }
+        if let Some(bots) = &self.bots {
+            check_bots(bots, self.players.is_some())?;
         }
         Ok(())
     }

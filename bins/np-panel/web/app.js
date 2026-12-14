@@ -3,6 +3,7 @@
 import { api, atLeast, element, toast } from "./api.js";
 import { mountConsole } from "./console.js";
 import { mountAudit } from "./audit.js";
+import { mountBots } from "./bots.js";
 import { mountChat } from "./chat.js";
 import { mountItems } from "./items.js";
 import { mountMap } from "./map.js";
@@ -20,6 +21,7 @@ const PAGES = [
   { id: "quests", title: "Quests", mount: mountQuests },
   { id: "chat", title: "World chat", mount: mountChat },
   { id: "players", title: "Players", mount: mountPlayers },
+  { id: "bots", title: "Bots", mount: mountBots, role: "moderator" },
   { id: "users", title: "Panel users", mount: mountUsers, role: "admin" },
   { id: "audit", title: "Audit log", mount: mountAudit, role: "admin" },
 ];

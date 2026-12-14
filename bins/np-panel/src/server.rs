@@ -21,6 +21,8 @@ use crate::auth::store::Store;
 use crate::auth::{
     Lockout, PanelUser, Role, SESSION_IDLE_MS, session_cookie, session_token, token_hash,
 };
+use crate::bots::BotPage;
+use crate::bots::api::bots_routes;
 use crate::chat::Chat;
 use crate::chat::api::chat_routes;
 use crate::console::Console;
@@ -54,6 +56,7 @@ pub struct AppState {
     pub(crate) players: Option<Players>,
     pub(crate) chat: Option<Chat>,
     pub(crate) items: Option<Items>,
+    pub(crate) bots: Option<BotPage>,
 }
 
 impl AppState {
@@ -70,6 +73,7 @@ impl AppState {
             players: None,
             chat: None,
             items: None,
+            bots: None,
         }
     }
 
@@ -105,6 +109,15 @@ impl AppState {
     pub fn with_items(self, items: Items) -> Self {
         Self {
             items: Some(items),
+            ..self
+        }
+    }
+
+    /// The same panel with the Bots page.
+    #[must_use]
+    pub fn with_bots(self, bots: BotPage) -> Self {
+        Self {
+            bots: Some(bots),
             ..self
         }
     }
@@ -190,6 +203,7 @@ pub fn router(state: AppState) -> Router {
         .merge(chat_routes())
         .merge(items_routes())
         .merge(quest_routes())
+        .merge(bots_routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,

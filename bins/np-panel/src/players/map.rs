@@ -4,8 +4,9 @@
 //!
 //! - `GET /api/map/index`: the tile pyramid of `content-tool map-tiles` (`tiles.json`).
 //! - `GET /api/map/tiles/{level}/{row}/{column}`: one tile (PNG).
-//! - `GET /api/map/live?mobs=1`: the online players and the sims; with `mobs`, the awake mobs as
-//!   `[x, y, state]`.
+//! - `GET /api/map/live?mobs=1&cells=1`: the online players and the sims; with `mobs`, the awake
+//!   mobs as `[x, y, state]`; with `cells`, the director's newest cell table (which sim owns
+//!   which map cell; `null` before the first one comes).
 //! - `GET /api/map/ground?x=X&y=Y`: the terrain height there, `{z}` (null off the terrain or
 //!   before the world is read).
 
@@ -85,6 +86,8 @@ async fn tile(
 struct LiveQuery {
     #[serde(default)]
     mobs: Option<u8>,
+    #[serde(default)]
+    cells: Option<u8>,
 }
 
 async fn live(State(state): State<AppState>, Query(query): Query<LiveQuery>) -> Response {
@@ -99,11 +102,13 @@ async fn live(State(state): State<AppState>, Query(query): Query<LiveQuery>) -> 
             .map(|mob| [mob.x, mob.y, f32::from(mob.state)])
             .collect()
     });
+    let cells = query.cells.filter(|on| *on != 0).and(view.table);
     Json(json!({
         "now_ms": nw_common::time::unix_ms(),
         "players": view.players,
         "sims": view.sims,
         "mobs": mobs,
+        "cells": cells,
     }))
     .into_response()
 }

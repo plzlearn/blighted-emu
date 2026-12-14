@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Live map: the world map with places, online players and (if wanted) awake mobs, updated
-// every second. Click a player to pick them; moderators can then kick them, or teleport them to a
+// every second, and (if wanted) which sim runs which part of the world. Click a player to pick them; moderators can then kick them, or teleport them to a
 // spot clicked on the map or to a place.
 import { api, atLeast, element, toast } from "./api.js";
-import { createMap } from "./map-view.js";
+import { createMap, simAt, simCellCounts, simColor, simLabel } from "./map-view.js";
 import { formatPoint, placeGroups, placeKey } from "./players-model.js";
 
 const LIVE_EVERY_MS = 1000;
@@ -17,16 +17,18 @@ export function mountMap(root, user) {
   const canModerate = atLeast(user, "moderator");
   let map = null;
   let places = [];
-  let live = { players: [], mobs: null, sims: [] };
+  let live = { players: [], mobs: null, sims: [], cells: null };
+  let hover = null;
   let selected = null;
   let picking = false;
   let pick = null;
   let timer = 0;
   let stopped = false;
-  const layers = { players: true, bots: true, mobs: false, towns: true, shrines: false, dungeons: false, labels: true };
+  const layers = { players: true, bots: true, mobs: false, sims: false, towns: true, shrines: false, dungeons: false, labels: true };
 
   const mapBox = element("div", { class: "map-box" });
   const readout = element("div", { class: "map-readout" }, "–");
+  const simLegend = element("div", { class: "sim-legend hidden" });
   const status = element("div", { class: "banner warn hidden" });
   const playerFilter = element("input", { type: "search", placeholder: "Filter players", "aria-label": "Filter players" });
   const playerList = element("ul", { class: "plain player-list" });
@@ -36,6 +38,7 @@ export function mountMap(root, user) {
     ["players", "Players"],
     ["bots", "Bots"],
     ["mobs", "Awake mobs"],
+    ["sims", "Sim cells"],
     ...PLACE_LAYERS.map((layer) => [layer.id, layer.label]),
     ["labels", "Names"],
   ].map(([id, label]) =>
@@ -47,7 +50,8 @@ export function mountMap(root, user) {
         checked: layers[id],
         onchange: (event) => {
           layers[id] = event.target.checked;
-          if (id === "mobs") refreshLive();
+          if (id === "mobs" || id === "sims") refreshLive();
+          if (id === "sims") renderLegend();
           paint();
         },
       }),
@@ -65,7 +69,7 @@ export function mountMap(root, user) {
       element(
         "div",
         { class: "map-side" },
-        element("div", { class: "card" }, element("h2", {}, "Layers"), element("div", { class: "layer-list" }, ...layerBoxes)),
+        element("div", { class: "card" }, element("h2", {}, "Layers"), element("div", { class: "layer-list" }, ...layerBoxes), simLegend),
         selectedBox,
         element("div", { class: "card" }, element("div", { class: "card-head" }, element("h2", {}, "Online")), playerFilter, playerList),
       ),
@@ -91,6 +95,7 @@ export function mountMap(root, user) {
       selected: selected?.name ?? null,
       pick,
       showLabels: layers.labels,
+      cells: layers.sims ? live.cells : null,
     });
   }
 
@@ -108,8 +113,9 @@ export function mountMap(root, user) {
       map = createMap(mapBox, {
         index,
         onClick: clicked,
-        onHover: ({ x, y }) => {
-          readout.textContent = `x ${Math.round(x)}  y ${Math.round(y)}`;
+        onHover: (point) => {
+          hover = point;
+          renderReadout();
         },
       });
     }
@@ -125,13 +131,16 @@ export function mountMap(root, user) {
   async function refreshLive() {
     clearTimeout(timer);
     try {
-      live = await api(`/api/map/live${layers.mobs ? "?mobs=1" : ""}`);
+      const asks = [layers.mobs ? "mobs=1" : "", layers.sims ? "cells=1" : ""].filter(Boolean);
+      live = await api(`/api/map/live${asks.length ? `?${asks.join("&")}` : ""}`);
       if (selected) {
         const now = live.players.find((player) => player.name === selected.name);
         selected = now ? { ...selected, ...now, online: true } : { ...selected, online: false };
         refreshSelected();
       }
       renderList();
+      renderLegend();
+      renderReadout();
       paint();
     } catch (failure) {
       if (failure.status === 404) {
@@ -142,6 +151,43 @@ export function mountMap(root, user) {
       }
     }
     if (!stopped) timer = setTimeout(refreshLive, LIVE_EVERY_MS);
+  }
+
+  // The pointer's world point, and with the sim cells on, the sim that runs it.
+  function renderReadout() {
+    if (!hover) return;
+    const where = `x ${Math.round(hover.x)}  y ${Math.round(hover.y)}`;
+    if (!layers.sims || !live.cells) {
+      readout.textContent = where;
+      return;
+    }
+    const sim = simAt(live.cells, hover.x, hover.y);
+    readout.textContent = `${where}  ·  ${sim ? simLabel(sim) : "no sim"}`;
+  }
+
+  // The sims of the cell table with their color, cells and players, under the layer boxes.
+  function renderLegend() {
+    simLegend.classList.toggle("hidden", !layers.sims);
+    if (!layers.sims) return;
+    if (!live.cells) {
+      simLegend.replaceChildren(element("p", { class: "muted small" }, "No cell table from the world director yet."));
+      return;
+    }
+    const players = new Map(live.sims.map((sim) => [sim.id, sim.players]));
+    const rows = simCellCounts(live.cells).map(({ id, cells }) =>
+      element(
+        "li",
+        {},
+        element("span", { class: "swatch", style: `background: ${simColor(id)}` }),
+        element("span", {}, simLabel(id)),
+        element("span", { class: "muted" }, ` · ${cells} ${cells === 1 ? "cell" : "cells"} · ${players.get(id) ?? 0} online`),
+      ),
+    );
+    simLegend.replaceChildren(
+      element("h3", {}, `Sim cells (${live.cells.columns} × ${live.cells.rows}, ${Math.round(live.cells.cell_size_m)} m)`),
+      element("ul", { class: "plain" }, ...rows),
+      element("p", { class: "muted small" }, `Cell table version ${live.cells.version}. Sims without cells (tutorial, instances) are not shown.`),
+    );
   }
 
   function renderList() {

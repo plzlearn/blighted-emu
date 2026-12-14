@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { levelFor, nearestOnScreen, screenToWorld, tileSquare, visibleTiles, worldToScreen, zoomAt } from "./map-view.js";
+import { SIM_COLORS, cellsOf, levelFor, nearestOnScreen, screenToWorld, simAt, simCellCounts, simColor, simLabel, tileSquare, visibleTiles, worldToScreen, zoomAt } from "./map-view.js";
 
 const index = {
   world_m: 1024,
@@ -57,4 +57,57 @@ test("a click picks the nearest thing within the radius", () => {
   ];
   assert.equal(nearestOnScreen(view, players, 54, 50).name, "b");
   assert.equal(nearestOnScreen(view, players, 90, 90), null);
+});
+
+// A 3 x 2 checkerboard of two sims, the last cell held by nobody.
+const table = {
+  version: 7,
+  cell_size_m: 2048,
+  columns: 3,
+  rows: 2,
+  sims: [{ id: "sim-1", generation: 1 }, { id: "sim-2", generation: 2 }],
+  owners: [0, 1, 0, 1, 0, null],
+};
+
+test("the cells of a cell table go row by row from the south-west corner", () => {
+  const cells = cellsOf(table);
+  assert.equal(cells.length, 6);
+  assert.deepEqual(cells[0], { x: 0, y: 0, size: 2048, sim: "sim-1" });
+  assert.deepEqual(cells[1], { x: 2048, y: 0, size: 2048, sim: "sim-2" });
+  assert.deepEqual(cells[3], { x: 0, y: 2048, size: 2048, sim: "sim-2" });
+  assert.deepEqual(cells[5], { x: 4096, y: 2048, size: 2048, sim: null });
+  assert.deepEqual(cellsOf(null), []);
+  assert.deepEqual(cellsOf({ ...table, cell_size_m: 0 }), []);
+});
+
+test("the sim of a point comes from its cell", () => {
+  assert.equal(simAt(table, 100, 100), "sim-1");
+  assert.equal(simAt(table, 2048, 10), "sim-2");
+  assert.equal(simAt(table, 100, 3000), "sim-2");
+  assert.equal(simAt(table, 5000, 3000), null, "nobody holds it");
+  assert.equal(simAt(table, 7000, 10), null, "east of the grid");
+  assert.equal(simAt(table, -1, 10), null);
+  assert.equal(simAt(null, 1, 1), null);
+});
+
+test("each sim gets its cell count, sims without cells too", () => {
+  assert.deepEqual(simCellCounts(table), [
+    { id: "sim-1", cells: 3 },
+    { id: "sim-2", cells: 2 },
+  ]);
+  assert.deepEqual(simCellCounts({ ...table, owners: [0, 0, 0, 0, 0, 0] }), [
+    { id: "sim-1", cells: 6 },
+    { id: "sim-2", cells: 0 },
+  ]);
+});
+
+test("a sim's color follows its number, not its place in the list", () => {
+  assert.equal(simColor("sim-1"), SIM_COLORS[0]);
+  assert.equal(simColor("sim-3"), SIM_COLORS[2]);
+  assert.equal(simColor(`sim-${SIM_COLORS.length + 1}`), SIM_COLORS[0]);
+  assert.equal(simColor("sim-tutorial"), simColor("sim-tutorial"));
+  assert.ok(SIM_COLORS.includes(simColor("sim-tutorial")));
+  assert.ok(!SIM_COLORS.includes("#338ced"), "blue is the players'");
+  assert.equal(simLabel("world/sim-2"), "sim-2");
+  assert.equal(simLabel("sim-4"), "sim-4");
 });
