@@ -31,6 +31,10 @@ use crate::retail_home_points::{FAST_TRAVEL_POINTS, RetailTownPoint, TOWN_POINTS
 
 /// Milliseconds in a second.
 const MS_PER_SECOND: f64 = 1_000.0;
+/// The `ContainerTypeID` of a settlement storage chest in `EncumbranceData` (Inferred: the
+/// medium storage, 10000 in tenths of the shown weight, 1000.0; the storage slice that names
+/// the row of a settlement storage was not read).
+pub const SETTLEMENT_STORAGE_CONTAINER: &str = "StorageMedium";
 /// The channel of a fast travel when no layer sets it (Observed, see the module note).
 const OBSERVED_CHANNEL_MS: u64 = 10_000;
 /// The wait from an accepted unstuck to its move when no layer sets it (Observed).
@@ -390,6 +394,9 @@ pub struct TravelRules {
     capital_rotations: HashMap<u64, [f32; 4]>,
     /// The player's encumbrance limit (`EncumbranceBaseMax` of the player container).
     pub encumbrance_max: Option<f64>,
+    /// The weight limit of a settlement storage chest (`EncumbranceBaseMax` of
+    /// [`SETTLEMENT_STORAGE_CONTAINER`]), before the storage standing bonus.
+    pub storage_max: Option<f64>,
     /// The channel of a fast travel, milliseconds.
     pub channel_ms: u64,
     /// The wait from an accepted unstuck to its move, milliseconds.
@@ -475,6 +482,16 @@ impl TravelRules {
             .flat_map(|table| &table.rows)
             .find(|row| row.container_type_id == PLAYER_CONTAINER)
             .map(|row| row.encumbrance_base_max as f64);
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "a storage limit of a few thousand"
+        )]
+        let storage_max = tables
+            .encumbrance_data
+            .iter()
+            .flat_map(|table| &table.rows)
+            .find(|row| row.container_type_id == SETTLEMENT_STORAGE_CONTAINER)
+            .map(|row| row.encumbrance_base_max as f64);
         let camp_territories = tables
             .territory_definition
             .iter()
@@ -502,6 +519,7 @@ impl TravelRules {
         )
         .with_housing(house_types(tables), &level.plots, furniture(tables, kits))
         .with_teleporters(&level.teleporters);
+        rules.storage_max = storage_max;
         rules.camp_territories = camp_territories;
         rules.capital_rotations = by_capital_id(&level.capitals, |capital| capital.rotation);
         rules.territories = territories;
@@ -635,6 +653,7 @@ impl TravelRules {
             capitals,
             capital_rotations: HashMap::new(),
             encumbrance_max,
+            storage_max: None,
             channel_ms: millis(keys.fast_travel_channeling_seconds, OBSERVED_CHANNEL_MS),
             unstuck_delay_ms: millis(keys.unstuck_delay_seconds, OBSERVED_UNSTUCK_DELAY_MS),
             unstuck_cooldown_ms: millis(

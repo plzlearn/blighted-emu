@@ -64,6 +64,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use bevy_ecs::entity::Entity;
+use nw_content::character_points::TerritoryBonusKind;
 use nw_content::chest_lockouts::CONTAINER_LOCKOUT_MS;
 use nw_content::corpse_times::{DEFAULT_CORPSE_MS, SKINNED_CORPSE_MS, corpse_ms};
 use nw_content::gathering::{Gatherable, InstancedObject, ONE_GATHERER};
@@ -495,6 +496,18 @@ fn work_done_ms(elapsed_ms: u64, efficiency: f32) -> u64 {
     (steps.saturating_mul(PROGRESS_STEP_MS) as f32 * efficiency) as u64
 }
 
+/// The work `work_ms` of a gather by hand takes at speed `speed` (1 for none; the territory
+/// gathering speed standing bonus raises it), rounded down.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a gather's ms of a few minutes at a positive speed"
+)]
+fn hand_work_ms(work_ms: u64, speed: f32) -> u64 {
+    (work_ms as f32 / speed.max(1.0)) as u64
+}
+
 impl SimWorld {
     /// The nodes depleted since the last call, for the world database. An instance sim's nodes
     /// are its instance's own ([`Self::fresh_instance_nodes`]): none is kept for the level.
@@ -664,8 +677,15 @@ impl SimWorld {
             }
             return;
         }
-        let tool_efficiency =
-            (!gatherable.by_hand).then(|| self.gather_efficiency(entity, &gatherable));
+        // The gathering speed standing bonus of the territory the player is in.
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a speed of a few units fits an f32"
+        )]
+        let territory_speed =
+            (1.0 + self.territory_bonus_here(entity, TerritoryBonusKind::GatherRate)) as f32;
+        let tool_efficiency = (!gatherable.by_hand)
+            .then(|| self.gather_efficiency(entity, &gatherable) * territory_speed);
         let needed = request.gatherable.map_or(ONE_GATHERER, |crc| {
             self.content.gatherables.gatherers_needed(crc)
         });
@@ -743,7 +763,8 @@ impl SimWorld {
                 )
             }
             None => (
-                work_ms.div_ceil(GATHER_TICK_MS) * GATHER_TICK_MS + GATHER_TICK_MS,
+                hand_work_ms(work_ms, territory_speed).div_ceil(GATHER_TICK_MS) * GATHER_TICK_MS
+                    + GATHER_TICK_MS,
                 HAND_EFFICIENCY,
             ),
         };
@@ -2702,6 +2723,13 @@ pub(crate) mod tests {
     use crate::player_content::PlayerContent;
     use crate::world::gear;
     use crate::world::tests::{NOW, SERVER_TIME, admit_at, connection, world_with_spawns};
+
+    #[test]
+    fn a_gathering_speed_bonus_shortens_a_gather_by_hand() {
+        assert_eq!(hand_work_ms(3_000, 1.0), 3_000);
+        assert_eq!(hand_work_ms(3_000, 1.05), 2_857);
+        assert_eq!(hand_work_ms(3_000, 0.5), 3_000, "never slower");
+    }
 
     /// The retail threshold effects of Strength 25 and 250 and Constitution 50 (build 25810808)
     /// add mining efficiency, yield and luck to a player that holds their abilities.

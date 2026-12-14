@@ -32,7 +32,9 @@ mod rolls;
 pub(super) use charms::{CharmRefusal, CharmTarget};
 pub(super) use durability::RepairPick;
 use holdings::Holdings;
-pub(super) use holdings::{ItemRefusal, MAX_CONTAINER_SLOTS, MovedStack};
+pub(super) use holdings::{
+    ItemRefusal, MAX_CONTAINER_SLOTS, MovedStack, StorageAccess, StorageSummary,
+};
 pub(super) use ledger::{ItemChange, ItemReason};
 pub(super) use rolls::BagEntry;
 

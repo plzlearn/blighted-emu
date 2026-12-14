@@ -69,6 +69,7 @@ use nw_bus::{
     Point, StoredPoint,
 };
 use nw_content::camps::default_camp;
+use nw_content::character_points::TerritoryBonusKind::{HouseItems, PropertyTax};
 use nw_content::progression::{AZOTH_PROGRESSION, CAMPING_PROGRESSION};
 use nw_messages::facet::component as player_component;
 use nw_messages::items::{FIRST_VERSION, FullList};
@@ -104,6 +105,7 @@ use super::housing_states::{HouseViews, decoration_points, house_decoration};
 use super::quest_objects::gain_experience;
 use super::siege_structures::GateDoor;
 use super::statics::{interaction_enabled, interactor_target};
+use super::territory_bonuses::{bonus_points_of, cut_fee};
 use super::wallet::CoinReason;
 use super::{Body, Placement, Player, SimWorld, Vitals, gather_answer, send_now, unix_ns};
 use nw_world::door_frames::DoorFrame;
@@ -461,6 +463,18 @@ impl TravelState {
             .fold(0.0, f32::max)
     }
 
+    /// Whether it has the town point of town or outpost territory `territory`
+    /// ([`SimWorld::visit_town`]).
+    pub(super) fn visited_town(&self, territory: u16) -> bool {
+        self.saved.visited_towns.contains(&territory)
+    }
+
+    /// The territories of the town points it has, to change in a test.
+    #[cfg(test)]
+    pub(super) fn visited_towns_mut(&mut self) -> &mut Vec<u16> {
+        &mut self.saved.visited_towns
+    }
+
     /// The homes it owns.
     pub(super) fn homes(&self) -> &[OwnedHome] {
         &self.saved.homes
@@ -527,6 +541,18 @@ impl TravelState {
             self.breadcrumbs.pop_front();
         }
     }
+}
+
+/// The tax due each period on house `home` of player `player`: its house type's tax
+/// ([`HousingRules::tax`]) cut by the player's property tax standing bonus in the house's
+/// territory; `None` for an unknown house type.
+fn house_tax(rules: &TravelRules, player: &Player, home: &OwnedHome) -> Option<u64> {
+    let house_type = rules.house_type_of_crc(home.record.house_type)?;
+    let points = bonus_points_of(player, home.record.territory, PropertyTax);
+    Some(cut_fee(
+        u64::from(rules.housing.tax(house_type)),
+        PropertyTax.total(points),
+    ))
 }
 
 /// The position of a stored point.
@@ -1875,14 +1901,13 @@ impl SimWorld {
             .world
             .get_mut::<Player>(entity)
             .is_some_and(|mut player| {
-                let Some(house_type) = player
+                let Some(tax) = player
                     .travel
                     .home(&plot.id)
-                    .and_then(|home| rules.house_type_of_crc(home.record.house_type))
+                    .and_then(|home| house_tax(rules, &player, home))
                 else {
                     return false;
                 };
-                let tax = u64::from(rules.housing.tax(house_type));
                 if player.coins < tax {
                     return false;
                 }
@@ -1912,10 +1937,11 @@ impl SimWorld {
             .world
             .get_mut::<Player>(entity)
             .and_then(|mut player| {
-                let house_type = player.travel.named_home(plot)?.record.house_type;
-                rules.house_type_of_crc(house_type)
+                player.travel.named_home(plot)?;
+                let home = player.travel.home(&plot.id)?;
+                house_tax(rules, &player, home)
             })
-            .map_or(0, |house_type| rules.housing.tax(house_type));
+            .map_or(0, |tax| u32::try_from(tax).unwrap_or(u32::MAX));
         self.send_travel(
             entity,
             &[ServerMessage::Travel(TravelServerMsg::TaxesDue {
@@ -2043,11 +2069,15 @@ impl SimWorld {
         let furniture = rules.furniture(item);
         let (result, index) = match plot.and_then(|plot| {
             let mut player = self.world.get_mut::<Player>(entity)?;
-            let max_items = player
-                .travel
-                .home(&plot)
-                .and_then(|home| rules.house_type_of_crc(home.record.house_type))
-                .map_or(usize::MAX, |house_type| house_type.max_items);
+            let max_items = player.travel.home(&plot).map_or(usize::MAX, |home| {
+                rules
+                    .house_type_of_crc(home.record.house_type)
+                    .map_or(usize::MAX, |house_type| {
+                        let points = bonus_points_of(&player, home.record.territory, HouseItems);
+                        let more = usize::try_from(HouseItems.whole_total(points)).unwrap_or(0);
+                        house_type.max_items.saturating_add(more)
+                    })
+            });
             let Some(furniture) = furniture else {
                 return Some((DECORATION_INVALID_ITEM_ID, u16::MAX));
             };
@@ -3907,6 +3937,41 @@ mod tests {
             plot_ref().extra,
             "the ids were learnt"
         );
+    }
+
+    #[test]
+    fn a_property_tax_standing_bonus_cuts_the_taxes_due_in_the_house_s_territory() {
+        use nw_content::character_points::territory_pool_crc;
+        const POINTS: u16 = 2;
+        let (mut world, entity) = home_owner(TIER_2_COST);
+        travel_answers(&mut world, NOW + 2);
+        let taxes_due = |world: &mut SimWorld, now_ms| {
+            housing_call(
+                world,
+                |header| TravelClientMsg::TaxesDue {
+                    header,
+                    plot: plot_ref(),
+                },
+                now_ms,
+            );
+            match travel_answers(world, now_ms).as_slice() {
+                [TravelServerMsg::TaxesDue { amount, .. }] => *amount,
+                other => panic!("{other:?}"),
+            }
+        };
+        let full = taxes_due(&mut world, NOW + 3);
+        assert!(full > 0);
+        {
+            let mut player = world.world.get_mut::<Player>(entity).expect("player");
+            let pool = territory_pool_crc(&TERRITORY.to_string());
+            player.masteries = std::mem::take(&mut player.masteries).with_territory_points(&[(
+                pool,
+                PropertyTax.crc(),
+                POINTS,
+            )]);
+        }
+        let cut = cut_fee(u64::from(full), PropertyTax.total(POINTS));
+        assert_eq!(u64::from(taxes_due(&mut world, NOW + 4)), cut);
     }
 
     #[test]

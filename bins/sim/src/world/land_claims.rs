@@ -163,11 +163,14 @@ const NOT_STORED: &str = "The database did not take the change.";
 /// Observed (every retail 2997 of the capture index with a recipe fee, 211 crafts): the fee the
 /// client showed was the recipe fee x crafts x 0.5 for crafting and refining recipes alike, or
 /// less by a share that is the same within one capture (up to 17 %: the player's territory
-/// standing discount, whose size per standing card is in no game table, so it is **Unknown**
-/// and not taken off here). Odd totals went down, 12 of 12 (35 crafts of a 1-coin recipe showed
+/// standing discount). Odd totals went down, 12 of 12 (35 crafts of a 1-coin recipe showed
 /// 17 in `20261008-114334-208` at 1791452808021, 75 showed 37 in `Playthrough_Part_07` at
 /// 1793194380608).
-pub(super) fn station_fee(details: &RecipeDetails, crafts: u32) -> u32 {
+///
+/// `cut` is the share the player's station fee standing bonus takes off in the territory
+/// (`TB_TaxStations`, [`nw_content::character_points::TerritoryBonusKind::total`]; 0 for
+/// none). Inferred: it multiplies the rate before the rounding down.
+pub(super) fn station_fee(details: &RecipeDetails, crafts: u32, cut: f64) -> u32 {
     let base = u64::from(details.fee) * u64::from(crafts);
     if base == 0 {
         return 0;
@@ -177,8 +180,9 @@ pub(super) fn station_fee(details: &RecipeDetails, crafts: u32) -> u32 {
     } else {
         TERRITORY_GOVERNANCE.crafting_fee
     };
+    let kept = 1.0 - cut.clamp(0.0, 1.0);
     // A fee and a count of u32 times a rate below 1 fit a u32.
-    let fee = (base as f64 * f64::from(rate)).floor() as u32;
+    let fee = (base as f64 * f64::from(rate) * kept).floor() as u32;
     fee.max(LEAST_STATION_FEE)
 }
 
@@ -1257,12 +1261,33 @@ mod tests {
         // Observed (retail 2997 fees): 35 crafts of a 1-coin refining recipe showed 17, 75
         // showed 37, 5 crafts of a 4-coin recipe 10, one craft of a 1-coin recipe 1, one of a
         // 50-coin research note 25.
-        assert_eq!(station_fee(&refining(1), 35), 17);
-        assert_eq!(station_fee(&refining(1), 75), 37);
-        assert_eq!(station_fee(&refining(4), 5), 10);
-        assert_eq!(station_fee(&refining(1), 1), LEAST_STATION_FEE);
-        assert_eq!(station_fee(&crafting(50), 1), 25);
-        assert_eq!(station_fee(&crafting(0), 10), 0, "a free recipe stays free");
+        assert_eq!(station_fee(&refining(1), 35, 0.0), 17);
+        assert_eq!(station_fee(&refining(1), 75, 0.0), 37);
+        assert_eq!(station_fee(&refining(4), 5, 0.0), 10);
+        assert_eq!(station_fee(&refining(1), 1, 0.0), LEAST_STATION_FEE);
+        assert_eq!(station_fee(&crafting(50), 1, 0.0), 25);
+        assert_eq!(
+            station_fee(&crafting(0), 10, 0.0),
+            0,
+            "a free recipe stays free"
+        );
+    }
+
+    #[test]
+    fn a_station_fee_standing_bonus_cuts_the_fee_before_the_rounding() {
+        let crafting = |fee| RecipeDetails {
+            fee,
+            ..RecipeDetails::default()
+        };
+        // 100 crafts of 2 coins at 0.5: 100 coins, 95 with a 5 % cut, 80 with the -19.1 % the
+        // retail screen showed for 5 points (80.9 goes down).
+        assert_eq!(station_fee(&crafting(2), 100, 0.05), 95);
+        assert_eq!(station_fee(&crafting(2), 100, 0.191), 80);
+        assert_eq!(
+            station_fee(&crafting(1), 1, 0.191),
+            LEAST_STATION_FEE,
+            "a paid fee stays paid"
+        );
     }
 
     #[test]

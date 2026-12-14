@@ -297,7 +297,13 @@ impl SimWorld {
             ItemCallMsg::UpdateStorageSession { storage, .. }
                 if self.storage_exists(entity, &storage) =>
             {
-                self.with_gear(entity, |gear, _| gear.open_storage(storage, false));
+                let near = self.storage_here(entity) == Some(storage);
+                let access = self.storage_access(entity, &storage);
+                let bonus = self.storage_bonus(entity, &storage);
+                tracing::debug!(player = number, ?storage, near, ?access, "storage session");
+                self.with_gear(entity, |gear, _| {
+                    gear.open_storage(storage, near, access, bonus);
+                });
             }
             ItemCallMsg::UpdateStorageSession { storage, .. } => {
                 tracing::info!(
@@ -763,7 +769,7 @@ impl SimWorld {
             return Ok(named);
         }
         if self.storage_exists(entity, &named) {
-            return if settlements.is_empty() {
+            return if self.content.settlements.is_empty() {
                 Ok(named)
             } else {
                 Err(Suspect::FarStorage)
@@ -843,6 +849,12 @@ impl SimWorld {
                 self.anti_cheat_ms(),
             );
         }
+        // The storage standing bonus of the chest: its weight limit the client shows
+        // ([`SimWorld::storage_limit`] keeps the same one).
+        let storage_bonus = match &storage {
+            Some(Ok(storage)) => self.storage_bonus(entity, storage),
+            _ => 0,
+        };
         let Some(mut player) = self.world.get_mut::<Player>(entity) else {
             return;
         };
@@ -858,7 +870,7 @@ impl SimWorld {
             }
             None => match storage {
                 Some(Ok(storage)) => {
-                    gear.open_storage(storage, true);
+                    gear.open_storage(storage, true, StorageAccess::GiveAndTake, storage_bonus);
                     gather_answer(number, request, GATHER_ACCEPTED, name)
                 }
                 Some(Err(_)) | None => gather_answer(number, request, GATHER_BUSY, NO_NAME),
@@ -2208,6 +2220,97 @@ mod tests {
             view_from_afar(&mut world, STORAGE);
             deposit_flint(&mut world);
             assert_eq!(gear_of(&world).bag_count(FLINT), FLINTS);
+        }
+
+        #[test]
+        fn a_visited_settlement_s_storage_takes_items_from_afar_and_another_only_gives_back() {
+            /// The Ebonscale Reach capital, of territory 30253 (`TOWN_POINTS`).
+            const EBONSCALE_REACH: u64 = 0x4f43_c63c_9b90_25b3;
+            const EBONSCALE_TERRITORY: u16 = 30_253;
+            use crate::trading_post::{settlement_storage, settlement_wire_id};
+            let remote = settlement_storage(settlement_wire_id(EBONSCALE_REACH));
+            let mut world = world_with_flint_rules();
+            let mut content = (*world.content).clone();
+            let mut wire = [0; size_of::<u64>()];
+            wire.copy_from_slice(&STORAGE[..size_of::<u64>()]);
+            content.settlements = crate::trading_post::Settlements::of(vec![
+                crate::trading_post::Settlement {
+                    id: u64::from_be_bytes(wire),
+                    x: 0.0,
+                    y: 10.0,
+                },
+                crate::trading_post::Settlement {
+                    id: settlement_wire_id(EBONSCALE_REACH),
+                    x: 5_000.0,
+                    y: 10.0,
+                },
+            ]);
+            world.content = Arc::new(content);
+            let entity = world.by_connection[&connection(1)];
+            let show_remote = |world: &mut SimWorld| {
+                world.item_call(
+                    &connection(1),
+                    ItemCallMsg::UpdateStorageSession {
+                        header: header(),
+                        storage: remote,
+                    },
+                    NOW,
+                );
+            };
+            let set_visited = |world: &mut SimWorld, visited: bool| {
+                let mut player = world.world.get_mut::<Player>(entity).expect("player");
+                let towns = player.travel.visited_towns_mut();
+                towns.retain(|town| *town != EBONSCALE_TERRITORY);
+                if visited {
+                    towns.push(EBONSCALE_TERRITORY);
+                }
+            };
+            // At the outpost's storage, Ebonscale Reach not visited and empty: only shown.
+            show_remote(&mut world);
+            deposit_flint(&mut world);
+            assert_eq!(gear_of(&world).bag_count(FLINT), FLINTS, "view only");
+            // Visited: items go there from here.
+            set_visited(&mut world, true);
+            show_remote(&mut world);
+            deposit_flint(&mut world);
+            assert_eq!(
+                gear_of(&world).bag_count(FLINT),
+                0,
+                "sent to Ebonscale Reach"
+            );
+            assert_eq!(
+                gear_of(&world)
+                    .stored_items(&remote)
+                    .map(|items| items.len()),
+                Some(1)
+            );
+            // Not visited but holding items: they only come back.
+            set_visited(&mut world, false);
+            show_remote(&mut world);
+            let stored = gear_of(&world).open_stacks()[0].1;
+            world.item_call(
+                &connection(1),
+                ItemCallMsg::TakeItem {
+                    header: header(),
+                    container: own_container(),
+                    instance: stored,
+                    quantity: 0,
+                },
+                NOW,
+            );
+            assert_eq!(gear_of(&world).bag_count(FLINT), FLINTS, "taken back");
+            deposit_flint(&mut world);
+            assert_eq!(gear_of(&world).bag_count(FLINT), FLINTS, "nothing goes in");
+            // Away from every storage, even a visited one is only shown.
+            set_visited(&mut world, true);
+            walk_to(&mut world, crate::trading_post::STORAGE_REACH_M * 10.0);
+            show_remote(&mut world);
+            deposit_flint(&mut world);
+            assert_eq!(
+                gear_of(&world).bag_count(FLINT),
+                FLINTS,
+                "away from a storage"
+            );
         }
 
         #[test]

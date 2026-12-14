@@ -32,6 +32,7 @@ use std::sync::Arc;
 use bevy_ecs::entity::Entity;
 use nw_bus::{ConnectionRef, ItemState, PlayerShopPurchase};
 use nw_common::time::unix_ms;
+use nw_content::character_points::TerritoryBonusKind::TradingPostFee;
 use nw_content::progression::Mastery;
 use nw_db::{
     CharacterOrders, CharacterSave, Completed, DbError, Delivery, DeliveryNotice, NewOrder, Order,
@@ -68,6 +69,7 @@ use uuid::Uuid;
 use super::anti_cheat::Suspect;
 use super::gear::{BagEntry, Gear, ItemReason, ItemRefusal, MAX_CONTAINER_SLOTS, MovedStack};
 use super::quest_objects::with_coins;
+use super::territory_bonuses::{cut_fee, cut_rate};
 use super::wallet::CoinReason;
 use super::{Body, Player, SimWorld, gather_answer, send_now};
 use crate::server::{saved_rolls, stored_values};
@@ -1039,7 +1041,11 @@ impl SimWorld {
         let Some(fee) = rules.posting_fee(kind, order.days, total) else {
             return refused(self, failure::INVALID_REQUEST);
         };
-        let tax_rate = rules.tax_at(outpost);
+        // The trading post fee standing bonus of the territory the player is in cuts the
+        // posting fee and the order's tax.
+        let cut = self.territory_bonus_here(entity, TradingPostFee);
+        let fee = cut_fee(fee, cut);
+        let tax_rate = cut_rate(rules.tax_at(outpost), cut);
         let max_open = rules.max_open_orders;
         let named = Some(order.instance()).filter(|instance| *instance != [0; RAW_ID_LEN]);
         let refund = match self.take_for_order(entity, kind, &item, named, order.count, total, fee)
@@ -1516,14 +1522,17 @@ impl SimWorld {
     /// post it opened. Retail (`buy-sell-TP` and `Hivesellandbuyorder`, both at one settlement):
     /// the tax a completer paid followed the completer, 2.35 % for one and 5 % for the other, 4
     /// of 4. A player without an opened trading post pays the order's rate (Inferred: the rate of
-    /// the order's settlement).
+    /// the order's settlement). The completer's trading post fee standing bonus in the territory
+    /// it is in cuts the rate ([`cut_rate`]).
     fn completer_rate(&self, entity: Entity, order: &Order) -> f64 {
-        self.world
+        let rate = self
+            .world
             .get::<Player>(entity)
             .and_then(|player| self.economy.posts.get(&player.number))
             .map_or(order.tax_rate, |outpost| {
                 self.content.trading_post.tax_at(*outpost)
-            })
+            });
+        cut_rate(rate, self.territory_bonus_here(entity, TradingPostFee))
     }
 
     /// Gives the taken deliveries to their players with their notices (2964 then 1117 for a
@@ -3137,6 +3146,60 @@ mod tests {
         }
         let _ = std::mem::take(&mut world.combat_messages);
         (world, entities[0], entities[1])
+    }
+
+    #[test]
+    fn a_trading_post_fee_standing_bonus_cuts_the_completer_s_rate_in_its_territory() {
+        use nw_content::character_points::territory_pool_crc;
+        use nw_content::progression::Progression;
+        const TAX: f64 = 0.05;
+        const CLOSE: f64 = 1e-12;
+        const TERRITORY: u16 = 12;
+        let (mut world, _, buyer) = traders(TAX);
+        let mut content = (*world.content).clone();
+        content.progression = Progression::build(
+            [(0, 0), (1, 1_000_000)],
+            [(0, 1_000_000), (1, 2_000_000)],
+            [(TERRITORY.to_string().as_str(), 2)],
+        );
+        world.content = Arc::new(content);
+        let item = world
+            .content
+            .trading
+            .by_id(gear::tests::FLINT)
+            .expect("tradable")
+            .order_item(0, Vec::new(), 0, SavedItemRolls::default());
+        let order = Order {
+            id: Uuid::from_u128(5),
+            kind: OrderKind::Sell,
+            status: OrderStatus::Available,
+            version: 1,
+            creator: Uuid::nil(),
+            outpost: OUTPOST,
+            item,
+            price: 100,
+            posted: 1,
+            open: 1,
+            end: nw_db::OrderEnd::None,
+            tax_rate: TAX,
+            created_ms: NOW,
+            expires_ms: NOW + MS_PER_DAY,
+            completed_ms: None,
+            updated_ms: NOW,
+        };
+        assert!((world.completer_rate(buyer, &order) - TAX).abs() < CLOSE);
+        {
+            let mut player = world.world.get_mut::<Player>(buyer).expect("buyer");
+            player.territories = vec![TERRITORY];
+            let pool = territory_pool_crc(&TERRITORY.to_string());
+            player.masteries = std::mem::take(&mut player.masteries).with_territory_points(&[(
+                pool,
+                TradingPostFee.crc(),
+                1,
+            )]);
+        }
+        let cut = cut_rate(TAX, TradingPostFee.total(1));
+        assert!((world.completer_rate(buyer, &order) - cut).abs() < CLOSE);
     }
 
     /// The seller of [`traders`] gets a sword with values of its own; its bag slot and instance.
