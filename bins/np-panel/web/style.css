@@ -343,6 +343,7 @@ td:first-child { white-space: nowrap; }
 }
 .badge.gold { border-color: var(--gold-dim); color: var(--gold); }
 .badge.ok { border-color: #3f5f33; color: var(--ok); }
+.badge.warn { border-color: #6b5222; color: var(--warn); }
 .badge.danger { border-color: #7a3229; color: #f0a196; }
 table.clickable tbody tr { cursor: pointer; }
 table.clickable tbody tr:hover { background: #221d16; }
@@ -384,6 +385,11 @@ select.places { width: 100%; background: var(--bg-sunk); }
 }
 .map-side { display: flex; flex-direction: column; gap: 0; }
 .layer-list { display: flex; flex-direction: column; gap: 0.25rem; }
+.sim-legend { margin-top: 0.75rem; border-top: 1px solid var(--line); padding-top: 0.6rem; }
+.sim-legend h3 { margin: 0 0 0.35rem; font-size: 0.9rem; }
+.sim-legend li { padding: 0.1rem 0; }
+.event-lines { max-height: 18rem; overflow-y: auto; font-family: var(--mono); font-size: 0.85em; }
+.event-lines li { padding: 0.1rem 0; }
 label.check, .form-row label.check { display: flex; flex-direction: row; align-items: center; gap: 0.4rem; color: var(--text); font-size: inherit; }
 .player-list { max-height: 40vh; overflow: auto; }
 .map-side input[type="search"] { width: 100%; margin-bottom: 0.4rem; }

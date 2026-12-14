@@ -42,6 +42,8 @@ pub fn asset(name: &str) -> Option<Asset> {
         "quests.js" => (JS, include_str!("../web/quests.js")),
         "quests-model.js" => (JS, include_str!("../web/quests-model.js")),
         "audit.js" => (JS, include_str!("../web/audit.js")),
+        "bots.js" => (JS, include_str!("../web/bots.js")),
+        "bots-model.js" => (JS, include_str!("../web/bots-model.js")),
         "audit-model.js" => (JS, include_str!("../web/audit-model.js")),
         "restart-plan.js" => (JS, include_str!("../web/restart-plan.js")),
         _ => return None,
@@ -74,6 +76,8 @@ mod tests {
             ("quests.js", JS),
             ("quests-model.js", JS),
             ("audit.js", JS),
+            ("bots.js", JS),
+            ("bots-model.js", JS),
             ("audit-model.js", JS),
             ("restart-plan.js", JS),
         ] {

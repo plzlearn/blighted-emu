@@ -114,3 +114,18 @@ retention_days = 30
 design_dir = "content"
 # The game build of the content folder.
 client_build_config = "config/client-build.toml"
+
+# The Bots page: test bots in the live world, in batches of 1, 10, 100 or 1,000. Each batch is
+# `nw-testclient swarm`, running until you stop it: its bots log in at the [swarm] start position
+# of testclient_config and walk back and forth there. A batch gets only the NW_SECRET_ lines of
+# testclient_env_file. Needs [players]. Leave this section out and the page is off.
+[bots]
+testclient_bin = "target/release/nw-testclient"
+testclient_config = "local-data/nw-testclient.toml"
+testclient_env_file = "local-data/m3-test.env"
+# The start of the bots' account and character names; each batch adds its own letters. Keep
+# them apart from the admin site's (live.bot_account_prefix and live.bot_character_prefix).
+account_prefix = "npbot"
+character_prefix = "Npbot"
+# The most bots of all batches together.
+max_bots = 2000

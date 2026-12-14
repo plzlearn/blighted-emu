@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::auth::store::{Store, StoreError};
 use crate::auth::{CredentialError, PanelUser, Role, check_password, check_username};
+use crate::bots::BotPage;
 use crate::chat::{Chat, ChatStore};
 use crate::config::{PanelConfig, PanelConfigError, PlayersConfig, load_panel_config};
 use crate::console::Console;
@@ -131,7 +132,20 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
             state = state.with_perf(perf);
         }
         if let Some(players_config) = &config.players {
+            // This panel's bots are bots on the map and in the lists too.
+            let mut players_config = players_config.clone();
+            if let Some(bots) = &config.bots
+                && !players_config.bot_prefixes.contains(&bots.character_prefix)
+            {
+                players_config
+                    .bot_prefixes
+                    .push(bots.character_prefix.clone());
+            }
+            let players_config = &players_config;
             let players = open_players(&config, players_config, closing.clone()).await?;
+            if let Some(bots) = &config.bots {
+                state = state.with_bots(BotPage::new(bots, players.live_state()));
+            }
             if let (Some(chat), Store::Db(pool)) = (&config.chat, &store) {
                 state = state.with_chat(Chat::start(
                     chat,
