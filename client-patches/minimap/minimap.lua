@@ -43,11 +43,25 @@ local TILE_METRES = 256
 local MAX_LEVEL = 7               -- the world map's maxZoom
 local POOL = 16                   -- tile images
 
-local CIRCLE_SPRITE = "lyshineui/images/common/circle_64x64.dds"
+-- Our own images (minimap_images.py): a crisp 512-pixel disc and a soft-edged one.
+local CIRCLE_SPRITE = "lyshineui/projectnp/minimap/disc.dds"
+local GLOW_SPRITE = "lyshineui/projectnp/minimap/glow.dds"
 local SQUARE_SPRITE = ""          -- no sprite: a plain rectangle
 local PLAYER_SPRITE = "lyshineui/images/map/icon/player.dds"
 local ARROW_SIZE = 24
-local BORDER = 3
+local BORDER = 3                  -- pixels of frame outside the map, whatever its size
+-- The frame, outside in, each at a fixed distance (pixels) outside the map's edge: soft glow
+-- rings, a dark line, the gold band, a dark line against the map.
+local GLOWS = {
+  { out = 14, r = 1, g = 0.82, b = 0.5, a = 0.10 },
+  { out = 9, r = 1, g = 0.82, b = 0.5, a = 0.18 },
+  { out = 5, r = 1, g = 0.84, b = 0.55, a = 0.30 },
+}
+local FRAME = {
+  { name = "outline", out = BORDER + 1, r = 0.04, g = 0.03, b = 0.02, a = 0.85 },
+  { name = "border", out = BORDER, r = 0.80, g = 0.66, b = 0.40, a = 1 },
+  { name = "inner", out = 1, r = 0.04, g = 0.03, b = 0.02, a = 0.7 },
+}
 local MARGIN_LEFT = 40              -- the default place: middle left
 local ICON_POOL = 64                -- icon images on the map
 local ROUTE_POOL = 96               -- route line images on the map (the map routes mod)
@@ -342,7 +356,10 @@ local function applyShape()
   local size = settings.size
   placeDefault()
   local shape = settings.square and SQUARE_SPRITE or CIRCLE_SPRITE
-  sprite(ui.border, shape)
+  for _, id in ipairs(ui.glows or {}) do
+    sprite(id, settings.square and SQUARE_SPRITE or GLOW_SPRITE)
+  end
+  for _, id in ipairs(ui.frame or {}) do sprite(id, shape) end
   sprite(ui.mask, shape)
   color(ui.mask, 1, 1, 1, 1)
   sprite(ui.background, shape)
@@ -897,9 +914,21 @@ local function build(c)
   made.holder = image(imageSource, window)
   trace("holder " .. idText(made.holder))
   color(made.holder, 0, 0, 0, 0)
-  made.border = image(imageSource, made.holder)
-  place(made.border, STRETCH, -BORDER, -BORDER, BORDER, BORDER)
-  color(made.border, 0.05, 0.05, 0.05, 0.85)
+  -- The frame: stretched to the holder with fixed pixel margins, so its widths never change
+  -- with the minimap's size.
+  made.glows, made.frame = {}, {}
+  for _, layer in ipairs(GLOWS) do
+    local id = image(imageSource, made.holder)
+    place(id, STRETCH, -layer.out, -layer.out, layer.out, layer.out)
+    color(id, layer.r, layer.g, layer.b, layer.a)
+    table.insert(made.glows, id)
+  end
+  for _, layer in ipairs(FRAME) do
+    local id = image(imageSource, made.holder)
+    place(id, STRETCH, -layer.out, -layer.out, layer.out, layer.out)
+    color(id, layer.r, layer.g, layer.b, layer.a)
+    table.insert(made.frame, id)
+  end
 
   made.mask = clone(maskSource, made.holder)
   -- The compass's own strip inside the mask copy goes.

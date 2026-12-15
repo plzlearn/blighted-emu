@@ -215,3 +215,4 @@ core.[0-9]*
 # (media/2.jpg is Amazon's Nighthaven art). Keep such pictures here locally only.
 /deploy/news-site/server.log
 /deploy/news-site/media/2.jpg
+/datapacks/
