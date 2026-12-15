@@ -657,7 +657,19 @@ impl SimWorld {
                 let found = self
                     .content
                     .travel
-                    .arrival(landmark.landmark_type, landmark.territory);
+                    .arrival(landmark.landmark_type, landmark.territory)
+                    .or_else(|| {
+                        // A winter village's shrine, while the villages stand
+                        // ([`super::winter_villages`]).
+                        self.winter_villages_open()
+                            .then(|| {
+                                super::winter_villages::shrine_arrival(
+                                    landmark.landmark_type,
+                                    landmark.territory,
+                                )
+                            })
+                            .flatten()
+                    });
                 let discovered = self
                     .content
                     .travel
@@ -1207,6 +1219,9 @@ impl SimWorld {
     fn send_travel_states(&mut self) {
         let server_ms = self.server_ms;
         let unix_ms = self.unix_ms();
+        // The winter villages' shrines are fast travel points while they stand
+        // ([`super::winter_villages`]).
+        let winter = self.winter_villages_open();
         let rules = &self.content.travel;
         let achievement_rules = &self.achievement_rules;
         let quests = &self.quests;
@@ -1245,9 +1260,12 @@ impl SimWorld {
             }
             if due.homes {
                 player.travel.homes_version = player.travel.homes_version.saturating_add(1);
-                let shrines = rules.charted_shrine_points(|achievement| {
+                let mut shrines = rules.charted_shrine_points(|achievement| {
                     player.flow.has_achievement(achievement_rules, achievement)
                 });
+                if winter {
+                    shrines.extend(super::winter_villages::shrine_points());
+                }
                 let body = home_state(&player.travel, rules, &shrines, beach).body();
                 members.push((PLAYER_HOME_COMPONENT, PLAYER_HOME_TYPE_INDEX, body));
             }

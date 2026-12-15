@@ -24,6 +24,47 @@ const STEP_SEPARATOR: char = ',';
 /// Separates the categories of an `IngredientCategories` cell.
 const CATEGORY_SEPARATOR: char = ',';
 
+/// The Winter Convergence village recipes that today's game data dropped: the old Convergence
+/// build's `javelindata_crafting_seasons` rows of station `wcstation1` (category `Tokens`,
+/// refining, no fee, no tradeskill), each (recipe id, output item, ingredients). Its
+/// `WC_Token3` is left out: its `WC_WinterWarrior_Horn` is no item of today's data. A recipe
+/// that today's tables have keeps its own row.
+const WINTER_VILLAGE_RECIPES: [(&str, &str, &[(&str, u32)]); 4] = [
+    ("WC_Token1", "WCToken", &[("WCStolenPresent", 3)]),
+    ("WC_Token2", "WCToken", &[("WCGleamite", 6)]),
+    ("WC_PToken", "WCPToken", &[("WCToken", 25), ("AzureVialT1", 1)]),
+    ("WC_PTokenDown", "WCToken", &[("WCPToken", 1)]),
+];
+/// The station of [`WINTER_VILLAGE_RECIPES`]: the village Holiday Hut (its cart).
+const WINTER_VILLAGE_STATION: &str = "wcstation1";
+
+/// [`WINTER_VILLAGE_RECIPES`] as recipes and their details.
+fn winter_village_recipes() -> impl Iterator<Item = (Recipe, RecipeDetails)> {
+    WINTER_VILLAGE_RECIPES
+        .iter()
+        .map(|(id, item, ingredients)| {
+            let recipe = Recipe {
+                id: (*id).to_owned(),
+                item: (*item).to_owned(),
+                quantity: 1,
+                ingredients: ingredients
+                    .iter()
+                    .map(|(name, quantity)| Ingredient {
+                        kind: IngredientKind::Item((*name).to_owned()),
+                        quantity: *quantity,
+                    })
+                    .collect(),
+                stations: vec![WINTER_VILLAGE_STATION.to_owned()],
+            };
+            let details = RecipeDetails {
+                refining: true,
+                base_tier: 1,
+                ..RecipeDetails::default()
+            };
+            (recipe, details)
+        })
+}
+
 /// What one ingredient of a recipe takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IngredientKind {
@@ -360,7 +401,13 @@ impl Recipes {
                     },
                 )
             });
-        Self::build(recipes, categories).with_details(details)
+        // The winter village recipes go first, so a table row of the same id replaces them; their
+        // details go last, as the first details of an id win.
+        let (winter_recipes, winter_details): (Vec<_>, Vec<_>) = winter_village_recipes()
+            .map(|(recipe, details)| (recipe.clone(), (recipe.id, details)))
+            .unzip();
+        Self::build(winter_recipes.into_iter().chain(recipes), categories)
+            .with_details(details.chain(winter_details))
     }
 
     /// These recipes with the `details` of their ids (recipe id, details); the first row of an
@@ -567,6 +614,22 @@ impl StructureCosts {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_winter_village_recipes_are_made_at_the_holiday_hut() {
+        use nw_formats::objectstream::lowercase_crc32;
+
+        let recipes = super::Recipes::from_tables(&crate::Tables::default());
+        let token = recipes
+            .get(lowercase_crc32("wc_token1"))
+            .expect("WC_Token1 from the old build");
+        assert_eq!((token.item.as_str(), token.quantity), ("WCToken", 1));
+        assert!(token.made_at("wcstation1"));
+        assert!(!token.made_at("camp1"));
+        assert!(recipes.get(lowercase_crc32("wc_token3")).is_none(), "its horn is gone");
+        let details = recipes.details(lowercase_crc32("wc_ptoken"));
+        assert_eq!((details.fee, details.refining), (0, true));
+    }
+
     #[test]
     fn a_recipe_asks_for_its_achievements_and_a_blocking_unlock_ends_its_recrafts() {
         use super::RecipeDetails;
