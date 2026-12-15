@@ -116,6 +116,7 @@ mod game_mode_entity;
 pub(crate) mod fort_gates;
 pub(crate) mod territory_banners;
 mod gates;
+mod gatherable_spawners;
 mod gathering;
 mod gear;
 mod gm_chat;
@@ -1523,6 +1524,9 @@ pub struct SimWorld {
     world_events: Option<dungeon_script::DungeonRun>,
     /// The world map points of every sim ([`world_map`]).
     world_map: world_map::WorldMap,
+    /// The open world's area spawners of plain gatherables, on the sim of its level
+    /// ([`gatherable_spawners`]).
+    gatherable_spawners: gatherable_spawners::GatherableSpawners,
     /// The schedules a game master opened on this sim, by lower case id: until when, Unix ms
     /// ([`schedule_gate`]).
     schedule_openings: std::collections::HashMap<String, u64>,
@@ -1971,6 +1975,7 @@ impl SimWorld {
             dungeon_gates: None,
             world_events: None,
             world_map: world_map::WorldMap::default(),
+            gatherable_spawners: gatherable_spawners::GatherableSpawners::default(),
             schedule_openings: std::collections::HashMap::new(),
             seasonal: seasonal_spawns::SeasonalRuns::default(),
             enemy_spawns: quest_walk::EnemySpawns::default(),

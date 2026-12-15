@@ -18,7 +18,7 @@ use nw_content::layout::{ContentLayout, DUNGEON_SCRIPTS, write_atomic};
 use nw_formats::objectstream::lowercase_crc32;
 
 use crate::collision::{Affine, Geometry, shape_contains};
-use crate::level_script::{DifficultyRewards, SpawnerRules};
+use crate::level_script::{DifficultyRewards, ScheduleConstraint, SpawnerRules};
 use crate::records::PatrolPath;
 use crate::slice_data::GUID_LEN;
 
@@ -670,6 +670,52 @@ pub struct Chest {
     pub loot_table: String,
 }
 
+/// An area spawner of plain gatherables (no encounter): it keeps up to `live_count` of its
+/// alias' slices standing at its locations, and spawns one again a respawn time after one is
+/// gathered. Observed (game paks of build 25810808): each territory's
+/// `WintConv_Activity_LostPresent_SpawnGroup_Standard_<Zone>` of the `<zone>_holiday_wc_content`
+/// capitals holds one, with 150 locations, live count 105, 180 s respawn and the alias
+/// `alias_winterconv_lostpresent_standard`, whose slice is a gatherable with no encounter
+/// manager.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GatherableSpawner {
+    /// The level script entity of the spawner.
+    pub name: String,
+    /// `<level script path>#<entity id>`: one spawner.
+    pub group: String,
+    /// The slices it spawns (its alias' entries with a gatherable).
+    pub slices: Vec<TargetSlice>,
+    /// Its locations (world metres).
+    pub locations: Vec<[f32; 3]>,
+    /// The yaw of each location, degrees counter-clockwise, in the order of
+    /// [`Self::locations`].
+    pub turns_deg: Vec<f32>,
+    /// How many it keeps standing (`m_liveCount`).
+    pub live_count: u32,
+    /// The time to its next spawn after one is gathered, seconds (`m_minRespawnRange` to
+    /// `m_maxRespawnRange`).
+    pub respawn_s: [f32; 2],
+    /// The schedule it spawns in; `None` for always.
+    pub schedule: Option<ScheduleConstraint>,
+}
+
+/// A gatherable slice that the sim spawns as a start object from the slice's own data, where no
+/// retail capture lists its states (the encounter objects file): its card, position and
+/// gatherable controller (Inferred: the states a dungeon gate sends at its spawn).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PakObject {
+    /// The pak path of the slice.
+    pub slice: String,
+    /// Its asset GUID as stored (the card's asset).
+    pub guid: [u8; GUID_LEN],
+    /// The component of its position state.
+    pub position_component: Option<u64>,
+    /// The component of its gatherable controller state.
+    pub gatherable_component: u64,
+    /// The component of its interact state.
+    pub interact_component: Option<u64>,
+}
+
 /// The script of one instance game mode.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LevelScript {
@@ -687,6 +733,13 @@ pub struct LevelScript {
     /// [`START_AREA_ENTITY`] starts the run's clock, and a player in a task's area ends it.
     #[serde(default)]
     pub trigger_areas: Vec<TriggerArea>,
+    /// Its area spawners of plain gatherables (the open world's seasonal presents).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gatherable_spawners: Vec<GatherableSpawner>,
+    /// The gatherable slices its encounters and gatherable spawners spawn that the sim makes
+    /// from the slices' own data ([`PakObject`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pak_objects: Vec<PakObject>,
 }
 
 /// A trigger area of a level script.
@@ -964,6 +1017,8 @@ mod tests {
                         ..Chest::default()
                     }],
                     trigger_areas: Vec::new(),
+                    gatherable_spawners: Vec::new(),
+                    pak_objects: Vec::new(),
                 },
             )]),
         }
