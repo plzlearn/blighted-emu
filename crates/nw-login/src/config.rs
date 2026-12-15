@@ -20,6 +20,7 @@ use crate::discord::is_discord_id;
 use crate::experience::ExperienceConfig;
 use crate::fast_travel::FastTravelConfig;
 use crate::game::API_REGION;
+use crate::seasonal_events::SeasonalEventsConfig;
 use crate::secrets::SECRET_ENV_PREFIX;
 use crate::voice::VoiceConfig;
 
@@ -111,6 +112,10 @@ pub struct EdgeConfig {
     /// Whether fast travel costs azoth; the retail cost when left out.
     #[serde(default)]
     pub fast_travel: FastTravelConfig,
+    /// The seasonal events turned on or off ([`crate::seasonal_events`]); left out, the remote
+    /// config files and the game data decide.
+    #[serde(default)]
+    pub seasonal_events: SeasonalEventsConfig,
     /// The store; an empty store when left out.
     #[serde(default)]
     pub shop: ShopConfig,
@@ -580,6 +585,9 @@ impl EdgeConfig {
         }
         if self.max_connections == 0 {
             return invalid("max_connections", "must be above 0");
+        }
+        if let Some(problem) = self.seasonal_events.problem() {
+            return invalid("seasonal_events", &problem);
         }
         if self.auth.login_fail_limit == 0 || self.auth.login_fail_window_seconds == 0 {
             return invalid("auth.login_fail_limit", "limit and window must be above 0");
@@ -1065,6 +1073,29 @@ max_connections = 5
         let free = load(&VALID.replace("[cms]", "[fast_travel]\nfree = true\n\n[cms]"))
             .expect("free fast travel");
         assert!(free.fast_travel.free);
+    }
+
+    /// `[seasonal_events]` reads one table per schedule id; none when left out, and a bad date
+    /// is refused.
+    #[test]
+    fn seasonal_events_are_read_and_checked() {
+        assert!(valid().seasonal_events.is_empty());
+        let events = load(&VALID.replace(
+            "[cms]",
+            "[seasonal_events.EventWinter]\nenabled = true\nstart = \"2026-12-13T00:00:00\"\nend = \"2027-01-06T17:00:00\"\n\n[cms]",
+        ))
+        .expect("seasonal events");
+        assert_eq!(
+            events.seasonal_events.overrides(),
+            ["EventWinter;2026-12-13T00:00:00;2027-01-06T17:00:00"]
+        );
+        match load(&VALID.replace(
+            "[cms]",
+            "[seasonal_events.EventWinter]\nenabled = true\nstart = \"soon\"\nend = \"later\"\n\n[cms]",
+        )) {
+            Err(EdgeConfigError::Invalid { key, .. }) => assert_eq!(key, "seasonal_events"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
     }
 
     #[test]
