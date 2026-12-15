@@ -22,6 +22,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from minimap_images import IMAGES  # noqa: E402
+
 CLIENT_BUILD = "25810808"
 COMPASS_ENTRY = "lyshineui/compass/compass.luac"
 OPTIONS_ENTRY = "lyshineui/options/options.luac"
@@ -125,6 +128,13 @@ entry = "{COMPASS_ENTRY}"
 pak = "DataStrm-part3.pak"
 entry = "{OPTIONS_ENTRY}"
 {spawn}'''
+    # Our own images (minimap_images.py), written next to the description at build time.
+    folder = os.path.dirname(os.path.abspath(out))
+    for path, draw in IMAGES.items():
+        name = "minimap-" + os.path.basename(path)
+        with open(os.path.join(folder, name), "wb") as file:
+            file.write(draw())
+        toml += f'\n[[new_file]]\npath = "{path}"\nfile = "{name}"\n'
     with open(out, "w", encoding="utf-8", newline="\n") as file:
         file.write(toml)
     print(f"{out}: compass UpdateShowIcons {ready_lines} and options SpawnList {spawn_lines} "

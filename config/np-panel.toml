@@ -75,6 +75,14 @@ url = "http://127.0.0.1:9102/metrics"
 name = "sim-2"
 url = "http://127.0.0.1:9104/metrics"
 
+[[performance.targets]]
+name = "sim-3"
+url = "http://127.0.0.1:9105/metrics"
+
+[[performance.targets]]
+name = "sim-4"
+url = "http://127.0.0.1:9106/metrics"
+
 # The Players page: find players, change their admin rank, kick, ban and teleport them. It reads
 # who is online from the world's NATS bus (the sims' heartbeats and snapshots), accounts from the
 # global database above, characters from the world database, and the teleport places (towns,
