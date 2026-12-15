@@ -92,6 +92,7 @@ mod company_looks;
 mod control_points;
 mod conversation;
 mod crafting;
+mod winter_villages;
 pub(crate) mod day_night;
 mod duel;
 mod dungeon_entrances;

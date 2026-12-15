@@ -527,11 +527,18 @@ impl SimWorld {
         number: u64,
         request: InteractionRequest,
     ) {
-        let station = self.stations.named(&request.target);
+        // A station this level lacks may be a winter village's Holiday Hut
+        // ([`super::winter_villages`]): its interact tag counts for the hut quest step.
+        let known = self
+            .stations
+            .named(&request.target)
+            .map(|station| (station.station_type.clone(), station.name.clone()));
+        let winter = known.is_none();
+        let station = known.or_else(|| self.winter_village_station(entity));
         let Some(mut player) = self.world.get_mut::<Player>(entity) else {
             return;
         };
-        let Some(station) = station else {
+        let Some((station_type, station_name)) = station else {
             tracing::debug!(
                 player = number,
                 ?request,
@@ -543,16 +550,22 @@ impl SimWorld {
         };
         tracing::debug!(
             player = number,
-            station = %station.station_type,
+            station = %station_type,
             "crafting station opened"
         );
-        let answer = gather_answer(number, request, STATION_ACCEPTED, &station.name);
+        let answer = gather_answer(number, request, STATION_ACCEPTED, &station_name);
         send_now(&mut self.combat_messages, &player.connection, &[answer]);
         player
             .extra_members
             .push(interactor_target(request.target_entity));
-        player.station = Some(station.station_type.clone());
+        player.station = Some(station_type);
         player.station_interaction = Some(request.interaction);
+        if winter {
+            player.open_interaction = Some((
+                request.interaction,
+                vec![super::winter_villages::INTERACT_TAG.to_owned()],
+            ));
+        }
     }
 
     /// Player `number` (`entity`) crafts `crafts` of the recipe whose lowercase id has the CRC-32

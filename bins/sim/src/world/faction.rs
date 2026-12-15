@@ -320,6 +320,13 @@ impl SimWorld {
             return;
         };
         let wait = player.pvp_wait;
+        tracing::info!(
+            player = player.number,
+            flagged = player.pvp_flagged,
+            pending = wait.pending,
+            in_sanctuary = ?wait.in_sanctuary,
+            "PvP flag toggled"
+        );
         // A toggle starts a whole countdown: the rest of a carried one no longer counts.
         player.pvp_wait.carried_left_ms = None;
         let change = if player.pvp_flagged {
@@ -356,6 +363,8 @@ impl SimWorld {
 
     /// Follows each player's sanctuary and PvP flag countdown at sim ms `now_ms`.
     pub(super) fn tick_pvp_flags(&mut self, now_ms: u64) {
+        // A winter village is a sanctuary while it stands ([`super::winter_villages`]).
+        let winter = self.winter_villages_open();
         let server_ms = self.server_ms;
         let content = &self.content;
         let settlements = &content.settlements;
@@ -372,11 +381,20 @@ impl SimWorld {
                     at.x,
                     at.y,
                     SHRINE_SANCTUARY_REACH_M,
-                );
+                )
+                || (winter && super::winter_villages::in_sanctuary(at));
             let mut change = FactionStateChange::default();
             let was = player.pvp_wait.in_sanctuary;
             if was != Some(inside) {
                 player.pvp_wait.in_sanctuary = Some(inside);
+                tracing::info!(
+                    player = player.number,
+                    inside,
+                    flagged = player.pvp_flagged,
+                    x = at.x,
+                    y = at.y,
+                    "sanctuary"
+                );
                 // Only the first check after a handoff runs the rest of a carried countdown.
                 let carried_left_ms = player.pvp_wait.carried_left_ms.take();
                 // A first check outside changes nothing the client shows (its default is 0).
