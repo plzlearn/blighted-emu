@@ -1494,6 +1494,10 @@ fn print_dungeon_scripts(report: &DungeonScriptsReport) {
         report.unread_detectors
     );
     println!(
+        "seasonal layers: {} encounters, {} gatherable spawners, {} gatherables made from the paks",
+        report.seasonal_encounters, report.gatherable_spawners, report.pak_objects
+    );
+    println!(
         "target slices: {} spawner mobs ({} without a level), {} other slices",
         report.spawner_mobs, report.levelless_mobs, report.other_slices
     );

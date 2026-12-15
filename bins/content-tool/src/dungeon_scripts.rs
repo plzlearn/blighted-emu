@@ -28,14 +28,14 @@ use nw_world::capitals::parse_capitals;
 use nw_world::collision::Affine;
 use nw_world::dungeon_scripts::{
     AliasMob, AreaRefill, Chest, Detector, DungeonScripts, DungeonScriptsError, EffectArea,
-    Encounter, HazardObject, LevelScript, OPEN_WORLD_LEVEL, ObjectiveSpec, RandomizerChoice,
-    SliceVariant, Spawn, SpawnRandomizer, SpawnerMember, Stage, StageAction, StageObjective,
+    Encounter, GatherableSpawner, HazardObject, LevelScript, OPEN_WORLD_LEVEL, ObjectiveSpec,
+    PakObject, RandomizerChoice, SliceVariant, Spawn, SpawnRandomizer, SpawnerMember, Stage, StageAction, StageObjective,
     Target, TargetMob, TargetSlice, TimedMob, TriggerArea,
 };
 use nw_world::level_script::{
     Action, AliasSlice, AssetRef, DYNAMIC_SLICE_SUFFIX, LevelScriptError, ObjectiveKind,
-    ReplicatedKind, ScriptEntity, SliceScript, Spawner, SpawnerKind, Transform, VitalsVariant,
-    alias_slices, pak_path, slice_script, timeline_clip_starts,
+    ReplicatedKind, ScheduleConstraint, ScriptEntity, SliceScript, Spawner, SpawnerKind, Transform,
+    VitalsVariant, alias_slices, pak_path, slice_script, timeline_clip_starts,
 };
 use nw_world::metadata::{MetadataRecords, SkipCounts, read_metadata};
 use nw_world::records::{Capital, PatrolPath};
@@ -295,6 +295,13 @@ pub struct DungeonScriptsReport {
     /// Encounters of an alias spawner (one per alias slice and spawn point), of
     /// [`Self::encounters`].
     pub grouped_encounters: usize,
+    /// Encounters of the open world's seasonal layers ([`seasonal_schedule`]), of
+    /// [`Self::open_world_encounters`].
+    pub seasonal_encounters: usize,
+    /// Area spawners of plain gatherables ([`GatherableSpawner`]).
+    pub gatherable_spawners: usize,
+    /// Gatherable slices the sim makes from their own data ([`PakObject`]).
+    pub pak_objects: usize,
     /// Mobs of grouped encounters' difficulties that come from a sibling difficulty's row.
     pub sibling_mobs: usize,
     /// Grouped encounters whose difficulty a retail map point at their place gives.
@@ -441,18 +448,37 @@ pub(crate) fn script_placements(
     folder: &str,
     wanted: impl Fn(&str) -> bool,
 ) -> Result<Vec<(String, Transform)>, DungeonScriptsBuildError> {
-    let paths = index.paths(|path| is_capitals_of(path, folder));
+    Ok(
+        capital_placements(index, |path| is_capitals_of(path, folder), wanted)?
+            .into_iter()
+            .map(|(_, script, placement)| (script, placement))
+            .collect(),
+    )
+}
+
+/// The capitals files of `select`'s paths, each capital whose slice is a script of `wanted`, as
+/// (capitals path, script path, placement).
+fn capital_placements(
+    index: &PakIndex,
+    select: impl Fn(&str) -> bool,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<(String, String, Transform)>, DungeonScriptsBuildError> {
+    let paths = index.paths(select);
     let mut found = Vec::new();
     for (path, bytes) in index.read_each(&paths, |_, bytes| bytes) {
         let bytes = without_azcs(bytes?).map_err(|source| DungeonScriptsBuildError::Azcs {
             path: path.clone(),
             source,
         })?;
-        let capitals = parse_capitals(&bytes)
-            .map_err(|source| DungeonScriptsBuildError::Capitals { path, source })?;
+        let capitals =
+            parse_capitals(&bytes).map_err(|source| DungeonScriptsBuildError::Capitals {
+                path: path.clone(),
+                source,
+            })?;
         for capital in capitals {
             if let Some(script) = placed_script(&capital.slice_name, &wanted) {
                 found.push((
+                    path.clone(),
                     script,
                     Transform::placed(
                         capital.position,
@@ -464,6 +490,36 @@ pub(crate) fn script_placements(
         }
     }
     Ok(found)
+}
+
+/// The seasonal layers of the open world: the capitals folders whose name ends with the first
+/// text hold the content of a seasonal event, which runs in the schedule of the second.
+///
+/// Observed (game paks of build 25810808): Winter Convergence's open world content stands in the
+/// capitals folders `<zone>_holiday_wc_content` of 14 territories and `16bs_wc_content`: the lost
+/// presents (one standard and 3 to 10 rare spawn groups per territory), the gleamite groups and
+/// the gleamite meteor targets. No spawner in them names a schedule (the Turkey Terror spawners
+/// name `TurkeyTerror`). Inferred: retail loaded those layers only while the event ran, so this
+/// build gives their encounters and spawners the event's schedule.
+const SEASONAL_LAYERS: [(&str, &str); 1] = [("wc_content", "EventWinter")];
+
+/// The schedule of the seasonal layer whose capitals file is at `capitals_path`
+/// ([`SEASONAL_LAYERS`]); `None` for a capitals file of no seasonal layer.
+fn seasonal_schedule(capitals_path: &str) -> Option<&'static str> {
+    let folder = capitals_path.rsplit(PATH_SEPARATOR).nth(1)?;
+    SEASONAL_LAYERS
+        .iter()
+        .find(|(end, _)| folder.ends_with(end))
+        .map(|(_, schedule)| *schedule)
+}
+
+/// The generated spawn group slices that the capitals of a seasonal layer place (Observed: all
+/// under `coatgen/`, as `coatgen/d4afdebc/wintconv_activity_lostpresent_spawngroup_standard_zone_1543220655.dynamicslice`).
+const GENERATED_SLICES_DIR: &str = "coatgen/";
+
+/// Whether `script` is a generated spawn group slice ([`GENERATED_SLICES_DIR`]).
+fn is_generated_slice(script: &str) -> bool {
+    script.starts_with(GENERATED_SLICES_DIR)
 }
 
 /// An open world encounter slice that no spawn group, alias asset or capital of the client data
@@ -873,7 +929,53 @@ pub fn build_dungeon_scripts(
         level: OPEN_WORLD_LEVEL.to_owned(),
         ..LevelScript::default()
     };
-    for (script, placement) in script_placements(index, OPEN_WORLD_LEVEL, is_spawn_group)? {
+    let open_world_capitals = |path: &str| is_capitals_of(path, OPEN_WORLD_LEVEL);
+    // The seasonal encounters join after the breaches' difficulties are given: they are no
+    // breaches ([`finish_grouped_encounters`]).
+    let mut seasonal_encounters = Vec::new();
+    let seasonal_groups = capital_placements(
+        index,
+        |path| open_world_capitals(path) && seasonal_schedule(path).is_some(),
+        |script| is_generated_slice(script) || is_spawn_group(script),
+    )?;
+    for (capitals, script, placement) in seasonal_groups {
+        let Some(schedule) = seasonal_schedule(&capitals) else {
+            continue;
+        };
+        let Some(mut group) = build_level_in(
+            &mut slices,
+            &script,
+            placement,
+            (mobs, &points),
+            &mut report,
+            true,
+        )?
+        else {
+            continue;
+        };
+        let constraint = ScheduleConstraint {
+            schedule: schedule.to_owned(),
+            invert: false,
+        };
+        for encounter in &mut group.encounters {
+            encounter.schedule.get_or_insert_with(|| constraint.clone());
+        }
+        for spawner in &mut group.gatherable_spawners {
+            spawner.schedule.get_or_insert_with(|| constraint.clone());
+        }
+        report.seasonal_encounters += group.encounters.len();
+        seasonal_encounters.extend(group.encounters);
+        open_world.chests.extend(group.chests);
+        open_world
+            .gatherable_spawners
+            .extend(group.gatherable_spawners);
+    }
+    let ordinary_groups = capital_placements(
+        index,
+        |path| open_world_capitals(path) && seasonal_schedule(path).is_none(),
+        is_spawn_group,
+    )?;
+    for (_, script, placement) in ordinary_groups {
         let Some(mut group) =
             build_level(&mut slices, &script, placement, mobs, &points, &mut report)?
         else {
@@ -903,6 +1005,9 @@ pub fn build_dungeon_scripts(
     }
     let tiers = BreachTiers::load(layout)?.tiers;
     finish_grouped_encounters(&mut open_world.encounters, &tiers, levels, &mut report);
+    open_world.encounters.extend(seasonal_encounters);
+    open_world.pak_objects = pak_objects(&mut slices, &open_world, &mut report)?;
+    report.pak_objects = open_world.pak_objects.len();
     report.open_world_encounters = open_world.encounters.len();
     scripts
         .game_modes
@@ -987,6 +1092,22 @@ pub fn build_level(
     points: &[EncounterPoint],
     report: &mut DungeonScriptsReport,
 ) -> Result<Option<LevelScript>, DungeonScriptsBuildError> {
+    build_level_in(source, script, placement, (mobs, points), report, false)
+}
+
+/// The script of the level script slice `script` placed at `placement`, as [`build_level`]; a
+/// `seasonal` script (a spawn group of a seasonal layer, [`seasonal_schedule`]) also gets the
+/// encounters of its alias spawners and one encounter per location of an area spawner of one
+/// encounter slice, each spawner one spawn group, and its area spawners of plain gatherables
+/// ([`GatherableSpawner`]).
+fn build_level_in(
+    source: &mut impl SliceSource,
+    script: &str,
+    placement: Transform,
+    (mobs, points): (MobSources<'_>, &[EncounterPoint]),
+    report: &mut DungeonScriptsReport,
+    seasonal: bool,
+) -> Result<Option<LevelScript>, DungeonScriptsBuildError> {
     let Some(level_script) = read_script(source, script, &mut report.missing_slices)? else {
         return Ok(None);
     };
@@ -1010,6 +1131,13 @@ pub fn build_level(
             continue;
         };
         let own_place = placement.then(&level_script.placement_of(entity.id));
+        let locations = || {
+            spawner
+                .locations
+                .iter()
+                .map(|location| placement.then(&level_script.placement_of(*location)))
+                .collect::<Vec<_>>()
+        };
         if let Some(spawned) = &spawner.slice {
             let spawned_path = source.asset_path(spawned)?;
             let Some(spawned_script) =
@@ -1017,7 +1145,40 @@ pub fn build_level(
             else {
                 continue;
             };
-            if spawned_script.manager().is_some() {
+            if seasonal && spawned_script.manager().is_some() && !spawner.locations.is_empty() {
+                let group = format!("{script}#{}", entity.id);
+                for place in locations() {
+                    let mut encounter = build_encounter(
+                        source,
+                        MobSources {
+                            prefabs: None,
+                            ..mobs
+                        },
+                        report,
+                        (entity, &spawned_path, &spawned_script, place),
+                        points,
+                    )?;
+                    encounter.spawn_group = Some(group.clone());
+                    report.grouped_encounters += 1;
+                    level.encounters.push(encounter);
+                }
+            } else if seasonal
+                && spawned_script.manager().is_none()
+                && spawned_script.gatherable_component().is_some()
+            {
+                let slice = TargetSlice {
+                    path: spawned_path.clone(),
+                    guid: spawned.guid,
+                    percent: DIRECT_SLICE_PERCENT,
+                    ..TargetSlice::default()
+                };
+                level.gatherable_spawners.extend(gatherable_spawner(
+                    entity,
+                    format!("{script}#{}", entity.id),
+                    vec![slice],
+                    &locations(),
+                ));
+            } else if spawned_script.manager().is_some() {
                 let encounter = build_encounter(
                     source,
                     MobSources {
@@ -1039,18 +1200,25 @@ pub fn build_level(
                 });
             }
         } else if let Some(alias) = spawner.alias.as_ref().filter(|alias| {
-            (is_breach_group(script) || is_catacomb_tile(script))
+            (seasonal || is_breach_group(script) || is_catacomb_tile(script))
                 && alias.path.ends_with(ALIAS_SUFFIX)
         }) {
-            let places = spawn_points(&level_script, entity.id)
-                .map(|point| placement.then(&level_script.placement_of(point)))
-                .collect::<Vec<_>>();
+            // A seasonal area spawner spawns at its own locations (Observed: the winter lost
+            // presents' rare groups name 10, the gleamite groups 5).
+            let places = if seasonal && !spawner.locations.is_empty() {
+                locations()
+            } else {
+                spawn_points(&level_script, entity.id)
+                    .map(|point| placement.then(&level_script.placement_of(point)))
+                    .collect::<Vec<_>>()
+            };
             let places = if places.is_empty() {
                 vec![own_place]
             } else {
                 places
             };
             let group = format!("{script}#{}", entity.id);
+            let mut gatherables = Vec::new();
             for choice in read_alias(source, &alias.path, &mut report.missing_slices)? {
                 let path = source.asset_path(&choice.slice)?;
                 let Some(spawned_script) = read_script(source, &path, &mut report.missing_slices)?
@@ -1058,6 +1226,14 @@ pub fn build_level(
                     continue;
                 };
                 if spawned_script.manager().is_none() {
+                    if seasonal && spawned_script.gatherable_component().is_some() {
+                        gatherables.push(TargetSlice {
+                            path,
+                            guid: choice.slice.guid,
+                            percent: choice.percent,
+                            ..TargetSlice::default()
+                        });
+                    }
                     continue;
                 }
                 for place in &places {
@@ -1065,21 +1241,130 @@ pub fn build_level(
                     // difficulty's mob of every breach kind at a group's place, so the mobs of a
                     // grouped encounter come from the mob prefab table
                     // ([`finish_grouped_encounters`]).
+                    // A seasonal encounter's mobs come from the level's points, as an ordinary
+                    // spawn group's do.
+                    let (encounter_mobs, encounter_points) = if seasonal {
+                        (
+                            MobSources {
+                                prefabs: None,
+                                ..mobs
+                            },
+                            points,
+                        )
+                    } else {
+                        (mobs, &[][..])
+                    };
                     let mut encounter = build_encounter(
                         source,
-                        mobs,
+                        encounter_mobs,
                         report,
                         (entity, &path, &spawned_script, *place),
-                        &[],
+                        encounter_points,
                     )?;
                     encounter.spawn_group = Some(group.clone());
                     report.grouped_encounters += 1;
                     level.encounters.push(encounter);
                 }
             }
+            if !gatherables.is_empty() {
+                let spawner_places = if spawner.locations.is_empty() {
+                    places.clone()
+                } else {
+                    locations()
+                };
+                level.gatherable_spawners.extend(gatherable_spawner(
+                    entity,
+                    group,
+                    gatherables,
+                    &spawner_places,
+                ));
+            }
         }
     }
+    report.gatherable_spawners += level.gatherable_spawners.len();
     Ok(Some(level))
+}
+
+/// The gatherable slices of `level` that no encounter objects capture lists, made from their own
+/// data ([`PakObject`]): every slice of its gatherable spawners, and every target slice of its
+/// seasonal encounters ([`Encounter::schedule`] from a seasonal layer) that has a gatherable
+/// controller. The sim adds those that the encounter objects file does not hold.
+fn pak_objects(
+    source: &mut impl SliceSource,
+    level: &LevelScript,
+    report: &mut DungeonScriptsReport,
+) -> Result<Vec<PakObject>, DungeonScriptsBuildError> {
+    let seasonal = |schedule: &Option<ScheduleConstraint>| {
+        schedule.as_ref().is_some_and(|constraint| {
+            SEASONAL_LAYERS
+                .iter()
+                .any(|(_, layer)| constraint.schedule == *layer)
+        })
+    };
+    let slices: BTreeMap<&str, [u8; ASSET_ID_LEN]> = level
+        .gatherable_spawners
+        .iter()
+        .flat_map(|spawner| &spawner.slices)
+        .chain(
+            level
+                .encounters
+                .iter()
+                .filter(|encounter| seasonal(&encounter.schedule))
+                .flat_map(|encounter| &encounter.targets)
+                .flat_map(|target| &target.slices),
+        )
+        .map(|slice| (slice.path.as_str(), slice.guid))
+        .collect();
+    let mut objects = Vec::new();
+    for (path, guid) in slices {
+        let Some(script) = read_script(source, path, &mut report.missing_slices)? else {
+            continue;
+        };
+        let Some(gatherable_component) = script.gatherable_component() else {
+            continue;
+        };
+        let position_component = script
+            .entities
+            .iter()
+            .flat_map(|entity| &entity.replicated)
+            .find(|component| matches!(component.kind, ReplicatedKind::Position))
+            .map(|component| u64::from(component.index));
+        objects.push(PakObject {
+            slice: path.to_owned(),
+            guid,
+            position_component,
+            gatherable_component,
+            interact_component: script.interact_component(),
+        });
+    }
+    Ok(objects)
+}
+
+/// The gatherable spawner of the level script entity `entity` (spawner `group`), which spawns
+/// `slices` at `places`; `None` when the entity has no area rules.
+fn gatherable_spawner(
+    entity: &ScriptEntity,
+    group: String,
+    slices: Vec<TargetSlice>,
+    places: &[Transform],
+) -> Option<GatherableSpawner> {
+    let rules = entity.rules.filter(|rules| rules.live_count > 0)?;
+    // Degrees of a yaw.
+    #[allow(clippy::cast_possible_truncation, reason = "degrees")]
+    let turns_deg = places
+        .iter()
+        .map(|place| place.yaw_degrees() as f32)
+        .collect();
+    Some(GatherableSpawner {
+        name: entity.name.clone(),
+        group,
+        slices,
+        locations: places.iter().map(position_of).collect(),
+        turns_deg,
+        live_count: rules.live_count,
+        respawn_s: rules.respawn_s,
+        schedule: entity.schedule.clone(),
+    })
 }
 
 /// The encounter of `spawned_script` (the slice at `path`), spawned by the level script entity

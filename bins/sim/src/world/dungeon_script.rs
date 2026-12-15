@@ -3839,6 +3839,14 @@ impl SimWorld {
                 "open world encounter roots"
             );
             self.encounter_objects = self.open_world_objects();
+            let made = self.encounter_objects.add_pak_objects(&script.pak_objects);
+            self.gatherable_spawners =
+                super::gatherable_spawners::GatherableSpawners::new(&script.gatherable_spawners);
+            tracing::info!(
+                made,
+                gatherable_spawners = script.gatherable_spawners.len(),
+                "open world start objects from the paks"
+            );
             let objects = &self.encounter_objects;
             let run = DungeonRun::of_open_world(script, rules, &|slice| objects.is_kind(slice));
             self.world_events = Some(run);
@@ -3881,6 +3889,7 @@ impl SimWorld {
         }
         self.show_encounters(&mut run, &owned, now_ms);
         self.world_events = Some(run);
+        self.tick_gatherable_spawners(now_ms);
     }
 
     /// The start objects of the open world's encounters table, each with the variation row of
@@ -3896,7 +3905,8 @@ impl SimWorld {
 
     /// Which open world encounters of `run` this sim runs at `unix_ms`, by index: those of its
     /// own cells in their time of day ([`super::day_night::TimedPlaces`]) and in their schedule
-    /// ([`super::schedule_gate`]). An encounter out of its time or its schedule resets as one of
+    /// ([`super::schedule_gate`]), and not of a slice on the remote config's red button list
+    /// ([`SimWorld::red_buttoned`]). An encounter out of its time or its schedule resets as one of
     /// another sim's cell does; one that runs keeps running.
     fn runs_here(&self, run: &DungeonRun, unix_ms: u64) -> Vec<bool> {
         let phase = self.day_phase();
@@ -3913,6 +3923,7 @@ impl SimWorld {
                         .time_of_day
                         .slice_holds(&encounter.slice, phase, running)
                     && (running || self.schedule_allows(encounter.schedule.as_ref(), unix_ms))
+                    && !self.red_buttoned(&encounter.slice)
             })
             .collect()
     }
@@ -6137,6 +6148,33 @@ mod tests {
             [true, true],
             "a running boss fight goes on"
         );
+    }
+
+    /// An encounter of a slice on the remote config's red button list never runs (retail's list
+    /// names the Winter Convergence gleamite encounter).
+    #[test]
+    fn a_red_buttoned_encounter_does_not_run() {
+        use crate::world::tests::{table, world_with_spawns};
+        const NOW_MS: u64 = 1_800_000_000_000;
+        let gleamite = Encounter {
+            name: "WinterConv_Activity_Gleamite_SpawnGroup_Master".to_owned(),
+            slice: "slices/holiday/winterconvergence/activities/gleamites/enc_winterconv_activity_gleamite_00.dynamicslice".to_owned(),
+            ..boss_encounter()
+        };
+        let run = DungeonRun::of_open_world(
+            script(vec![boss_encounter(), gleamite]),
+            open_rules(),
+            &|_| false,
+        );
+        let mut world = world_with_spawns(Vec::new());
+        world.set_table(&table(&["sim-a"])).expect("table");
+        assert_eq!(world.runs_here(&run, NOW_MS), [true, true]);
+        std::sync::Arc::get_mut(&mut world.content)
+            .expect("the test world's own content")
+            .gameplay
+            .red_button
+            .disabled_spawn_slices = vec!["enc_winterconv_activity_gleamite_00".to_owned()];
+        assert_eq!(world.runs_here(&run, NOW_MS), [true, false]);
     }
 
     /// An open world kill wave in a world with the real mob store: a killed mob of the script

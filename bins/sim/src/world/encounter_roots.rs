@@ -50,7 +50,7 @@ use nw_messages::{
     Writer,
 };
 use nw_sim_core::Position;
-use nw_world::dungeon_scripts::{Encounter, EncounterTasks};
+use nw_world::dungeon_scripts::{Encounter, EncounterTasks, PakObject};
 
 use crate::player_content::MobLook;
 
@@ -58,7 +58,7 @@ use super::crafting::{CARD_COMPONENT, dynamic_ref};
 use super::dungeon_script::{
     EVENT_ACTIVATE, EVENT_DEACTIVATE, EVENT_TRIGGER, ObjectivePhase, TaskRun,
 };
-use super::gates::{merge_members, seconds_ms, timeline_member};
+use super::gates::{gatherable_member, merge_members, seconds_ms, timeline_member};
 use super::slots::Slot;
 use super::unix_ns;
 
@@ -1884,6 +1884,39 @@ impl EncounterObjects {
     /// Whether `slice` is the slice of a start object of the table.
     pub(super) fn is_kind(&self, slice: &str) -> bool {
         self.kinds.contains_key(slice)
+    }
+
+    /// Makes each slice of `objects` that is no start object yet one from its own data
+    /// ([`PakObject`]): its card, its position state and its gatherable controller standing
+    /// ([`STANDING_GATHERABLE_STATE`]), as a dungeon gate spawns ([`super::gates`]); a gather
+    /// ends it at once. The slices the table holds keep their retail states. How many it made.
+    pub(super) fn add_pak_objects(&mut self, objects: &[PakObject]) -> usize {
+        let mut made = 0;
+        for object in objects {
+            if self.kinds.contains_key(&object.slice) {
+                continue;
+            }
+            let mut members = vec![gatherable_member(
+                object.gatherable_component,
+                STANDING_GATHERABLE_STATE,
+            )];
+            if let Some(component) = object.position_component {
+                members.push(place_member(component, [0.0; 3], 0.0));
+            }
+            members.sort_by_key(|member| member.component);
+            self.kinds.insert(
+                object.slice.clone(),
+                ObjectKind {
+                    asset: object.guid,
+                    members,
+                    vanish: None,
+                    interact: object.interact_component,
+                    defended: None,
+                },
+            );
+            made += 1;
+        }
+        made
     }
 
     /// Whether `entity` is a start object's number.
