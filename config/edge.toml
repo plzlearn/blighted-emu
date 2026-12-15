@@ -232,6 +232,10 @@ retention_days = 30
 # was 1.0 everywhere outside events. The last retail event (before the servers closed) was
 # character 2.0, trade skills 2.0, weapon masteries 2.0 and territory standing 3.0.
 [experience]
+# A temporary bonus on top of every value below (character, Umbral Crystals, trade skills,
+# weapon masteries and territory standing): 5.0 gives five times every gain. Set it back to
+# 1.0 (or remove the line) to end the bonus; the values below stay as they are.
+bonus = 5.0
 # Character experience: everything that raises the character level (mob kills, quests, town
 # projects, expeditions, and the character experience of gathering and crafting).
 character = 1.0

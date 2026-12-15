@@ -383,7 +383,7 @@ fn with_server_keys(
         .map(|(id, value)| Value::String(format!("{id}{PROGRESSION_ENTRY_SEPARATOR}{value}")))
         .collect();
     let mut multipliers = Map::new();
-    multipliers.insert(XP_CHARACTER.to_owned(), Value::from(experience.character));
+    multipliers.insert(XP_CHARACTER.to_owned(), Value::from(experience.character_multiplier()));
     multipliers.insert(XP_PROGRESSION.to_owned(), Value::Array(progression));
     let javelin = object
         .entry(JAVELIN)
