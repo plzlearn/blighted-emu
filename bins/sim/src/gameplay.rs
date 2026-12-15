@@ -115,16 +115,32 @@ pub(crate) mod tests {
     /// No change of the committed edge config but its config set folder.
     pub(crate) const AS_COMMITTED: [(&str, &str); 0] = [];
 
-    /// The edge config of the repository, with its relative config set folder made absolute and
-    /// each `(line, replacement)` of `changes` applied.
+    /// The `[experience]` bonus line of the edge config with no bonus.
+    pub(crate) const NO_BONUS: &str = "bonus = 1.0";
+
+    /// The edge config of the repository, with its relative config set folder made absolute, its
+    /// temporary experience bonus turned off ([`NO_BONUS`], so tests see the base values
+    /// whatever bonus is live) and each `(line, replacement)` of `changes` applied.
     pub(crate) fn committed_edge_config(folder: &Path, changes: &[(&str, &str)]) -> PathBuf {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let text = std::fs::read_to_string(root.join(COMMITTED_EDGE_CONFIG)).expect("edge.toml");
         let sets = root.join("config/remote-config");
-        let mut text = text.replace(
-            "directory = \"config/remote-config\"",
-            &format!("directory = {:?}", sets.display().to_string()),
-        );
+        let mut text = text
+            .replace(
+                "directory = \"config/remote-config\"",
+                &format!("directory = {:?}", sets.display().to_string()),
+            )
+            .lines()
+            .map(|line| {
+                if line.starts_with("bonus = ") {
+                    NO_BONUS
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        text.push('\n');
         for (line, replacement) in changes {
             assert_eq!(text.matches(line).count(), 1, "{line}");
             text = text.replace(line, replacement);
@@ -189,6 +205,34 @@ pub(crate) mod tests {
             ("17", TRIPLE),
             ("Mining", NEUTRAL_MULTIPLIER),
             ("UmbralCurrency", NEUTRAL_MULTIPLIER),
+        ] {
+            assert!(
+                (config.xp.progression(id) - expected).abs() < f64::EPSILON,
+                "{id}"
+            );
+        }
+        std::fs::remove_dir_all(&folder).expect("removed");
+    }
+
+    #[test]
+    fn the_experience_bonus_of_the_edge_config_reaches_the_sim() {
+        const BONUS: f64 = 5.0;
+        const DOUBLE: f64 = 2.0;
+        let folder = std::env::temp_dir().join(format!("sim-gameplay-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let edge = committed_edge_config(
+            &folder,
+            &[
+                (NO_BONUS, "bonus = 5.0"),
+                ("\nriding = 1.0\n", "\nriding = 2.0\n"),
+            ],
+        );
+        let config = load_gameplay(&edge, world()).expect("gameplay");
+        assert!((config.xp.character - BONUS).abs() < f64::EPSILON);
+        for (id, expected) in [
+            ("Riding", DOUBLE * BONUS),
+            ("17", BONUS),
+            ("UmbralCurrency", BONUS),
         ] {
             assert!(
                 (config.xp.progression(id) - expected).abs() < f64::EPSILON,

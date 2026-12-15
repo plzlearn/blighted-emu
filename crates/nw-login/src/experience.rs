@@ -86,6 +86,11 @@ pub const TERRITORY_STANDING: [(&str, &str); 14] = [
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperienceConfig {
+    /// A temporary bonus on top of every other value (character, Umbral Crystals and each
+    /// progression): 5.0 gives five times each gain. [`NORMAL_EXPERIENCE`] (no bonus) when left
+    /// out, so ending the bonus is removing the line or setting it back to 1.0.
+    #[serde(default = "normal_experience")]
+    pub bonus: f64,
     /// Character experience: kills, quests and every other gain of character levels.
     #[serde(default = "normal_experience")]
     pub character: f64,
@@ -110,6 +115,7 @@ const fn normal_experience() -> f64 {
 impl Default for ExperienceConfig {
     fn default() -> Self {
         Self {
+            bonus: NORMAL_EXPERIENCE,
             character: NORMAL_EXPERIENCE,
             umbral_crystals: NORMAL_EXPERIENCE,
             trade_skills: BTreeMap::new(),
@@ -162,6 +168,7 @@ impl ExperienceConfig {
                 })
             }
         };
+        check("bonus".to_owned(), self.bonus)?;
         check("character".to_owned(), self.character)?;
         check("umbral_crystals".to_owned(), self.umbral_crystals)?;
         for (table, names, values) in self.groups() {
@@ -179,8 +186,13 @@ impl ExperienceConfig {
         Ok(())
     }
 
+    /// The character experience multiplier that is served: `character` times `bonus`.
+    pub fn character_multiplier(&self) -> f64 {
+        self.character * self.bonus
+    }
+
     /// The multiplier of each progression, by `CategoricalProgressionId`: every progression of
-    /// the tables, [`NORMAL_EXPERIENCE`] where the file leaves it out.
+    /// the tables, [`NORMAL_EXPERIENCE`] where the file leaves it out, each times `bonus`.
     pub fn progressions(&self) -> Vec<(&'static str, f64)> {
         let mut progressions = vec![(UMBRAL_CRYSTALS_ID, self.umbral_crystals)];
         for (_, names, values) in self.groups() {
@@ -189,6 +201,9 @@ impl ExperienceConfig {
                     (*id, values.get(*name).copied().unwrap_or(NORMAL_EXPERIENCE))
                 }),
             );
+        }
+        for (_, value) in &mut progressions {
+            *value *= self.bonus;
         }
         progressions
     }
@@ -268,6 +283,33 @@ mod tests {
                 ..ExperienceConfig::default()
             },
             "umbral_crystals",
+        );
+    }
+
+    #[test]
+    fn the_bonus_multiplies_every_value() {
+        const BONUS: f64 = 5.0;
+        let mut experience = with(|config| &mut config.trade_skills, "riding", DOUBLE);
+        experience.character = DOUBLE;
+        experience.bonus = BONUS;
+        assert_eq!(experience.validate(), Ok(()));
+        assert!((experience.character_multiplier() - DOUBLE * BONUS).abs() < f64::EPSILON);
+        for (id, value) in experience.progressions() {
+            let base = if id == "Riding" {
+                DOUBLE
+            } else {
+                NORMAL_EXPERIENCE
+            };
+            assert!((value - base * BONUS).abs() < f64::EPSILON, "{id}");
+        }
+        assert_eq!(
+            ExperienceConfig {
+                bonus: -BONUS,
+                ..ExperienceConfig::default()
+            }
+            .validate()
+            .map_err(|error| error.setting),
+            Err("bonus".to_owned())
         );
     }
 
