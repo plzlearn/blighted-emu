@@ -47,6 +47,15 @@ const LORE_REFUSED: u8 = 2;
 /// How far from the player a lore note it reads may be, metres, across the ground (Inferred:
 /// the client's interaction reach is Unknown; generous for a position a moment old).
 const LORE_REACH_M: f32 = 15.0;
+/// The amount of a game event fired without one: its `UniversalExpAmount` as it is.
+const WHOLE_AMOUNT: u32 = 1;
+/// The amount of a lore read where the player is in no known territory: the bare
+/// `UniversalExpAmount`, as before territory amounts.
+const NO_LORE_TERRITORY_AMOUNT: u32 = WHOLE_AMOUNT;
+// The amount of a lore read inside a territory is that territory's chart amount
+// (`POIDiscoveryXPModifier`, 75 to 400). Inferred stand-in, not retail's rule: retail sent
+// `Read_LoreItem` amounts of 120 to 710 (`GameEventEntry::amount_a`), but no table of build
+// 25810808 holds them, so the closest per-territory amount stands in until captures show the rule.
 /// The game events one way into a detection sphere sets off.
 const ONE_DETECTION: u32 = 1;
 /// How far from the player a swing breaks a quest object (Inferred: about a greatsword's reach
@@ -291,7 +300,8 @@ impl SimWorld {
     /// client names `name`: the read is accepted (3743 of its kind, status 1, with the title, as
     /// retail) and the note's achievement ([`crate::player_content::LoreNote::achievement`]) is
     /// set, an event of its quest; the first read also
-    /// fires the achievement's game event. A title that is no
+    /// fires the achievement's game event with the chart amount of the player's territory
+    /// (bare outside every territory; see [`NO_LORE_TERRITORY_AMOUNT`]). A title that is no
     /// `LoreData` title, or whose lore point is not within reach of the player, is refused
     /// (status 2, Inferred as for a busy gather): a client cannot read lore from anywhere.
     pub(super) fn read_lore(
@@ -334,7 +344,11 @@ impl SimWorld {
         player
             .flow
             .set_achievement(&self.achievement_rules, &achievement);
-        tracing::info!(player = number, %achievement, first_read, "lore read");
+        let amount = player
+            .last_zone
+            .and_then(|territory| self.content.charting.experience(territory))
+            .map_or(NO_LORE_TERRITORY_AMOUNT, |territory| territory.chart_amount);
+        tracing::info!(player = number, %achievement, first_read, amount, "lore read");
         self.mark_quests_unsaved(number);
         self.quest_event(number, Event::AchievementSet(&achievement), now_ms);
         // The first read fires the note's game event: its experience and standing (Inferred
@@ -345,7 +359,7 @@ impl SimWorld {
                 .game_event(&achievement)
                 .map(str::to_owned)
         {
-            self.fire_game_event(number, &event, now_ms);
+            self.fire_game_event_times(number, &event, amount, now_ms);
         }
     }
 
@@ -354,12 +368,25 @@ impl SimWorld {
     /// goes on the player ([`Self::add_event_effect`]), it counts on the leaderboards it feeds,
     /// and it is an event of the quest.
     pub(super) fn fire_game_event(&mut self, number: u64, event: &str, now_ms: u64) {
+        self.fire_game_event_times(number, event, WHOLE_AMOUNT, now_ms);
+    }
+
+    /// [`Self::fire_game_event`] with an event amount of `amount`: the event's experience is its
+    /// `UniversalExpAmount` times `amount`, as for `Chart_Location` (`crate::charting`).
+    pub(super) fn fire_game_event_times(
+        &mut self,
+        number: u64,
+        event: &str,
+        amount: u32,
+        now_ms: u64,
+    ) {
         let dice = &mut self.dice;
-        let reward = self
+        let mut reward = self
             .content
             .rewards
             .rolled(event, &mut |below| dice.below(below))
             .unwrap_or_default();
+        reward.experience = reward.experience.saturating_mul(amount);
         if let Some(whisper) = &reward.whisper {
             self.start_whisper(number, whisper);
         }
@@ -1452,6 +1479,52 @@ mod tests {
                 .has_achievement(&world.achievement_rules, PLAQUE_ACHIEVEMENT),
             "the row's achievement, not one of its title"
         );
+    }
+
+    #[test]
+    fn a_lore_read_in_a_territory_gives_its_experience_times_the_chart_amount() {
+        /// Windsward (6) of build 25810808: `POIDiscoveryXPModifier` 75.
+        const WINDSWARD: u32 = 6;
+        const CHART_AMOUNT: u32 = 75;
+        let gained = |territory: Option<u32>| {
+            let (mut world, entity, request) = lore_reader(LoreNote::of(LORE_ID, TITLE, None));
+            Arc::get_mut(&mut world.content)
+                .expect("sole content")
+                .charting = crate::charting::ChartRules::build(
+                [],
+                [(
+                    WINDSWARD,
+                    crate::charting::TerritoryExperience {
+                        chart_amount: CHART_AMOUNT,
+                        standing_modifier: 1.25,
+                    },
+                )],
+                [],
+            );
+            world
+                .world
+                .get_mut::<Player>(entity)
+                .expect("player")
+                .last_zone = territory;
+            let before = world
+                .world
+                .get::<Player>(entity)
+                .expect("player")
+                .experience;
+            world.read_lore(entity, PLAYER, request, TITLE.as_bytes(), NOW);
+            world
+                .world
+                .get::<Player>(entity)
+                .expect("player")
+                .experience
+                - before
+        };
+        let outside = gained(None);
+        assert!(
+            outside > 0,
+            "outside every territory: the bare event experience"
+        );
+        assert_eq!(gained(Some(WINDSWARD)), outside * CHART_AMOUNT);
     }
 
     #[test]
