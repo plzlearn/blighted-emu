@@ -29,14 +29,19 @@
 //! **Lottery** (Observed): the first declaration sets the lottery end to its time +
 //! [`LOTTERY_LENGTH_MS`] (9 of 9 retail lottery ends). The conflict ends at the lottery end or
 //! [`CONFLICT_LENGTH_MS`] after its start; then every faction's influence and the conflict go
-//! back to zero and a new race starts at the end time. Inferred: the lottery draws one
-//! declaration with the same chance for each; the drawn company gets the war at the defender's
-//! siege hour of the next day ([`war_start_ms`]), the others get their coin back.
+//! back to zero and a new race starts at the end time. The lottery draws one declaration, each
+//! with a chance in proportion to what it paid ([`weighted_pick`]; the user's account of retail,
+//! 2026-12-13: a higher fee gives a better chance of being picked); the drawn company gets the
+//! war at the defender's siege hour of the next day ([`war_start_ms`]), the others get their coin
+//! back.
 //!
-//! **Cost** (Observed, `TerritoryUpkeepDefinition`): `WardecCost` 1,000,000 hundredths at every
-//! claim level and `UpkeepModifier` 0.1 on every claim: [`WAR_DECLARATION_COST`]. Inferred: each
-//! war camp tier above the first adds that cost once more ([`war_cost`]); the client's own cost
-//! function is in no client file of the sweep.
+//! **Cost** (the user's account of retail, 2026-12-13: a declaration costs 5,000 to 15,000 coin,
+//! a higher fee for a better chance and more siege weapons): [`WAR_DECLARATION_COST`] for a tier
+//! I war camp, and each tier above the first adds it once more ([`war_cost`]: 5,000, 10,000 and
+//! 15,000). The client's own cost is the native `WarRequestBus.GetWarDeclarationCost_PRIVATE`
+//! (`socialdatahandlerinternal.luac` proto36), from `TerritoryUpkeepDefinition` (`WardecCost`
+//! 1,000,000 hundredths and `UpkeepModifier` 0.1 on every claim: 1,000 coin); a popup that sends
+//! that cost gets the server's in its 941 and shows it (`nw_social::war_declaration`).
 
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -74,8 +79,9 @@ pub const LOTTERY_LENGTH_MS: u64 = 600_000;
 pub const DAY_MS: u64 = 86_400_000;
 /// One hour.
 pub const HOUR_MS: u64 = 3_600_000;
-/// The cost of a tier I war camp declaration, hundredths of a coin (Observed, module doc).
-pub const WAR_DECLARATION_COST: u64 = 100_000;
+/// The cost of a tier I war camp declaration, hundredths of a coin: 5,000 coin (the user's
+/// account of retail, module doc).
+pub const WAR_DECLARATION_COST: u64 = 500_000;
 /// The war camp tiers: 0 to 2 for tier I to III (Observed: the popup's three camps).
 pub const WAR_CAMP_TIERS: u8 = 3;
 /// The least influence a company's members earned in a territory since its last conflict for
@@ -168,6 +174,27 @@ pub const fn war_start_ms(start_ms: u64) -> u64 {
 /// the popup does not have.
 pub fn war_cost(camp: u8) -> Option<u64> {
     (camp < WAR_CAMP_TIERS).then(|| WAR_DECLARATION_COST * (u64::from(camp) + 1))
+}
+
+/// The index the lottery draws from declarations that paid `costs` (hundredths), for a `roll`
+/// spread evenly over `u64`: each index has a chance in proportion to its cost; with no cost
+/// at all, each the same chance. 0 for no entry.
+pub fn weighted_pick(costs: &[u64], roll: u64) -> usize {
+    let total: u128 = costs.iter().map(|cost| u128::from(*cost)).sum();
+    if total == 0 {
+        let count = u64::try_from(costs.len()).unwrap_or(u64::MAX).max(1);
+        return usize::try_from(roll % count).unwrap_or_default();
+    }
+    // The roll scaled to the total: a point below it.
+    let mut point = (u128::from(roll) * total) >> u64::BITS;
+    for (index, cost) in costs.iter().enumerate() {
+        let cost = u128::from(*cost);
+        if point < cost {
+            return index;
+        }
+        point -= cost;
+    }
+    costs.len().saturating_sub(1)
 }
 
 /// The attacking faction with the most of `points` (factions 1 to 3) when the owner has faction
@@ -710,13 +737,13 @@ pub struct LotteryDraw {
 
 type EntryRow = (Uuid, Uuid, Uuid, i64, bool, i64);
 
-/// Draws one lottery of `territory` and `conflict_start` in `transaction`: `pick(n)` is the drawn
-/// index below `n`.
+/// Draws one lottery of `territory` and `conflict_start` in `transaction`: `pick(costs)` is the
+/// drawn index of the declarations that paid `costs`, in declaration order.
 async fn draw_lottery(
     transaction: &mut Transaction<'_, Postgres>,
     territory: i16,
     conflict_start: i64,
-    pick: &mut impl FnMut(usize) -> usize,
+    pick: &mut impl FnMut(&[u64]) -> usize,
 ) -> Result<LotteryDraw, DbError> {
     let rows: Vec<EntryRow> = sqlx::query_as(
         "SELECT company_id, character_id, defender_company, cost, from_treasury, war_starts_ms \
@@ -735,7 +762,11 @@ async fn draw_lottery(
     .bind(conflict_start)
     .execute(&mut **transaction)
     .await?;
-    let drawn = pick(rows.len()).min(rows.len().saturating_sub(1));
+    let costs = rows
+        .iter()
+        .map(|row| from_column(row.3, COST_FIELD))
+        .collect::<Result<Vec<u64>, DbError>>()?;
+    let drawn = pick(&costs).min(rows.len().saturating_sub(1));
     let mut winner = None;
     let mut refunds = Vec::new();
     for (index, (company, character, defender, cost, from_treasury, starts)) in
@@ -794,7 +825,8 @@ type RaceRow = (i16, i64, i16, i64, i64, Option<i16>, Option<f32>);
 
 /// Moves every race, conflict and lottery to Unix ms `now_ms`: a race whose slot came starts its
 /// conflict, a conflict whose end came resets its territory, a lottery whose end came is drawn
-/// (`pick(n)` draws an index below `n`). The drawn lotteries.
+/// (`pick(costs)` draws the index of one of the declarations that paid `costs`). The drawn
+/// lotteries.
 ///
 /// # Errors
 ///
@@ -803,7 +835,7 @@ type RaceRow = (i16, i64, i16, i64, i64, Option<i16>, Option<f32>);
 pub async fn advance_conflicts(
     world: &PgPool,
     now_ms: u64,
-    mut pick: impl FnMut(usize) -> usize,
+    mut pick: impl FnMut(&[u64]) -> usize,
 ) -> Result<Vec<LotteryDraw>, DbError> {
     let now = to_column(now_ms, TIME_FIELD)?;
     let mut transaction = world.begin().await?;
@@ -1031,6 +1063,25 @@ mod tests {
     }
 
     #[test]
+    fn the_lottery_gives_each_declaration_a_chance_in_proportion_to_its_cost() {
+        let costs = [war_cost(0).unwrap(), war_cost(2).unwrap()];
+        // A quarter of the rolls fall on the tier I declaration, three quarters on tier III.
+        assert_eq!(weighted_pick(&costs, 0), 0);
+        assert_eq!(weighted_pick(&costs, u64::MAX / 4 - 1), 0);
+        assert_eq!(weighted_pick(&costs, u64::MAX / 4 + 1), 1);
+        assert_eq!(weighted_pick(&costs, u64::MAX), 1);
+        let steps = 1_000_u64;
+        let picked_high = (0..steps)
+            .filter(|step| {
+                weighted_pick(&costs, u64::MAX / steps * step + u64::MAX / steps / 2) == 1
+            })
+            .count();
+        assert_eq!(picked_high, 750);
+        assert_eq!(weighted_pick(&[0, 0, 0], 4), 1, "no cost: the same chance");
+        assert_eq!(weighted_pick(&[], 4), 0);
+    }
+
+    #[test]
     fn the_leader_is_the_attacking_faction_with_the_most_points() {
         assert_eq!(conflict_leader([0, 5800, 2500], 1), Some(2));
         assert_eq!(
@@ -1224,8 +1275,8 @@ mod infra_tests {
                 );
             }
             // The lottery draws the first entry: the treasury of the second gets its coin back.
-            let draws = advance_conflicts(pool, lottery_end_ms, |entries| {
-                assert_eq!(entries, 2);
+            let draws = advance_conflicts(pool, lottery_end_ms, |costs| {
+                assert_eq!(costs, [WAR_DECLARATION_COST; 2]);
                 0
             })
             .await

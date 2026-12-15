@@ -113,6 +113,8 @@ mod fishing;
 mod game_event_log;
 mod game_mode;
 mod game_mode_entity;
+pub(crate) mod fort_gates;
+pub(crate) mod territory_banners;
 mod gates;
 mod gathering;
 mod gear;
@@ -205,6 +207,7 @@ pub(crate) mod store_purchase;
 mod supply_generators;
 mod swing_hits;
 mod territory_bonuses;
+mod territory_purchase;
 mod title_choice;
 mod town_projects;
 mod town_props;
@@ -5211,6 +5214,7 @@ impl SimWorld {
                     if !self.outpost_rush_interaction(entity, number, request, name)
                         && !self.outpost_rush_summoning(entity, number, request, name)
                         && !self.travel_interaction(entity, number, request, name, now_ms)
+                        && !self.claim_interaction(entity, number, request, name)
                         && !self.turret_interaction(entity, number, request, name, now_ms)
                         && !self.instance_interaction(entity, number, request, name)
                         && !self.capture_the_flag_interaction(entity, number, request, name)

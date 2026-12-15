@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The company owners of the territory claims (world migration 0038) and their upkeep (world
 //! migration 0039). Every sim reads them for the land claim manager state and the governor's
-//! desk its clients get; a game master's command sets and clears owners; the social service pays
+//! desk its clients get; a game master's command sets and clears owners, and a company's governor
+//! or consul buys a free claim at its fort ([`claim_free_territory`]); the social service pays
 //! the upkeep from the owner's treasury ([`crate::change_treasury`] with
 //! [`crate::TreasuryReason::Upkeep`]).
 
@@ -116,6 +117,67 @@ pub async fn set_territory_owner(
     .execute(world)
     .await?;
     Ok(set.rows_affected() > 0)
+}
+
+/// The company ranks that may buy a free territory: governor (0) and consul (1) (the user's
+/// account of retail, 2026-12-13).
+pub const FREE_CLAIM_MAX_RANK: i16 = 1;
+
+/// What a buy of a free territory came to ([`claim_free_territory`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FreeClaim {
+    /// The buyer's company owns the territory from now on.
+    Claimed {
+        /// The company.
+        company: Uuid,
+    },
+    /// The territory has an owner already.
+    Owned,
+    /// The buyer is in no company.
+    NoCompany,
+    /// The buyer's rank is below consul.
+    LowRank,
+}
+
+/// Gives the free claim of `territory` to the company of `character` from now on, when that
+/// character is its governor or consul ([`FREE_CLAIM_MAX_RANK`]) and no company owns the claim,
+/// in one transaction. The first upkeep is due [`UPKEEP_INTERVAL_MS`] from now, as for a new
+/// owner of [`set_territory_owner`].
+///
+/// # Errors
+///
+/// Returns [`DbError::Database`] when a query fails.
+pub async fn claim_free_territory(
+    world: &PgPool,
+    territory: u16,
+    character: Uuid,
+) -> Result<FreeClaim, DbError> {
+    let territory = narrow::<i16>(i64::from(territory), TERRITORY_FIELD)?;
+    let mut transaction = world.begin().await?;
+    let member: Option<(Uuid, i16)> =
+        sqlx::query_as("SELECT company_id, rank FROM company_member WHERE character_id = $1")
+            .bind(character)
+            .fetch_optional(&mut *transaction)
+            .await?;
+    let Some((company, rank)) = member else {
+        return Ok(FreeClaim::NoCompany);
+    };
+    if rank > FREE_CLAIM_MAX_RANK {
+        return Ok(FreeClaim::LowRank);
+    }
+    let claimed = sqlx::query(
+        "INSERT INTO territory_owner (territory_id, company_id, upkeep_due_ms)          VALUES ($1, $2, (extract(epoch FROM now()) * 1000)::bigint + $3)          ON CONFLICT (territory_id) DO NOTHING",
+    )
+    .bind(territory)
+    .bind(company)
+    .bind(to_column(UPKEEP_INTERVAL_MS, UPKEEP_DUE_FIELD)?)
+    .execute(&mut *transaction)
+    .await?;
+    if claimed.rows_affected() == 0 {
+        return Ok(FreeClaim::Owned);
+    }
+    transaction.commit().await?;
+    Ok(FreeClaim::Claimed { company })
 }
 
 /// Takes the claim of `territory` from its owner; false when it had none.
@@ -296,6 +358,83 @@ pub(crate) mod infra_tests {
             assert!(
                 territory_owners(pool).await.expect("owners").is_empty(),
                 "a deleted company loses its claims"
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_governor_or_consul_buys_a_free_territory_once() {
+        with_test_schema(async |pool| {
+            WORLD_MIGRATOR.run(pool).await.expect("migrate");
+            let first = company(pool, FIRST, 2).await;
+            let ranked: Vec<(Uuid, i16)> = sqlx::query_as(
+                "SELECT character_id, rank FROM company_member WHERE company_id = $1",
+            )
+            .bind(first)
+            .fetch_all(pool)
+            .await
+            .expect("members");
+            let [(governor, 0)] = ranked.as_slice() else {
+                panic!("the founder governs: {ranked:?}");
+            };
+            let member = |rank: i16| async move {
+                let id = Uuid::new_v4();
+                insert_character(
+                    pool,
+                    &NewCharacter {
+                        id,
+                        account_id: Uuid::new_v4(),
+                        name: format!("Made Up Member {rank}"),
+                        appearance: serde_json::json!({}),
+                    },
+                )
+                .await
+                .expect("insert character");
+                sqlx::query(
+                    "INSERT INTO company_member (character_id, company_id, rank)                      VALUES ($1, $2, $3)",
+                )
+                .bind(id)
+                .bind(first)
+                .bind(rank)
+                .execute(pool)
+                .await
+                .expect("join");
+                id
+            };
+            let consul = member(1).await;
+            let officer = member(2).await;
+            assert_eq!(
+                claim_free_territory(pool, TERRITORY, Uuid::new_v4())
+                    .await
+                    .expect("claim"),
+                FreeClaim::NoCompany
+            );
+            assert_eq!(
+                claim_free_territory(pool, TERRITORY, officer)
+                    .await
+                    .expect("claim"),
+                FreeClaim::LowRank
+            );
+            assert!(territory_owners(pool).await.expect("owners").is_empty());
+            assert_eq!(
+                claim_free_territory(pool, TERRITORY, consul)
+                    .await
+                    .expect("claim"),
+                FreeClaim::Claimed { company: first }
+            );
+            let owners = territory_owners(pool).await.expect("owners");
+            let [owner] = owners.as_slice() else {
+                panic!("one owner: {owners:?}");
+            };
+            assert_eq!((owner.territory, owner.company), (TERRITORY, first));
+            assert!(owner.upkeep_due_ms >= owner.since_ms + UPKEEP_INTERVAL_MS);
+            assert_eq!(
+                claim_free_territory(pool, TERRITORY, *governor)
+                    .await
+                    .expect("claim"),
+                FreeClaim::Owned,
+                "an owned claim is not free"
             );
         })
         .await;

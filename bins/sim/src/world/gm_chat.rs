@@ -1094,6 +1094,10 @@ impl SimWorld {
         if let Some(ask) = super::map_routes::read_route(&line) {
             return Some(self.route_line(sender, connection, ask));
         }
+        // ProjectNP: `!claimterritory` for every player (a free territory's buy as chat).
+        if let Some(ask) = super::territory_purchase::read_claim_territory(&line) {
+            return Some(self.claim_territory_line(sender, connection, ask));
+        }
         if !game_master {
             // The line stays chat; a command that reads is flagged.
             if let Some(Ok(_)) = read(&line) {

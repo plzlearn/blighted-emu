@@ -294,8 +294,8 @@ async fn conflict_task(db: PgPool, outcomes: mpsc::UnboundedSender<Outcome>) {
     let mut news = nw_social::RaceNews::default();
     loop {
         tick.tick().await;
-        // Each entry has the same chance: the random bits of a new UUID, below the count.
-        let pick = |count: usize| (Uuid::new_v4().as_u128() % count.max(1) as u128) as usize;
+        // Each entry has a chance in proportion to what it paid: the random bits of a new UUID.
+        let pick = |costs: &[u64]| nw_db::weighted_pick(costs, Uuid::new_v4().as_u64_pair().0);
         match nw_db::advance_conflicts(&db, unix_ms(), pick).await {
             Ok(draws) if draws.is_empty() => {}
             Ok(draws) => {

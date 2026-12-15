@@ -16,7 +16,9 @@
 //! ([`nw_world::claim_plots`]).
 //!
 //! Inferred: a claim without an owner shows no company and the slice's own permission rule
-//! (every retail claim had an owner). A change of owner reaches the clients that see the entity
+//! (every retail claim had an owner), the slice's unclaimed buildable state
+//! ([`UNCLAIMED_STATE`], which enables its `Unclaimed` totem) and the totem's claim interaction
+//! on ([`INTERACT_ON`]); an owner turns both back to retail's (built, interaction off). A change of owner reaches the clients that see the entity
 //! as a change of its ownership alone, as a camp's change does ([`super::crafting::Stations`]);
 //! no capture shows an owner change while the entity is in view. The placement obstruction is 0:
 //! it was 0 in 19 of the 22 ledgers; the values 113 (`fort_capping_pvp_flagged`), 44
@@ -29,6 +31,7 @@ use nw_messages::keyed_list::KeyedList;
 use nw_messages::{
     BuildableControllerState, BundleMember, CLAIM_KEYS, ClaimOwner, GdeMetadataReplicatedState,
     InteractState, LandClaimState, MemberState, OwnershipState, PlacementObstructionState,
+    RAW_ID_LEN,
 };
 use nw_sim_core::Position;
 use nw_world::claim_plots::PlacedClaimPlot;
@@ -46,6 +49,17 @@ use nw_messages::land_claim::CLAIM_POSITIONS;
 const CLAIM_PLOT_REACH_M: f32 = 1.0;
 /// The buildable state of every retail land claim entity: built.
 const BUILT_STATE: u8 = 5;
+/// The buildable state of a claim without an owner: the slice's unclaimed state, which enables
+/// its `Unclaimed` child (the totem with the claim interaction, [`INTERACT_ON`]); the built
+/// state disables that child. Inferred from the claim plot slices (build 25810808): their
+/// `m_initialState` is 1, and the entry events of the unclaimed state come from every state but
+/// 1, as those of the completion state come from every state but 5 ([`BUILT_STATE`]).
+const UNCLAIMED_STATE: u8 = 1;
+
+/// The buildable state of a claim entity: built while a company owns the claim.
+const fn buildable_state_of(owned: bool) -> u8 {
+    if owned { BUILT_STATE } else { UNCLAIMED_STATE }
+}
 /// The permission rule of an owned claim's entity (Observed in all 22 ledgers).
 const OWNED_PERMISSION_RULE: u8 = 3;
 /// The placement obstruction the entity shows (module doc).
@@ -55,6 +69,18 @@ const INTERACT_OFF: InteractState = InteractState {
     enabled: Some(false),
     has_interactors: None,
 };
+/// The interact state of the entity of a claim without an owner (Inferred: every retail claim
+/// had an owner). The interact component retail sent is the slice's `Unclaimed` child's, whose
+/// options are `OpenStartClaimScreen` and `PurchaseClaim` ([`super::territory_purchase`]).
+const INTERACT_ON: InteractState = InteractState {
+    enabled: Some(true),
+    has_interactors: None,
+};
+
+/// The interact state of a claim entity: on while no company owns the claim.
+const fn interact_of(owned: bool) -> InteractState {
+    if owned { INTERACT_OFF } else { INTERACT_ON }
+}
 /// The permission options of every retail land claim entity.
 const NO_PERMISSION_OPTIONS: u8 = 0;
 
@@ -65,18 +91,29 @@ struct ClaimEntity {
     territory: u16,
     /// Its slot key in the stations.
     number: u64,
+    /// Its `GdeRef`: an interaction's target.
+    gde_ref: [u8; RAW_ID_LEN],
     /// The component of its ownership.
     ownership_component: u64,
+    /// The component of its interact state.
+    interact_component: u64,
+    /// The component of its buildable controller.
+    buildable_component: u64,
     /// The slice's permission rule, shown while no company owns the claim.
     unowned_rule: u8,
     /// The owner it shows.
     shown: Option<ClaimOwner>,
 }
 
-/// The land claim entities of this sim.
+/// The land claim entities of this sim, and the open world gates of the forts
+/// ([`super::fort_gates`]; read from the war fort table at the first owner read).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct ClaimEntities {
     entities: Vec<ClaimEntity>,
+    pub(super) gates: Option<super::fort_gates::FortGates>,
+    /// The forts and towns whose company banners show the owner
+    /// ([`super::territory_banners`]; copied from the content at the first owner read).
+    pub(super) banners: Option<super::territory_banners::TerritoryBanners>,
 }
 
 /// The territory of the claim whose position is within [`CLAIM_PLOT_REACH_M`] of `position`.
@@ -95,7 +132,7 @@ fn territory_at(position: Position) -> Option<u16> {
 }
 
 /// The ownership a claim entity shows for `owner`, or with no owner under `unowned_rule`.
-fn claim_ownership(owner: Option<&ClaimOwner>, unowned_rule: u8) -> OwnershipState {
+pub(super) fn claim_ownership(owner: Option<&ClaimOwner>, unowned_rule: u8) -> OwnershipState {
     OwnershipState {
         guild_id: Some(owner.map_or(NO_GUILD_ID, |owner| owner.guild_id)),
         guild_owner: Some(owner.map_or_else(Vec::new, |owner| owner.guild_name.clone())),
@@ -138,7 +175,7 @@ fn claim_members(
         member(
             slice.buildable,
             MemberState::BuildableController(BuildableControllerState {
-                current_state: Some(BUILT_STATE),
+                current_state: Some(buildable_state_of(false)),
                 committed_resources: Some(KeyedList::full(
                     FIRST_VERSION,
                     committed(costs.of(&slice.structure)),
@@ -158,7 +195,7 @@ fn claim_members(
                 claim: Some(territory),
             }),
         ),
-        member(slice.interact, MemberState::Interact(INTERACT_OFF)),
+        member(slice.interact, MemberState::Interact(interact_of(false))),
     ];
     members.sort_by_key(|member| member.component);
     members
@@ -189,12 +226,19 @@ impl ClaimEntities {
             entities.push(ClaimEntity {
                 territory,
                 number,
+                gde_ref: gde_ref_of(plot.id),
                 ownership_component: u64::from(plot.slice.ownership.0),
+                interact_component: u64::from(plot.slice.interact),
+                buildable_component: u64::from(plot.slice.buildable),
                 unowned_rule: plot.slice.ownership.1,
                 shown: None,
             });
         }
-        Self { entities }
+        Self {
+            entities,
+            gates: None,
+            banners: None,
+        }
     }
 
     /// Shows each entity the owner of its claim in `territories`: an entity whose owner changed
@@ -206,22 +250,57 @@ impl ClaimEntities {
                 continue;
             }
             entity.shown = owner.cloned();
-            let ownership = BundleMember {
-                component: entity.ownership_component,
-                state: MemberState::Ownership(claim_ownership(owner, entity.unowned_rule)),
-            };
-            let merged = ownership.clone();
+            let changed = vec![
+                BundleMember {
+                    component: entity.ownership_component,
+                    state: MemberState::Ownership(claim_ownership(owner, entity.unowned_rule)),
+                },
+                BundleMember {
+                    component: entity.interact_component,
+                    state: MemberState::Interact(interact_of(owner.is_some())),
+                },
+            ];
+            let state = buildable_state_of(owner.is_some());
+            let buildable = entity.buildable_component;
+            let mut changed = changed;
+            changed.push(BundleMember {
+                component: buildable,
+                state: MemberState::BuildableController(BuildableControllerState {
+                    current_state: Some(state),
+                    ..BuildableControllerState::default()
+                }),
+            });
+            let merged = changed.clone();
             stations.change_camp(
                 entity.number,
                 |members| {
-                    members
+                    for change in merged.iter().filter(|change| change.component != buildable) {
+                        members
+                            .iter_mut()
+                            .filter(|member| member.component == change.component)
+                            .for_each(|member| *member = change.clone());
+                    }
+                    // The spawn members keep the committed resources; only the state changes.
+                    for member in members
                         .iter_mut()
-                        .filter(|member| member.component == merged.component)
-                        .for_each(|member| *member = merged.clone());
+                        .filter(|member| member.component == buildable)
+                    {
+                        if let MemberState::BuildableController(built) = &mut member.state {
+                            built.current_state = Some(state);
+                        }
+                    }
                 },
-                vec![ownership],
+                changed,
             );
         }
+    }
+
+    /// The territory of the claim entity whose `GdeRef` is `target`.
+    pub(super) fn territory_of(&self, target: &[u8; RAW_ID_LEN]) -> Option<u16> {
+        self.entities
+            .iter()
+            .find(|entity| entity.gde_ref == *target)
+            .map(|entity| entity.territory)
     }
 
     /// The territories that have a land claim entity here.
@@ -235,10 +314,11 @@ impl ClaimEntities {
 }
 
 impl SimWorld {
-    /// Shows the land claim entities the owners this sim read last.
+    /// Shows the land claim entities and the fort gates the owners this sim read last.
     pub(super) fn show_claim_owners(&mut self) {
         self.claim_entities
             .show_owners(&mut self.stations, &self.territories);
+        self.show_fort_gates();
     }
 }
 
@@ -333,11 +413,16 @@ mod tests {
             members[4].state,
             MemberState::LandClaim(LandClaimState { claim: Some(10) })
         );
-        assert_eq!(members[5].state, MemberState::Interact(INTERACT_OFF));
+        // No owner yet: the Unclaimed child's interaction is on (retail, always owned: off).
+        assert_eq!(members[5].state, MemberState::Interact(INTERACT_ON));
         let MemberState::BuildableController(built) = &members[2].state else {
             panic!("buildable");
         };
-        assert_eq!(built.current_state, Some(BUILT_STATE));
+        assert_eq!(
+            built.current_state,
+            Some(UNCLAIMED_STATE),
+            "no owner yet: unclaimed"
+        );
         assert_eq!(built.check_foundation_events, None);
         let unowned = ownership_of(members);
         assert_eq!(unowned.guild_id, Some(NO_GUILD_ID));
@@ -368,7 +453,28 @@ mod tests {
         territories.read_again_for_test(vec![owner()]);
         entities.show_owners(&mut stations, &territories);
         let change = stations.group(number, unchanged).expect("the change");
-        assert_eq!(change.members.len(), 1, "the ownership alone");
+        assert_eq!(
+            change.members.len(),
+            3,
+            "the ownership, the interact state and the buildable state"
+        );
+        let spawn = stations.members(number).expect("a station");
+        assert!(
+            spawn.iter().any(|member| matches!(
+                &member.state,
+                MemberState::BuildableController(built)
+                    if built.current_state == Some(BUILT_STATE)
+                        && built.committed_resources.is_some()
+            )),
+            "owned: built, the committed resources kept"
+        );
+        assert!(
+            change
+                .members
+                .iter()
+                .any(|member| member.state == MemberState::Interact(INTERACT_OFF)),
+            "owned: the claim interaction goes off"
+        );
         let owned = ownership_of(&change.members);
         assert_eq!(owned.guild_id, Some(*owner().company.as_bytes()));
         assert_eq!(owned.guild_owner, Some(COMPANY_NAME.as_bytes().to_vec()));
@@ -380,5 +486,16 @@ mod tests {
             owned,
             "a later viewer gets the owner in the spawn group"
         );
+    }
+
+    #[test]
+    fn an_interaction_target_names_its_claim() {
+        let (_, entities) = placed();
+        let entity = &entities.entities[0];
+        assert_eq!(
+            entities.territory_of(&entity.gde_ref),
+            Some(entity.territory)
+        );
+        assert_eq!(entities.territory_of(&[0; RAW_ID_LEN]), None);
     }
 }

@@ -24,6 +24,7 @@
             ]
         },
         "territory-entry-requirement-enabled": false,
+        "territory-claim-cost": 10000000,
         "housing": {
             "house-level-reqs": [
                 "15",
