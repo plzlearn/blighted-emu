@@ -69,6 +69,7 @@ impl GatherableSpawners {
     }
 
     /// How many objects its spawners keep standing on this sim.
+    #[cfg(test)]
     pub(super) fn standing(&self) -> usize {
         self.runs.iter().map(|run| run.standing.len()).sum()
     }

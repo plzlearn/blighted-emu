@@ -107,7 +107,9 @@ impl SeasonalEventsConfig {
         let set_here = |entry: &Value| {
             entry.as_str().is_some_and(|text| {
                 let id = text.split(OVERRIDE_SEPARATOR).next().unwrap_or_default();
-                self.events.keys().any(|event| event.eq_ignore_ascii_case(id.trim()))
+                self.events
+                    .keys()
+                    .any(|event| event.eq_ignore_ascii_case(id.trim()))
             })
         };
         entries
@@ -200,7 +202,11 @@ mod tests {
                 "\"Event Winter\" is not a schedule id",
             ),
         ] {
-            assert_eq!(events(value.clone()).problem().as_deref(), Some(problem), "{value}");
+            assert_eq!(
+                events(value.clone()).problem().as_deref(),
+                Some(problem),
+                "{value}"
+            );
         }
     }
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! ProjectNP: the named markers a character placed on its world map (world migration 0057). They
+//! ProjectNP: the named markers a character placed on its world map (world migration 5003). They
 //! belong to the progression ([`crate::SavedProgression`]): loaded and saved with it, in its
 //! transaction.
 

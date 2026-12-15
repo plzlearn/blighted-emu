@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! ProjectNP: the routes a character drew on its world map (world migrations 0059 and 0060).
+//! ProjectNP: the routes a character drew on its world map (world migrations 5005 and 0060).
 //! They belong to the progression ([`crate::SavedProgression`]): loaded and saved with it, in
 //! its transaction.
 
@@ -24,7 +24,7 @@ pub struct SavedMapRoute {
     /// Whether it is drawn.
     pub shown: bool,
     /// Its waypoints in order: x and y in whole metres on the map, and an icon (0 a plain dot,
-    /// 1 and more an icon of the client's list, from 1; world migration 0059).
+    /// 1 and more an icon of the client's list, from 1; world migration 5005).
     pub points: Vec<(i32, i32, u8)>,
 }
 

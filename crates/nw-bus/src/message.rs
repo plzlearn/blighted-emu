@@ -786,25 +786,25 @@ pub struct PlayerProgression {
     #[serde(default)]
     pub away_ns: u64,
     /// The main-hand option slot it had selected at the save; `None` for none saved (world
-    /// migration 0055).
+    /// migration 5001).
     #[serde(default)]
     pub held_weapon_option: Option<u32>,
     /// Its town board state of each territory it took a town project mission in (world
     /// migration 0090), in the order they came.
     #[serde(default)]
     pub community_goals: Vec<CarriedCommunityGoal>,
-    /// ProjectNP: its weapon mastery presets (world migration 0056).
+    /// ProjectNP: its weapon mastery presets (world migration 5002).
     #[serde(default)]
     pub mastery_presets: PlayerMasteryPresets,
-    /// ProjectNP: the named markers on its world map (world migration 0057), by id.
+    /// ProjectNP: the named markers on its world map (world migration 5003), by id.
     #[serde(default)]
     pub map_markers: Vec<PlayerMapMarker>,
-    /// ProjectNP: the routes on its world map (world migration 0058), by id.
+    /// ProjectNP: the routes on its world map (world migration 5004), by id.
     #[serde(default)]
     pub map_routes: Vec<PlayerMapRoute>,
 }
 
-/// ProjectNP: one route a player drew on its world map (world migration 0058).
+/// ProjectNP: one route a player drew on its world map (world migration 5004).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerMapRoute {
     /// Its id, 1 or more, unique per player.
@@ -818,11 +818,11 @@ pub struct PlayerMapRoute {
     /// Whether it is drawn.
     pub shown: bool,
     /// Its waypoints in order: x and y in whole metres on the map, and an icon (0 a plain dot,
-    /// 1 and more an icon of the client mod's list, from 1; world migration 0059).
+    /// 1 and more an icon of the client mod's list, from 1; world migration 5005).
     pub points: Vec<(i32, i32, u8)>,
 }
 
-/// ProjectNP: one named marker a player placed on its world map (world migration 0057).
+/// ProjectNP: one named marker a player placed on its world map (world migration 5003).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerMapMarker {
     /// Its id, 1 or more, unique per player.
@@ -852,7 +852,7 @@ pub struct CarriedCommunityGoal {
     pub unavailable_missions: Vec<u32>,
 }
 
-/// ProjectNP: a player's weapon mastery presets (world migration 0056), as a join, a handoff and
+/// ProjectNP: a player's weapon mastery presets (world migration 5002), as a join, a handoff and
 /// a save carry them: three tabs per weapon tree, each the tree's points and mapped slots when
 /// the player left it, and the tab each tree is on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -866,7 +866,7 @@ pub struct PlayerMasteryPresets {
     /// The mapped slots of the tabs: mastery, tab, slot (0 to 2) and the ability's
     /// `ProgressionPointId`.
     pub slots: Vec<(String, u8, u8, String)>,
-    /// The names given to tabs (world migration 0056): mastery, tab and name; a tab not listed
+    /// The names given to tabs (world migration 5002): mastery, tab and name; a tab not listed
     /// has its default name.
     #[serde(default)]
     pub names: Vec<(String, u8, String)>,

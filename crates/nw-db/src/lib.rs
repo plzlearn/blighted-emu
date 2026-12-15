@@ -145,7 +145,9 @@ pub use login_ban::{
 pub use loot_tracker::SavedTrackedLoot;
 pub use map_markers::SavedMapMarker;
 pub use map_routes::SavedMapRoute;
-pub use mastery_presets::{SavedMasteryPresets, SavedPresetName, SavedPresetPoint, SavedPresetSlot};
+pub use mastery_presets::{
+    SavedMasteryPresets, SavedPresetName, SavedPresetPoint, SavedPresetSlot,
+};
 pub use meta_achievements::SavedSlot;
 pub use migrate::{GLOBAL_MIGRATOR, WORLD_MIGRATOR, check_schema};
 pub use mounts::{DYE_LEN, SavedMount, SavedMounts};

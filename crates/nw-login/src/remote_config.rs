@@ -383,7 +383,10 @@ fn with_server_keys(
         .map(|(id, value)| Value::String(format!("{id}{PROGRESSION_ENTRY_SEPARATOR}{value}")))
         .collect();
     let mut multipliers = Map::new();
-    multipliers.insert(XP_CHARACTER.to_owned(), Value::from(experience.character_multiplier()));
+    multipliers.insert(
+        XP_CHARACTER.to_owned(),
+        Value::from(experience.character_multiplier()),
+    );
     multipliers.insert(XP_PROGRESSION.to_owned(), Value::Array(progression));
     let javelin = object
         .entry(JAVELIN)
@@ -405,10 +408,11 @@ fn with_server_keys(
         TOWER_INFLUENCE_PERCENT_BONUS.to_owned(),
         Value::from(f64::from(tower_percent) / PERCENT_OF_WHOLE),
     );
-    if !config.seasonal_events.is_empty() && schedule_overrides_of(&mut object).is_none() {
-        if let Some(javelin) = object.get_mut(JAVELIN).and_then(Value::as_object_mut) {
-            javelin.insert(SCHEDULE_OVERRIDES.to_owned(), Value::Array(Vec::new()));
-        }
+    if !config.seasonal_events.is_empty()
+        && schedule_overrides_of(&mut object).is_none()
+        && let Some(javelin) = object.get_mut(JAVELIN).and_then(Value::as_object_mut)
+    {
+        javelin.insert(SCHEDULE_OVERRIDES.to_owned(), Value::Array(Vec::new()));
     }
     merge_seasonal_events(&mut object, config);
     serde_json::to_vec_pretty(&Value::Object(object)).map_err(|error| fail(error.to_string()))
@@ -447,9 +451,11 @@ fn with_seasonal_events(
     key: &str,
 ) -> Result<Vec<u8>, RemoteConfigError> {
     merge_seasonal_events(&mut object, config);
-    serde_json::to_vec_pretty(&Value::Object(object)).map_err(|error| RemoteConfigError::ServerKey {
-        key: key.to_owned(),
-        reason: error.to_string(),
+    serde_json::to_vec_pretty(&Value::Object(object)).map_err(|error| {
+        RemoteConfigError::ServerKey {
+            key: key.to_owned(),
+            reason: error.to_string(),
+        }
     })
 }
 
@@ -974,7 +980,10 @@ pub(crate) mod tests {
         use crate::seasonal_events::SeasonalEvent;
 
         let files = served_schedule_overrides(&sets());
-        assert!(!files.is_empty(), "the tracked sets list schedule overrides");
+        assert!(
+            !files.is_empty(),
+            "the tracked sets list schedule overrides"
+        );
         let (_dir, mut config) = copied_sets();
         config.seasonal_events.events.insert(
             "EventWinter".to_owned(),
@@ -993,14 +1002,24 @@ pub(crate) mod tests {
             },
         );
         let served = served_schedule_overrides(&RemoteConfigSets::load(&config).expect("sets"));
-        assert_eq!(served.len(), files.len() + 1, "the ProductId layer gets a list");
+        assert_eq!(
+            served.len(),
+            files.len() + 1,
+            "the ProductId layer gets a list"
+        );
         for entries in &served {
             let winter: Vec<_> = entries
                 .iter()
                 .filter(|entry| entry.to_lowercase().starts_with("eventwinter;"))
                 .collect();
-            assert_eq!(winter, ["EventWinter;2000-01-01T00:00:00;2000-01-01T00:00:01"]);
-            assert!(entries.contains(&"SummerMedley;2027-06-01T17:00:00;2027-06-29T17:00:00".to_owned()));
+            assert_eq!(
+                winter,
+                ["EventWinter;2000-01-01T00:00:00;2000-01-01T00:00:01"]
+            );
+            assert!(
+                entries
+                    .contains(&"SummerMedley;2027-06-01T17:00:00;2027-06-29T17:00:00".to_owned())
+            );
         }
     }
 

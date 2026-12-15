@@ -41,7 +41,6 @@ use content_tool::error::ToolError;
 use content_tool::ftue_entities::{FtueScan, Timeline, read_ledger, write_table};
 use content_tool::interaction_animations::build_interaction_animations;
 use content_tool::item_icons::{ItemIconsReport, run_item_icons};
-use content_tool::panel_icons::{PanelIconsReport, run_panel_icons};
 use content_tool::leaderboards::write_leaderboard_table;
 use content_tool::level_doors::{LevelDoorsReport, build_level_doors};
 use content_tool::map_tiles::{MapTilesReport, YIndex, run_map_tiles};
@@ -51,6 +50,7 @@ use content_tool::mob_prefabs::{
     worker_process, write_entries,
 };
 use content_tool::music_charts::build_music_charts;
+use content_tool::panel_icons::{PanelIconsReport, run_panel_icons};
 use content_tool::player_abilities::{PlayerAbilitiesReport, build_abilities};
 use content_tool::player_attacks::{BundleRows, PlayerAttacksReport, build_stances, read_sources};
 use content_tool::player_builds::{DEFAULT_REMOTE_GAMEPLAY, write_player_builds};

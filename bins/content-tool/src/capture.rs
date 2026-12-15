@@ -15,8 +15,8 @@ use nw_capture::{
     CLIENT_TO_SERVER, CaptureError, Decoder, LedgerRecord, SERVER_TO_CLIENT, parse_ledger,
 };
 use nw_messages::{
-    BodyCodec, BundlePayload, ClientInputMsg, MessageError, PLAYER_MANAGER_SELF_IDENTIFICATION_MSG_TYPE_INDEX,
-    RECEIVE_INPUT_FROM_CLIENT_TYPE_INDEX,
+    BodyCodec, BundlePayload, ClientInputMsg, MessageError,
+    PLAYER_MANAGER_SELF_IDENTIFICATION_MSG_TYPE_INDEX, RECEIVE_INPUT_FROM_CLIENT_TYPE_INDEX,
     REQUEST_RESPAWN_TYPE_INDEX, ReplicatedStateBundle, RequestRespawnMsg, ServerMessage,
 };
 use nw_reflect::{Envelope, REGISTRATION_RESPONSE_MSG_TYPE_INDEX, RegistrationResponseMsg};

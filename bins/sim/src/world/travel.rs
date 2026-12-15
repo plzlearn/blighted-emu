@@ -463,18 +463,6 @@ impl TravelState {
             .fold(0.0, f32::max)
     }
 
-    /// Whether it has the town point of town or outpost territory `territory`
-    /// ([`SimWorld::visit_town`]).
-    pub(super) fn visited_town(&self, territory: u16) -> bool {
-        self.saved.visited_towns.contains(&territory)
-    }
-
-    /// The territories of the town points it has, to change in a test.
-    #[cfg(test)]
-    pub(super) fn visited_towns_mut(&mut self) -> &mut Vec<u16> {
-        &mut self.saved.visited_towns
-    }
-
     /// The homes it owns.
     pub(super) fn homes(&self) -> &[OwnedHome] {
         &self.saved.homes

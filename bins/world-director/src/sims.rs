@@ -346,7 +346,12 @@ impl Assignment {
             .enumerate()
             .filter_map(|(index, slot)| {
                 let index = u16::try_from(index).ok()?;
-                let count = self.owners.cells().iter().filter(|o| **o == Some(index)).count();
+                let count = self
+                    .owners
+                    .cells()
+                    .iter()
+                    .filter(|o| **o == Some(index))
+                    .count();
                 (count > 0).then(|| (slot.clone(), count))
             })
             .collect()
@@ -665,7 +670,13 @@ mod tests {
             vec![slot("tut-1")],
         );
         let counts = assignment.cell_counts();
-        assert_eq!(counts.iter().map(|(sim, _)| sim.clone()).collect::<Vec<_>>(), four);
+        assert_eq!(
+            counts
+                .iter()
+                .map(|(sim, _)| sim.clone())
+                .collect::<Vec<_>>(),
+            four
+        );
         assert_eq!(counts.iter().map(|(_, n)| n).sum::<usize>(), 49);
         let table = assignment.table();
         assert_eq!(&table.owners[..3], &[Some(0), Some(1), Some(2)]);

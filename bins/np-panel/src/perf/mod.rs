@@ -15,15 +15,13 @@ use std::time::Duration;
 
 use blighted_admin::control::ProgramView;
 use nw_common::prometheus::Scrape;
+use nw_common::sim_metrics::{METRIC_TICK_SECONDS, ONE_TICK_SECONDS};
 use rep_gateway::server::{
     METRIC_BYTES_IN, METRIC_BYTES_OUT, METRIC_CONNECTIONS, METRIC_DATAGRAMS_IN,
     METRIC_DATAGRAMS_OUT, METRIC_ROUND_TRIP_MS,
 };
 use serde::Serialize;
-use sim::server::{
-    METRIC_LATE_TICKS, METRIC_MOBS, METRIC_PLAYERS, METRIC_TICK_PART_SECONDS, METRIC_TICK_SECONDS,
-    ONE_TICK_SECONDS,
-};
+use sim::server::{METRIC_LATE_TICKS, METRIC_MOBS, METRIC_PLAYERS, METRIC_TICK_PART_SECONDS};
 use sim::world::TickParts;
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;

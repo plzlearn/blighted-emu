@@ -24,15 +24,23 @@ const STEP_SEPARATOR: char = ',';
 /// Separates the categories of an `IngredientCategories` cell.
 const CATEGORY_SEPARATOR: char = ',';
 
+/// One recipe of [`WINTER_VILLAGE_RECIPES`]: its id, its output item and its ingredients (item
+/// id, quantity).
+type WinterVillageRecipe = (&'static str, &'static str, &'static [(&'static str, u32)]);
+
 /// The Winter Convergence village recipes that today's game data dropped: the old Convergence
 /// build's `javelindata_crafting_seasons` rows of station `wcstation1` (category `Tokens`,
 /// refining, no fee, no tradeskill), each (recipe id, output item, ingredients). Its
 /// `WC_Token3` is left out: its `WC_WinterWarrior_Horn` is no item of today's data. A recipe
 /// that today's tables have keeps its own row.
-const WINTER_VILLAGE_RECIPES: [(&str, &str, &[(&str, u32)]); 4] = [
+const WINTER_VILLAGE_RECIPES: [WinterVillageRecipe; 4] = [
     ("WC_Token1", "WCToken", &[("WCStolenPresent", 3)]),
     ("WC_Token2", "WCToken", &[("WCGleamite", 6)]),
-    ("WC_PToken", "WCPToken", &[("WCToken", 25), ("AzureVialT1", 1)]),
+    (
+        "WC_PToken",
+        "WCPToken",
+        &[("WCToken", 25), ("AzureVialT1", 1)],
+    ),
     ("WC_PTokenDown", "WCToken", &[("WCPToken", 1)]),
 ];
 /// The station of [`WINTER_VILLAGE_RECIPES`]: the village Holiday Hut (its cart).
@@ -625,7 +633,10 @@ mod tests {
         assert_eq!((token.item.as_str(), token.quantity), ("WCToken", 1));
         assert!(token.made_at("wcstation1"));
         assert!(!token.made_at("camp1"));
-        assert!(recipes.get(lowercase_crc32("wc_token3")).is_none(), "its horn is gone");
+        assert!(
+            recipes.get(lowercase_crc32("wc_token3")).is_none(),
+            "its horn is gone"
+        );
         let details = recipes.details(lowercase_crc32("wc_ptoken"));
         assert_eq!((details.fee, details.refining), (0, true));
     }

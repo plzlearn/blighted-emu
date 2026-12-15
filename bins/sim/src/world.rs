@@ -92,7 +92,6 @@ mod company_looks;
 mod control_points;
 mod conversation;
 mod crafting;
-mod winter_villages;
 pub(crate) mod day_night;
 mod duel;
 mod dungeon_entrances;
@@ -110,11 +109,10 @@ mod faction;
 mod faction_board;
 mod fall_damage;
 mod fishing;
+pub(crate) mod fort_gates;
 mod game_event_log;
 mod game_mode;
 mod game_mode_entity;
-pub(crate) mod fort_gates;
-pub(crate) mod territory_banners;
 mod gates;
 mod gatherable_spawners;
 mod gathering;
@@ -207,6 +205,7 @@ mod storage_search;
 pub(crate) mod store_purchase;
 mod supply_generators;
 mod swing_hits;
+pub(crate) mod territory_banners;
 mod territory_bonuses;
 mod territory_choices;
 mod territory_purchase;
@@ -224,6 +223,7 @@ mod walked_floor;
 mod wallet;
 mod war_fight;
 mod wars;
+mod winter_villages;
 #[cfg(test)]
 mod world_event_doors;
 pub(crate) mod world_map;
@@ -6276,7 +6276,6 @@ impl SimWorld {
             world_map: &self.world_map,
             charting: &content.charting,
             territory_projects: &content.territory_projects,
-            equip_loads: &content.equip_loads,
             wars: &self.wars,
             war_unix_ms: self.unix_ms(),
             replicas,
@@ -7016,8 +7015,6 @@ struct Neighbourhood<'a> {
     charting: &'a crate::charting::ChartRules,
     /// The town projects of the content, for the planning boards.
     territory_projects: &'a nw_content::territory_projects::TerritoryProjects,
-    /// The item weights of the content, for the storage amounts.
-    equip_loads: &'a nw_content::equip_load::EquipLoads,
     /// The territory wars.
     wars: &'a wars::Wars,
     /// Unix ms of this tick, for the wars' phases.

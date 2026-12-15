@@ -22,7 +22,8 @@
 use nw_sim_core::Position;
 
 use super::SimWorld;
-use crate::travel_rules::{SHRINE_LANDMARK_TYPE, ShrinePoint};
+use crate::travel_rules::ShrinePoint;
+use nw_world::metadata::SHRINE_LANDMARK_TYPE;
 
 /// The schedule that opens Winter Convergence.
 const SCHEDULE: &str = "EventWinter";

@@ -29,8 +29,8 @@ use nw_world::collision::Affine;
 use nw_world::dungeon_scripts::{
     AliasMob, AreaRefill, Chest, Detector, DungeonScripts, DungeonScriptsError, EffectArea,
     Encounter, GatherableSpawner, HazardObject, LevelScript, OPEN_WORLD_LEVEL, ObjectiveSpec,
-    PakObject, RandomizerChoice, SliceVariant, Spawn, SpawnRandomizer, SpawnerMember, Stage, StageAction, StageObjective,
-    Target, TargetMob, TargetSlice, TimedMob, TriggerArea,
+    PakObject, RandomizerChoice, SliceVariant, Spawn, SpawnRandomizer, SpawnerMember, Stage,
+    StageAction, StageObjective, Target, TargetMob, TargetSlice, TimedMob, TriggerArea,
 };
 use nw_world::level_script::{
     Action, AliasSlice, AssetRef, DYNAMIC_SLICE_SUFFIX, LevelScriptError, ObjectiveKind,

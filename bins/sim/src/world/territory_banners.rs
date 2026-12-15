@@ -27,8 +27,9 @@ use nw_world::capitals::capital_id;
 use nw_world::records::Capital;
 
 use super::claim_entities::claim_ownership;
-use super::crafting::{Station, Stations, gde_ref_of};
+use super::crafting::{Station, Stations};
 use super::land_claims::Territories;
+use nw_messages::entity_ids::gde_ref_of;
 
 /// The card component of a level capital's entity (as the level doors', Observed).
 const CARD_COMPONENT: u64 = 0;

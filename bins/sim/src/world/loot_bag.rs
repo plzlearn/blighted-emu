@@ -35,7 +35,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use super::gear::StorageSummary;
 use bevy_ecs::entity::Entity;
 use nw_bus::ItemState;
 use nw_bus::{CarriedLoot, CarriedLootRange, LootLimitCount, Point, StoredPoint};

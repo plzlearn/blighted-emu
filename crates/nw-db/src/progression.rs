@@ -29,9 +29,7 @@ use crate::log_out_state::{
     SavedLogOutState, character_log_out_state, save_character_log_out_state,
 };
 use crate::loot_tracker::{SavedTrackedLoot, character_loot_tracker, save_character_loot_tracker};
-use crate::map_markers::{
-    SavedMapMarker, character_map_markers, save_character_map_markers,
-};
+use crate::map_markers::{SavedMapMarker, character_map_markers, save_character_map_markers};
 use crate::map_routes::{SavedMapRoute, character_map_routes, save_character_map_routes};
 use crate::mastery_presets::{
     SavedMasteryPresets, character_mastery_presets, save_character_mastery_presets,
@@ -131,11 +129,11 @@ pub struct SavedProgression {
     pub rested: SavedRested,
     /// The town board state of each territory, in the order they came (world migration 0090).
     pub community_goals: Vec<SavedCommunityGoal>,
-    /// ProjectNP: the weapon mastery presets (world migration 0056).
+    /// ProjectNP: the weapon mastery presets (world migration 5002).
     pub mastery_presets: SavedMasteryPresets,
-    /// ProjectNP: the named markers on its world map (world migration 0057).
+    /// ProjectNP: the named markers on its world map (world migration 5003).
     pub map_markers: Vec<SavedMapMarker>,
-    /// ProjectNP: the routes on its world map (world migration 0058).
+    /// ProjectNP: the routes on its world map (world migration 5004).
     pub map_routes: Vec<SavedMapRoute>,
 }
 
@@ -490,8 +488,7 @@ pub(crate) async fn save_progression_in(
     save_character_rested(transaction, character_id, &progression.rested).await?;
     save_character_loot_tracker(transaction, character_id, &progression.loot_tracker).await?;
     save_character_community_goals(transaction, character_id, &progression.community_goals).await?;
-    save_character_mastery_presets(transaction, character_id, &progression.mastery_presets)
-        .await?;
+    save_character_mastery_presets(transaction, character_id, &progression.mastery_presets).await?;
     save_character_map_markers(transaction, character_id, &progression.map_markers).await?;
     save_character_map_routes(transaction, character_id, &progression.map_routes).await?;
     Ok(SaveOutcome::Saved)

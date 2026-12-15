@@ -21,7 +21,7 @@ use nw_messages::wire::RAW_ID_LEN;
 
 use super::{Player, SimWorld};
 use crate::retail_home_points::TOWN_POINTS;
-use crate::trading_post::{settlement_storage, settlement_wire_id};
+use nw_world::settlements::{settlement_storage, settlement_wire_id};
 
 /// The points player `player` spent on bonus `bonus` in the standing pool of territory
 /// `territory` (its standing id, `2`).
