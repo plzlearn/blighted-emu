@@ -1201,6 +1201,12 @@ pub struct PlayerContent {
     /// Where a pass of each level door lands ([`nw_world::door_frames`]); empty until the
     /// sim loads the door capitals.
     pub level_door_frames: nw_world::door_frames::DoorFrames,
+    /// Where the level places each territory's fort and war camp
+    /// ([`crate::world::fort_gates::FortFrames`]); empty until the sim loads the level.
+    pub fort_frames: crate::world::fort_gates::FortFrames,
+    /// The level's fort and town capitals that hold company banners
+    /// ([`crate::world::territory_banners`]); empty until the sim loads the level.
+    pub territory_banners: crate::world::territory_banners::TerritoryBanners,
     /// The war boards of the level's towns ([`nw_world::sign_boards`]); empty until the sim
     /// loads the level.
     pub war_boards: Vec<SignBoard>,
@@ -2099,6 +2105,8 @@ impl PlayerContent {
             entrance_entities: Vec::new(),
             level_doors: nw_content::level_doors::LevelDoors::default(),
             level_door_frames: nw_world::door_frames::DoorFrames::default(),
+            fort_frames: crate::world::fort_gates::FortFrames::default(),
+            territory_banners: crate::world::territory_banners::TerritoryBanners::default(),
             war_boards: Vec::new(),
             town_boards: Vec::new(),
             war_forts: nw_content::war_forts::WarForts::default(),

@@ -99,7 +99,7 @@ pub use community_goals::SavedCommunityGoal;
 pub use conflicts::{
     Declaration, LotteryDraw, LotteryEntry, TerritoryConflict, WAR_DEC_THRESHOLD_POINTS,
     WAR_DECLARATION_COST, WarRefusal, WarRequest, add_influence, advance_conflicts,
-    declare_in_lottery, territory_conflicts, war_cost,
+    declare_in_lottery, territory_conflicts, war_cost, weighted_pick,
 };
 pub use connect::{DatabaseConfig, GlobalDatabase, connect, connect_lazy, connect_options};
 pub use consumable_cooldowns::SavedConsumableCooldown;
@@ -217,8 +217,9 @@ pub use stats::{
 };
 pub use status_effects::SavedStatusEffect;
 pub use territory::{
-    TerritoryOwner, UPKEEP_INTERVAL_MS, UPKEEP_PAYABLE_BEFORE_MS, clear_territory_owner,
-    set_territory_owner, territory_claim_counts, territory_owners,
+    FREE_CLAIM_MAX_RANK, FreeClaim, TerritoryOwner, UPKEEP_INTERVAL_MS, UPKEEP_PAYABLE_BEFORE_MS,
+    claim_free_territory, clear_territory_owner, set_territory_owner, territory_claim_counts,
+    territory_owners,
 };
 pub use town_projects::{
     LifestyleBuff, PROJECT_ACTIVE, PROJECT_BLOCKING, PROJECT_CANCELLED, PROJECT_COMPLETED,

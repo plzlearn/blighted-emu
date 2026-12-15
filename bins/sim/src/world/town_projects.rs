@@ -320,7 +320,10 @@ fn checked_start(
         (LIFESTYLE, _, Some(buff)) => (None, Some(buff)),
         _ => return Err(Refusal::NoUpgrade),
     };
-    if owner.is_none() || owner != company {
+    // A player whose company this sim does not know yet goes on to the social service, which
+    // checks the member and the database the owner (module doc of `nw_social::town_projects`).
+    // Observed (2026-12-14, live): the governor of a just-bought territory was refused here.
+    if owner.is_none() || company.is_some_and(|company| Some(company) != owner) {
         return Err(Refusal::NotOwner);
     }
     if slots.busy(territory, project.kind, now_ms) {
@@ -433,6 +436,7 @@ impl SimWorld {
                 tracing::info!(
                     player = player.number,
                     ?board,
+                    company = ?player.social.company().map(uuid::Uuid::from_bytes),
                     ?call,
                     ?refusal,
                     "town project call refused"
@@ -665,6 +669,14 @@ mod tests {
             checked_start(other, None, &projects(), &empty, |_| 1, NOW_MS),
             Err(Refusal::NotOwner),
             "no owner"
+        );
+        let unknown = StartAsk {
+            company: None,
+            ..other
+        };
+        assert!(
+            checked_start(unknown, Some(COMPANY), &projects(), &empty, |_| 1, NOW_MS).is_ok(),
+            "a company this sim does not know yet: the social service checks it"
         );
     }
 

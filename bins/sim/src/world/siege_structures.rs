@@ -775,6 +775,9 @@ impl SimWorld {
         entity: Entity,
         target: &[u8; nw_messages::RAW_ID_LEN],
     ) -> Option<GateDoor> {
+        if let Some(door) = self.fort_gate_door(entity, target) {
+            return Some(door);
+        }
         let fight = self.war_fight()?;
         let body = fight
             .structures

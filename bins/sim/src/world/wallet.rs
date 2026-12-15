@@ -2,8 +2,8 @@
 //! The one place where a player's coins change ([`Player::set_coins`]), with the reason of each
 //! change (anti-cheat notes 2026-11-28, reason codes): loot, quest turn-ins, game events (quest
 //! steps and other events), fishing, expedition rewards, tradeskill rewards, player trades, the trading post,
-//! shop purchases, crafting fees, repairs, attribute respecs, housing, the company treasury and
-//! the staff's moves. The wallet watch ([`super::anti_cheat`]) reads the changes of each player:
+//! shop purchases, crafting fees, repairs, attribute respecs, housing, the company treasury, the
+//! buy of a free territory and the staff's moves. The wallet watch ([`super::anti_cheat`]) reads the changes of each player:
 //! a wallet that rose past its flag shows what raised it.
 
 use super::Player;
@@ -44,6 +44,8 @@ pub(super) enum CoinReason {
     StaffTake,
     /// A game master's set of the coins.
     GmSet,
+    /// The buy of a free territory, or its coins given back ([`super::territory_purchase`]).
+    TerritoryClaim,
 }
 
 impl CoinReason {
@@ -66,6 +68,7 @@ impl CoinReason {
             Self::Treasury => "treasury",
             Self::StaffTake => "staff_take",
             Self::GmSet => "gm_set",
+            Self::TerritoryClaim => "territory_claim",
         }
     }
 }

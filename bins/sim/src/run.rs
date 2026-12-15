@@ -706,6 +706,11 @@ pub fn load_level(config: &SimConfig, content_dir: &Path) -> Result<LoadedLevel,
     };
     content.level_door_frames =
         nw_world::door_frames::DoorFrames::of_level(&content.level_doors, &world_file.capitals);
+    content.fort_frames = crate::world::fort_gates::FortFrames::of_level(&world_file.capitals);
+    content.territory_banners =
+        crate::world::territory_banners::TerritoryBanners::of_level(&world_file.capitals);
+    let (forts, camps) = content.fort_frames.len();
+    tracing::info!(forts, camps, "fort and war camp frames");
     content.war_forts = match nw_content::war_forts::WarForts::load(&layout) {
         Ok(forts) => {
             tracing::info!(forts = forts.len(), "war forts");

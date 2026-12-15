@@ -543,6 +543,7 @@ pub(crate) mod tests {
                 "javelin/storage-search.crafting-enabled",
                 "javelin/storage-search.enabled",
                 "javelin/storage-search.housing-enabled",
+                "javelin/territory-claim-cost",
                 "javelin/territory-entry-requirement-enabled",
                 "javelin/transmog-own-all-appearances",
                 "javelin/wallet-cap-player",

@@ -21,9 +21,10 @@
 //! sim. A client whose claims are older than the sim's gets the whole state again, alone in a
 //! slot-2 group (Observed: retail re-sends the whole state alone in a slot-2 group, for example
 //! `pay-territory-tax` 1783335287227 after the upkeep payment). How a company gets a claim in
-//! retail is **Unknown**: no capture holds a claim of a free territory (no fort, governor's desk
-//! or treasury call of one). So only a game master sets and clears owners (`!owner`,
-//! [`super::gm_chat`]). The darkness and the upgrade tiers of each claim come from the world
+//! retail is **Unknown** from the captures: no capture holds a claim of a free territory (no fort,
+//! governor's desk or treasury call of one). A game master sets and clears owners (`!owner`,
+//! [`super::gm_chat`]), and a governor or consul buys a free territory at its fort
+//! ([`super::territory_purchase`], from the user's account of retail). The darkness and the upgrade tiers of each claim come from the world
 //! database with the wars ([`super::invasions`]); the town projects stay at the zero of each
 //! value (Inferred: a claim with none; the town project flow is in no capture).
 //!
@@ -66,13 +67,13 @@ use std::collections::BTreeMap;
 use nw_bus::ConnectionRef;
 use nw_content::crafting::RecipeDetails;
 use nw_db::{
-    ControlPoint, DbError, PgPool, TerritoryConflict, TerritoryOwner, TerritoryWar,
-    UPKEEP_INTERVAL_MS, add_influence, add_project_points, clear_territory_owner, control_points,
-    set_territory_owner, store_control_point, territory_conflicts, territory_owners,
-    territory_wars,
+    ControlPoint, DbError, FreeClaim, PgPool, TerritoryConflict, TerritoryOwner, TerritoryWar,
+    UPKEEP_INTERVAL_MS, add_influence, add_project_points, claim_free_territory,
+    clear_territory_owner, control_points, set_territory_owner, store_control_point,
+    territory_conflicts, territory_owners, territory_wars,
 };
 use nw_messages::gde::AssetId;
-use nw_messages::items::FullList;
+use nw_messages::items::{FIRST_VERSION, FullList};
 use nw_messages::land_claim::CLAIM_POSITIONS;
 use nw_messages::position::{PositionInTheWorldReplicatedState, WorldPosition};
 use nw_messages::social::crest_of_bytes;
@@ -186,14 +187,20 @@ pub(super) fn station_fee(details: &RecipeDetails, crafts: u32, cut: f64) -> u32
     fee.max(LEAST_STATION_FEE)
 }
 
-/// One value per claim.
-fn per_claim<T: Clone>(value: T) -> Option<ReplicatedList<T>> {
-    all_claims(vec![value; CLAIM_KEYS.len()])
+/// One value per claim, in a list of `version` ([`all_claims`]).
+fn per_claim<T: Clone>(version: u64, value: T) -> Option<ReplicatedList<T>> {
+    all_claims(version, vec![value; CLAIM_KEYS.len()])
 }
 
-/// A full list of the claims' `values`, by claim index.
-fn all_claims<T>(values: Vec<T>) -> Option<ReplicatedList<T>> {
-    Some(ReplicatedList::Full(FullList::first(values)))
+/// A full list of the claims' `values`, by claim index, of `version`: a client keeps a list
+/// whose version it already has, so each change of the claims sends a newer one (Observed,
+/// 2026-12-14 live: a bought claim sent again with retail's first version reached a client
+/// already in the world only at its next login).
+fn all_claims<T>(version: u64, values: Vec<T>) -> Option<ReplicatedList<T>> {
+    Some(ReplicatedList::Full(FullList {
+        version: Some(version),
+        elements: values,
+    }))
 }
 
 /// The claim entry of `owner`: the company id is its UUID bytes, as the company states of the
@@ -226,6 +233,20 @@ struct AskedChange {
     answer_to: ConnectionRef,
 }
 
+/// A buy of a free territory that a player asked for and paid ([`super::territory_purchase`]):
+/// the territory, the buyer, the coins it paid (hundredths, given back when the buy fails) and
+/// its client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AskedPurchase {
+    pub(super) territory: u16,
+    pub(super) character: Uuid,
+    pub(super) paid: u64,
+    pub(super) buyer: ConnectionRef,
+}
+
+/// A bought territory's result: the asked buy and what the database made of it.
+pub(super) type PurchaseDone = (AskedPurchase, Result<FreeClaim, DbError>);
+
 /// Influence a player's faction gained in a territory ([`super::influence`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct InfluenceGain {
@@ -249,6 +270,8 @@ pub(super) struct InfluenceGain {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TerritoryJob {
     change: Option<AskedChange>,
+    /// A player's buy of a free territory, made before the owners are read.
+    purchase: Option<AskedPurchase>,
     /// The war jobs and the Unix ms of the wars' read; `None` reads no war and no conflict.
     wars: Option<(Vec<WarJob>, u64)>,
     /// The influence gains to store.
@@ -320,6 +343,12 @@ impl TerritoryJob {
                 )
             }
         };
+        let purchased = match &self.purchase {
+            None => None,
+            Some(asked) => {
+                Some(claim_free_territory(world, asked.territory, asked.character).await)
+            }
+        };
         let written = match &self.change {
             None => None,
             Some(asked) => Some(match &asked.change {
@@ -332,6 +361,7 @@ impl TerritoryJob {
         TerritoryDone {
             owners: territory_owners(world).await,
             job: self,
+            purchased,
             written,
             wars,
             conflicts,
@@ -345,6 +375,8 @@ impl TerritoryJob {
 #[derive(Debug)]
 pub(crate) struct TerritoryDone {
     job: TerritoryJob,
+    /// What the job's buy of a free territory came to.
+    purchased: Option<Result<FreeClaim, DbError>>,
     written: Option<Result<bool, DbError>>,
     owners: Result<Vec<TerritoryOwner>, DbError>,
     /// The war jobs' answers and the wars read after them, when the job carried wars.
@@ -447,49 +479,63 @@ pub(super) struct Territories {
     dominion: super::invasions::Dominion,
     /// The control points ([`super::control_points`]).
     control: ControlPointStore,
+    /// When each player last pressed the claim screen's button (unix ms, by player number):
+    /// the client asks to open the screen again at once, which is refused
+    /// ([`super::territory_purchase`]).
+    pub(super) claim_pressed: BTreeMap<u64, u64>,
 }
 
 impl Territories {
     /// The manager state of the claims.
+    /// The version of the claims' lists: retail's first version at the first state, one more
+    /// with each change.
+    const fn list_version(&self) -> u64 {
+        FIRST_VERSION + self.version
+    }
+
     fn state(&self) -> LandClaimManagerState {
         LandClaimManagerState {
-            fcp_lock_timers: all_claims(self.control.locks()),
+            fcp_lock_timers: all_claims(self.list_version(), self.control.locks()),
             // Observed: one retail ledger leaves the anchor out; Inferred: no anchor while no
             // lock runs.
             fcp_lock_anchor: self.control.anchor_ms(),
-            claim_keys: all_claims(CLAIM_KEYS.to_vec()),
+            claim_keys: all_claims(self.list_version(), CLAIM_KEYS.to_vec()),
             conflict_faction: self.per_conflict(|conflict| conflict.conflict_faction, NO_FACTION),
             conflict_lottery_end_time: self
                 .per_conflict(|conflict| ns_of(conflict.lottery_end_ms), NO_TIME),
             conflict_start_time: self
                 .per_conflict(|conflict| ns_of(conflict.conflict_start_ms), NO_TIME),
             darkness_threshold: all_claims(
+                self.list_version(),
                 CLAIM_KEYS
                     .iter()
                     .map(|key| self.dominion.level(*key))
                     .collect(),
             ),
             darkness_cycle_end_time: all_claims(
+                self.list_version(),
                 CLAIM_KEYS
                     .iter()
                     .map(|key| self.dominion.cycle_end_ns(*key))
                     .collect(),
             ),
-            faction_control_point_data: all_claims(self.control.data()),
+            faction_control_point_data: all_claims(self.list_version(), self.control.data()),
             faction_influence: [0, 1, 2].map(|faction| {
                 self.per_conflict(|conflict| conflict.influence[faction], NO_INFLUENCE)
             }),
-            governance: per_claim(TERRITORY_GOVERNANCE),
+            governance: per_claim(self.list_version(), TERRITORY_GOVERNANCE),
             influence_race_start_time: self
                 .per_conflict(|conflict| ns_of(conflict.race_start_ms), NO_TIME),
-            positions: all_claims(CLAIM_POSITIONS.to_vec()),
+            positions: all_claims(self.list_version(), CLAIM_POSITIONS.to_vec()),
             progression: all_claims(
+                self.list_version(),
                 CLAIM_KEYS
                     .iter()
                     .map(|key| self.dominion.progression(*key))
                     .collect(),
             ),
             owners: all_claims(
+                self.list_version(),
                 CLAIM_KEYS
                     .iter()
                     .map(|key| self.owners.get(key).cloned().unwrap_or(ClaimOwner::NONE))
@@ -510,6 +556,7 @@ impl Territories {
         T: Clone,
     {
         all_claims(
+            self.list_version(),
             CLAIM_KEYS
                 .iter()
                 .map(|key| self.conflicts.get(key).map_or(none.clone(), &value))
@@ -599,6 +646,7 @@ impl Territories {
                 change,
                 answer_to,
             }),
+            purchase: None,
             wars: None,
             gains: Vec::new(),
             points: Vec::new(),
@@ -606,6 +654,14 @@ impl Territories {
             control_writes: Vec::new(),
         });
         Ok(())
+    }
+
+    /// Asks for the buy `purchase` of a free territory; the owners are read with it.
+    pub(super) fn buy(&mut self, purchase: AskedPurchase) {
+        self.jobs.push(TerritoryJob {
+            purchase: Some(purchase),
+            ..TerritoryJob::default()
+        });
     }
 
     /// The darkness and the upgrades as last read ([`super::invasions`]).
@@ -674,6 +730,7 @@ impl Territories {
             self.next_read_ms = now_ms.saturating_add(OWNER_READ_MS);
             self.jobs.push(TerritoryJob {
                 change: None,
+                purchase: None,
                 wars: Some((wars, unix_ms)),
                 gains: std::mem::take(&mut self.gains),
                 points: std::mem::take(&mut self.points),
@@ -775,10 +832,14 @@ impl SimWorld {
         if let Some((answers, read)) = done.wars.take() {
             self.wars_done(answers, read);
         }
+        let purchase = done.job.purchase.take().zip(done.purchased.take());
         let answer = self.territories.done(done);
         self.show_claim_owners();
         if let Some((connection, line)) = answer {
             self.answer_gm_chat(&connection, vec![line.to_owned()]);
+        }
+        if let Some(purchase) = purchase {
+            self.purchase_done(purchase);
         }
     }
 
@@ -801,6 +862,7 @@ impl Territories {
     pub(super) fn read_again_for_test(&mut self, owners: Vec<TerritoryOwner>) {
         self.done(TerritoryDone {
             job: TerritoryJob::default(),
+            purchased: None,
             written: None,
             owners: Ok(owners),
             wars: None,
@@ -813,6 +875,7 @@ impl Territories {
     pub(super) fn read_conflicts_for_test(&mut self, conflicts: Vec<TerritoryConflict>) {
         self.done(TerritoryDone {
             job: TerritoryJob::default(),
+            purchased: None,
             written: None,
             owners: Ok(Vec::new()),
             wars: None,
@@ -860,6 +923,32 @@ mod tests {
     const DUE_MS: u64 = SINCE_MS + 2 * UPKEEP_INTERVAL_MS;
     const NOW_MS: u64 = 5_000;
 
+    #[test]
+    fn a_change_of_the_owners_sends_lists_of_a_newer_version() {
+        let version_of = |territories: &Territories| match territories.state().owners {
+            Some(ReplicatedList::Full(list)) => list.version,
+            other => panic!("a full list, not {other:?}"),
+        };
+        let mut territories = Territories::default();
+        assert_eq!(
+            version_of(&territories),
+            Some(FIRST_VERSION),
+            "retail's first state"
+        );
+        territories.read_again_for_test(vec![owner()]);
+        let bought = version_of(&territories).expect("a version");
+        assert!(
+            bought > FIRST_VERSION,
+            "the client keeps a list of a version it has"
+        );
+        territories.read_again_for_test(vec![owner()]);
+        assert_eq!(
+            version_of(&territories),
+            Some(bought),
+            "no change, the same version"
+        );
+    }
+
     fn connection() -> ConnectionRef {
         crate::world::tests::connection(1)
     }
@@ -879,6 +968,7 @@ mod tests {
     fn read_done(owners: Vec<TerritoryOwner>) -> TerritoryDone {
         TerritoryDone {
             job: TerritoryJob::default(),
+            purchased: None,
             written: None,
             owners: Ok(owners),
             wars: None,
@@ -1157,6 +1247,7 @@ mod tests {
         let before = territories.clone();
         territories.done(TerritoryDone {
             job: TerritoryJob::default(),
+            purchased: None,
             written: None,
             owners: Err(DbError::OutOfRange { field: "test" }),
             wars: None,
@@ -1214,6 +1305,7 @@ mod tests {
         let answer = |written| {
             territories.clone().done(TerritoryDone {
                 job: job.clone(),
+                purchased: None,
                 written: Some(written),
                 owners: Ok(vec![owner()]),
                 wars: None,
@@ -1237,6 +1329,7 @@ mod tests {
         assert_eq!(
             territories.done(TerritoryDone {
                 job: clear,
+                purchased: None,
                 written: Some(Ok(false)),
                 owners: Ok(Vec::new()),
                 wars: None,
