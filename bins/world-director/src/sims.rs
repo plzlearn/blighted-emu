@@ -283,6 +283,19 @@ fn free_of(live: &Live) -> u32 {
     live.max_players.saturating_sub(taken)
 }
 
+/// ProjectNP: how the cells of the open map are shared over the live sims
+/// (`cell_layout` of `config/world-director.toml`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CellLayout {
+    /// Column stripes of equal width, west to east.
+    #[default]
+    Stripes,
+    /// A checkerboard ([`nw_sim_core::checkerboard_owner`]): with 4 or more sims no cell
+    /// touches another cell of its own sim, not even by a corner.
+    Checkerboard,
+}
+
 /// The cells of the open map shared over the live sims.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Assignment {
@@ -298,17 +311,45 @@ impl Assignment {
     pub fn new(
         version: u64,
         grid: CellGrid,
+        sims: Vec<SimSlot>,
+        other_levels: Vec<SimSlot>,
+    ) -> Self {
+        Self::with_layout(version, grid, CellLayout::Stripes, sims, other_levels)
+    }
+
+    /// ProjectNP: [`Self::new`] with the cells shared in `layout`.
+    pub fn with_layout(
+        version: u64,
+        grid: CellGrid,
+        layout: CellLayout,
         mut sims: Vec<SimSlot>,
         other_levels: Vec<SimSlot>,
     ) -> Self {
         sims.truncate(usize::from(u16::MAX) + 1);
         let indexes: Vec<u16> = (0..=u16::MAX).take(sims.len()).collect();
         sims.extend(other_levels);
+        let owners = match layout {
+            CellLayout::Stripes => CellOwners::columns(grid, &indexes),
+            CellLayout::Checkerboard => CellOwners::checkerboard(grid, &indexes),
+        };
         Self {
             version,
-            owners: CellOwners::columns(grid, &indexes),
+            owners,
             sims,
         }
+    }
+
+    /// ProjectNP: each sim with the number of cells it owns, for the log.
+    pub fn cell_counts(&self) -> Vec<(SimSlot, usize)> {
+        self.sims
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let index = u16::try_from(index).ok()?;
+                let count = self.owners.cells().iter().filter(|o| **o == Some(index)).count();
+                (count > 0).then(|| (slot.clone(), count))
+            })
+            .collect()
     }
 
     /// The sim that owns the cell at `position`.
@@ -611,6 +652,24 @@ mod tests {
             ],
             "with a block of its own it gets cells"
         );
+    }
+
+    #[test]
+    fn a_checkerboard_of_four_sims_gives_each_a_share_of_the_map() {
+        let four = vec![slot("sim-1"), slot("sim-2"), slot("sim-3"), slot("sim-4")];
+        let assignment = Assignment::with_layout(
+            VERSION,
+            grid(),
+            CellLayout::Checkerboard,
+            four.clone(),
+            vec![slot("tut-1")],
+        );
+        let counts = assignment.cell_counts();
+        assert_eq!(counts.iter().map(|(sim, _)| sim.clone()).collect::<Vec<_>>(), four);
+        assert_eq!(counts.iter().map(|(_, n)| n).sum::<usize>(), 49);
+        let table = assignment.table();
+        assert_eq!(&table.owners[..3], &[Some(0), Some(1), Some(2)]);
+        assert_eq!(table.owners[7], Some(2), "the next row starts two sims on");
     }
 
     #[test]

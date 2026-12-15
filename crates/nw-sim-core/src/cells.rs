@@ -193,6 +193,19 @@ pub fn assign_columns(columns: u32, owners: usize) -> Vec<usize> {
         .collect()
 }
 
+/// ProjectNP: the owner of the cell at `column` and `row` in a checkerboard of `owners`:
+/// `(column + step * row) mod owners`. With 4 or more owners the step is 2, so no two cells
+/// that touch, by an edge or by a corner, share an owner. With 3 owners only cells that touch
+/// by a corner can share one; with 2 it is the plain checkerboard, whose corners repeat.
+/// `None` without owners.
+pub fn checkerboard_owner(column: usize, row: usize, owners: usize) -> Option<usize> {
+    if owners == 0 {
+        return None;
+    }
+    let step = if owners >= 3 { 2 } else { 1 };
+    Some((column + step * row) % owners)
+}
+
 /// The owner of every cell of a grid.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CellOwners<O> {
@@ -208,6 +221,19 @@ impl<O: Copy + Ord> CellOwners<O> {
             .map(|index| {
                 let column = index % grid.columns() as usize;
                 by_column.get(column).map(|owner| owners[*owner])
+            })
+            .collect();
+        Self { grid, cells }
+    }
+
+    /// ProjectNP: the cells of `grid` shared in a checkerboard over `owners`
+    /// ([`checkerboard_owner`]).
+    pub fn checkerboard(grid: CellGrid, owners: &[O]) -> Self {
+        let columns = grid.columns() as usize;
+        let cells = (0..grid.cell_count())
+            .map(|index| {
+                checkerboard_owner(index % columns, index / columns, owners.len())
+                    .map(|owner| owners[owner])
             })
             .collect();
         Self { grid, cells }
@@ -352,6 +378,54 @@ mod tests {
         assert_eq!(owners.owner_at(at(-5.0, 10.0)), None);
         let nobody = CellOwners::<char>::columns(grid(), &[]);
         assert!(nobody.cells().iter().all(Option::is_none));
+    }
+
+    /// Whether a cell of `owners` shares its owner with a neighbor; `corners` counts the cells
+    /// that touch only by a corner.
+    fn borders_itself(owners: &CellOwners<usize>, corners: bool) -> bool {
+        let columns = owners.grid().columns() as i64;
+        let rows = owners.grid().rows() as i64;
+        let at = |column: i64, row: i64| owners.cells()[(row * columns + column) as usize];
+        (0..rows).any(|row| {
+            (0..columns).any(|column| {
+                [(1, 0), (0, 1), (1, 1), (1, -1)]
+                    .into_iter()
+                    .filter(|(dx, dy)| corners || *dx == 0 || *dy == 0)
+                    .any(|(dx, dy)| {
+                        let (x, y) = (column + dx, row + dy);
+                        (0..columns).contains(&x)
+                            && (0..rows).contains(&y)
+                            && at(x, y) == at(column, row)
+                    })
+            })
+        })
+    }
+
+    #[test]
+    fn a_checkerboard_of_four_or_more_never_borders_itself() {
+        for count in 4..=9 {
+            let names: Vec<usize> = (0..count).collect();
+            let owners = CellOwners::checkerboard(grid(), &names);
+            assert!(owners.cells().iter().all(Option::is_some), "{count}");
+            assert!(!borders_itself(&owners, true), "{count}");
+        }
+        let three = CellOwners::checkerboard(grid(), &[0, 1, 2]);
+        assert!(!borders_itself(&three, false));
+        let two = CellOwners::checkerboard(grid(), &[0, 1]);
+        assert!(!borders_itself(&two, false));
+        let one = CellOwners::checkerboard(grid(), &[0]);
+        assert!(one.cells().iter().all(|cell| *cell == Some(0)));
+        assert!(CellOwners::<usize>::checkerboard(grid(), &[]).cells().iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_checkerboard_of_four_gives_each_owner_a_fair_share() {
+        // On 7 x 7 cells no layout without a touching pair can be even: each 2 x 2 square holds
+        // all four owners, so the odd last row and column fall to two of them.
+        let owners = CellOwners::checkerboard(grid(), &[0_usize, 1, 2, 3]);
+        let counts: Vec<usize> =
+            (0..4).map(|n| owners.cells().iter().filter(|c| **c == Some(n)).count()).collect();
+        assert_eq!(counts, vec![14, 11, 14, 10]);
     }
 
     #[test]

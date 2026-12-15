@@ -98,6 +98,7 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
         level: config.level.clone(),
         starts: config.starts(&world_file)?,
         grid: CellGrid::of_level(&world_file.level, config.cell_size_m)?,
+        cell_layout: config.cell_layout,
         admit_timeout: Duration::from_millis(config.admit_timeout_ms),
         takeover_timeout: Duration::from_millis(config.takeover_timeout_ms),
         chat_probation_hours: config.chat_probation_hours,
