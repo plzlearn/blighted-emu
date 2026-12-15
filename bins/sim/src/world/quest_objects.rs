@@ -227,6 +227,8 @@ impl SimWorld {
                     continue;
                 }
                 self.territory_changed(entity, territory, true);
+                // ProjectNP: a Winter Convergence village entry ([`Self::winter_village_entered`]).
+                self.winter_village_entered(entity, territory);
                 self.visit_town(entity, territory);
                 if !discovered.contains(&territory) {
                     self.chart_area(entity, number, territory, now_ms);
