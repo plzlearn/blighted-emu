@@ -47,8 +47,6 @@ pub(super) enum TerritoryRefusal {
     NoPointLeft,
     /// The bonus holds its most points.
     AtMaxLevel,
-    /// The row of the pool's next unclaimed standing level does not offer the bonus.
-    NotOffered,
 }
 
 /// One weapon progression point a player assigned points to.
@@ -876,13 +874,14 @@ impl Masteries {
 
     /// Spends one territory standing point (4040) on bonus `point` of `pool` at standing rank
     /// `rank`, while the pool holds `available` points in all: the bonus needs its
-    /// `RequiredCategoricalProgressionLevel`, holds at most its `MaxLevel` and
-    /// [`TERRITORY_POINT_MAX`] points, and the paid points of the pool stay at most
-    /// `available`; a bonus with `DoNotSpendPoint` uses none. The bonus must be one the row of the
-    /// pool's next unclaimed level offers: the row whose rank is the pool's paid points
-    /// ([`CharacterPoints::territory_rank_offers`]). Retail answered a paid bonus with
-    /// the pool counts and the point list, a free one (`TB_PurchaseHouse`) with the point list
-    /// alone (`MSQ10-lv40` at 1,789,576,112 s): the next bundle does the same.
+    /// `RequiredCategoricalProgressionLevel`, holds at most its `MaxLevel` points, and the paid
+    /// points of the pool stay at most `available`; a bonus with `DoNotSpendPoint` uses none.
+    /// Any territory bonus may be taken at any rank: the client mod
+    /// `client-patches/territory-standing-choices` offers every bonus that is not at its
+    /// `MaxLevel`, not only the rank's `AvailableProgressionPoint1..4`. The 3681 note's 14 points
+    /// were the most a retail entry held, not a cap. Retail answered a paid bonus with the pool
+    /// counts and the point list, a free one (`TB_PurchaseHouse`) with the point list alone
+    /// (`MSQ10-lv40` at 1,789,576,112 s): the next bundle does the same.
     pub(super) fn spend_territory_point(
         &mut self,
         rules: &CharacterPoints,
@@ -900,10 +899,6 @@ impl Masteries {
         let paid = self.paid_in(rules, pool);
         if bonus.spends_point && paid >= available {
             return Err(TerritoryRefusal::NoPointLeft);
-        }
-        let next_level = u16::try_from(paid).unwrap_or(u16::MAX);
-        if !rules.territory_rank_offers(next_level, point) {
-            return Err(TerritoryRefusal::NotOffered);
         }
         let most = bonus.max_level.min(TERRITORY_POINT_MAX);
         match self
@@ -943,7 +938,7 @@ impl Masteries {
             .map(|(pool, point, level)| PointEntry {
                 pool: *pool,
                 point: *point,
-                level: (*level).min(TERRITORY_POINT_MAX),
+                level: *level,
             })
             .collect();
         self
@@ -1521,6 +1516,51 @@ mod tests {
         );
     }
 
+    /// A player may put every point of a territory into one bonus (storage first, say), past
+    /// the 14 points the 3681 note saw and whatever the ranks' `AvailableProgressionPoint`
+    /// columns offer, until its `MaxLevel`; then the other bonuses still take points.
+    #[test]
+    fn one_bonus_takes_every_point_of_the_pool_up_to_its_max_level() {
+        // `TB_GainStorage` `MaxLevel`; the pool holds more points than that.
+        const CAP: u16 = 100;
+        const AVAILABLE: u32 = 120;
+        const RANK: u16 = 120;
+        let pool = territory_pool_crc(TERRITORY);
+        let storage = lowercase_crc32(GAIN_STORAGE.id);
+        let standing = lowercase_crc32(GAIN_STANDING.id);
+        let rules = territory_rules();
+        let mut masteries = Masteries::default();
+        for spent in 1..=CAP {
+            assert_eq!(
+                masteries.spend_territory_point(&rules, pool, storage, RANK, AVAILABLE),
+                Ok(()),
+                "storage point {spent}"
+            );
+        }
+        assert_eq!(masteries.territory_point_level(pool, storage), CAP);
+        assert_eq!(
+            masteries.spend_territory_point(&rules, pool, storage, RANK, AVAILABLE),
+            Err(TerritoryRefusal::AtMaxLevel),
+            "storage is at its MaxLevel"
+        );
+        assert_eq!(
+            masteries.spend_territory_point(&rules, pool, standing, RANK, AVAILABLE),
+            Ok(()),
+            "another bonus still takes a point"
+        );
+        assert_eq!(
+            masteries.territory_unspent(&rules, pool, AVAILABLE),
+            u16::try_from(AVAILABLE).expect("small") - CAP - 1
+        );
+        let restored =
+            Masteries::default().with_territory_points(&masteries.carried_territory_points());
+        assert_eq!(
+            restored.carried_territory_points(),
+            [(pool, storage, CAP), (pool, standing, 1)],
+            "a save keeps both, in first-spent order"
+        );
+    }
+
     #[test]
     fn a_saved_territory_level_loads_unchanged_up_to_the_pool_cap() {
         const POOL: u32 = 0xd65a_1577;
@@ -1544,90 +1584,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn each_point_picks_from_the_row_of_its_level_as_retail_did() {
-        /// Retail rows 0 to 7 of `Territory_Standing` (build 25810808), less the house.
-        const ROWS: [[&str; 3]; 8] = [
-            ["TB_GainStanding", "TB_GainXP", "TB_GainGatherRate"],
-            ["TB_TaxStations", "TB_TaxTradingPost", "TB_GainStorage"],
-            ["TB_GainStanding", "TB_TaxStations", "TB_GainGatherRate"],
-            ["TB_TaxTradingPost", "TB_GainXP", "TB_GainStorage"],
-            ["TB_GainStanding", "TB_TaxStations", "TB_GainGatherRate"],
-            ["TB_GainXP", "TB_TaxTradingPost", "TB_GainStorage"],
-            ["TB_GainStanding", "TB_TaxStations", "TB_GainGatherRate"],
-            ["TB_TaxTradingPost", "TB_GainXP", "TB_GainStorage"],
-        ];
-        /// Retail `MSQ10-lv40` at 1,288 s to 1,301 s: territory 2 at rank 8 spent its 8 points.
-        const RETAIL_PICKS: [&str; 8] = [
-            "TB_GainXP",
-            "TB_GainStorage",
-            "TB_GainGatherRate",
-            "TB_GainXP",
-            "TB_GainGatherRate",
-            "TB_GainXP",
-            "TB_GainGatherRate",
-            "TB_GainXP",
-        ];
-        const RANK: u16 = 8;
-        const BONUS_MAX_LEVEL: i64 = 100;
-        let bonus = |id| TerritoryBonusRow {
-            id,
-            category: Some(TERRITORY_CATEGORY),
-            max_level: BONUS_MAX_LEVEL,
-            do_not_spend_point: None,
-            required_rank: None,
-        };
-        let rules = CharacterPoints::default()
-            .with_territory_pools(
-                [(TERRITORY_POOL, 300, None)],
-                ROWS.iter().flatten().map(|id| bonus(*id)),
-            )
-            .with_territory_offers((0..).zip(ROWS).map(|(rank, [one, two, three])| {
-                (rank, [Some(one), Some(two), Some(three), None])
-            }));
-        let pool = territory_pool_crc(TERRITORY);
-        let available = u32::from(RANK);
-        let mut masteries = Masteries::default();
-        assert_eq!(
-            masteries.spend_territory_point(
-                &rules,
-                pool,
-                lowercase_crc32("TB_GainStorage"),
-                RANK,
-                available
-            ),
-            Err(TerritoryRefusal::NotOffered),
-            "row 0 offers no storage"
-        );
-        for pick in RETAIL_PICKS {
-            assert_eq!(
-                masteries.spend_territory_point(
-                    &rules,
-                    pool,
-                    lowercase_crc32(pick),
-                    RANK,
-                    available
-                ),
-                Ok(()),
-                "{pick}"
-            );
-        }
-        assert_eq!(
-            masteries.spend_territory_point(
-                &rules,
-                pool,
-                lowercase_crc32("TB_GainXP"),
-                RANK + 1,
-                available + 1
-            ),
-            Err(TerritoryRefusal::NotOffered),
-            "a level past the known rows"
-        );
-        assert_eq!(
-            masteries.territory_point_level(pool, lowercase_crc32("TB_GainXP")),
-            4
-        );
-    }
 
     #[test]
     fn a_paid_territory_point_needs_an_unspent_point_of_its_pool() {

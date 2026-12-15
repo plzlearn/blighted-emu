@@ -1094,6 +1094,10 @@ impl SimWorld {
         if let Some(ask) = super::map_routes::read_route(&line) {
             return Some(self.route_line(sender, connection, ask));
         }
+        // ProjectNP: `!territorypoint` for every player (the territory standing choices mod).
+        if let Some(ask) = super::territory_choices::read_territory_point(&line) {
+            return Some(self.territory_point_line(sender, connection, ask));
+        }
         // ProjectNP: `!claimterritory` for every player (a free territory's buy as chat).
         if let Some(ask) = super::territory_purchase::read_claim_territory(&line) {
             return Some(self.claim_territory_line(sender, connection, ask));
