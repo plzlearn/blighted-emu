@@ -31,11 +31,6 @@ use super::{Player, SimWorld};
 const MAX_COINS: u64 = i64::MAX.unsigned_abs();
 /// The answer for a level or mastery command when the content has no level table.
 const NO_LEVELS: &str = "the content has no level table";
-/// The slot key of each mapped slot of an ability table: retail sends 402, 115 and 139 for the
-/// three slots of all 29 tables (newchar 2026-09-18 and NH-MSQ-2.1 logins; meaning Unknown).
-/// The most points of one territory standing point (3681 note: territory standing entries
-/// hold up to 14).
-const TERRITORY_POINT_MAX: u16 = 14;
 
 /// Why a territory standing point was not spent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -875,11 +870,14 @@ impl Masteries {
 
     /// Spends one territory standing point (4040) on bonus `point` of `pool` at standing rank
     /// `rank`, while the pool holds `available` points in all: the bonus needs its
-    /// `RequiredCategoricalProgressionLevel`, holds at most its `MaxLevel` and
-    /// [`TERRITORY_POINT_MAX`] points (3681 note), and the paid points of the pool stay at most
-    /// `available`; a bonus with `DoNotSpendPoint` uses none. Retail answered a paid bonus with
-    /// the pool counts and the point list, a free one (`TB_PurchaseHouse`) with the point list
-    /// alone (`MSQ10-lv40` at 1,789,576,112 s): the next bundle does the same.
+    /// `RequiredCategoricalProgressionLevel`, holds at most its `MaxLevel` points, and the paid
+    /// points of the pool stay at most `available`; a bonus with `DoNotSpendPoint` uses none.
+    /// Any territory bonus may be taken at any rank: the client mod
+    /// `client-patches/territory-standing-choices` offers every bonus that is not at its
+    /// `MaxLevel`, not only the rank's `AvailableProgressionPoint1..4`. The 3681 note's 14 points
+    /// were the most a retail entry held, not a cap. Retail answered a paid bonus with the pool
+    /// counts and the point list, a free one (`TB_PurchaseHouse`) with the point list alone
+    /// (`MSQ10-lv40` at 1,789,576,112 s): the next bundle does the same.
     pub(super) fn spend_territory_point(
         &mut self,
         rules: &CharacterPoints,
@@ -897,7 +895,7 @@ impl Masteries {
         if bonus.spends_point && self.paid_in(rules, pool) >= available {
             return Err(TerritoryRefusal::NoPointLeft);
         }
-        let most = bonus.max_level.min(TERRITORY_POINT_MAX);
+        let most = bonus.max_level;
         match self
             .territory_points
             .iter_mut()
@@ -935,7 +933,7 @@ impl Masteries {
             .map(|(pool, point, level)| PointEntry {
                 pool: *pool,
                 point: *point,
-                level: (*level).min(TERRITORY_POINT_MAX),
+                level: *level,
             })
             .collect();
         self
@@ -1382,7 +1380,7 @@ mod tests {
     const GAIN_STORAGE: TerritoryBonusRow<'static> = TerritoryBonusRow {
         id: "TB_GainStorage",
         category: Some(TERRITORY_CATEGORY),
-        max_level: 15,
+        max_level: 100,
         do_not_spend_point: None,
         required_rank: None,
     };
@@ -1436,8 +1434,10 @@ mod tests {
         let point = lowercase_crc32(GAIN_STANDING.id);
         let rules = territory_rules();
         let progression = progression();
-        const AVAILABLE: u32 = 30;
-        const RANK: u16 = 30;
+        // `TB_GainStanding` `MaxLevel`.
+        const CAP: u16 = 102;
+        const AVAILABLE: u32 = 300;
+        const RANK: u16 = 150;
         let mut masteries = Masteries::default();
         assert_eq!(
             masteries.spend_territory_point(&rules, pool, point, RANK, AVAILABLE),
@@ -1459,7 +1459,7 @@ mod tests {
             .point_entries
         );
         assert_eq!(masteries.take_change(&progression), (None, None));
-        for _ in 1..TERRITORY_POINT_MAX {
+        for _ in 1..CAP {
             assert_eq!(
                 masteries.spend_territory_point(&rules, pool, point, RANK, AVAILABLE),
                 Ok(())
@@ -1471,16 +1471,10 @@ mod tests {
             "at the cap"
         );
         assert!(masteries.take_change(&progression).1.is_some());
-        assert_eq!(
-            masteries.carried_territory_points(),
-            [(pool, point, TERRITORY_POINT_MAX)]
-        );
+        assert_eq!(masteries.carried_territory_points(), [(pool, point, CAP)]);
         let mut restored =
             Masteries::default().with_territory_points(&masteries.carried_territory_points());
-        assert_eq!(
-            restored.carried_territory_points(),
-            [(pool, point, TERRITORY_POINT_MAX)]
-        );
+        assert_eq!(restored.carried_territory_points(), [(pool, point, CAP)]);
         let (_, first) = restored.first_states(&progression);
         assert_eq!(
             first.point_entries,
@@ -1494,10 +1488,55 @@ mod tests {
                 &[PointEntry {
                     pool,
                     point,
-                    level: TERRITORY_POINT_MAX,
+                    level: CAP,
                 }],
             )
             .point_entries
+        );
+    }
+
+    /// A player may put every point of a territory into one bonus (storage first, say), past
+    /// the 14 points the 3681 note saw and whatever the ranks' `AvailableProgressionPoint`
+    /// columns offer, until its `MaxLevel`; then the other bonuses still take points.
+    #[test]
+    fn one_bonus_takes_every_point_of_the_pool_up_to_its_max_level() {
+        // `TB_GainStorage` `MaxLevel`; the pool holds more points than that.
+        const CAP: u16 = 100;
+        const AVAILABLE: u32 = 120;
+        const RANK: u16 = 120;
+        let pool = territory_pool_crc(TERRITORY);
+        let storage = lowercase_crc32(GAIN_STORAGE.id);
+        let standing = lowercase_crc32(GAIN_STANDING.id);
+        let rules = territory_rules();
+        let mut masteries = Masteries::default();
+        for spent in 1..=CAP {
+            assert_eq!(
+                masteries.spend_territory_point(&rules, pool, storage, RANK, AVAILABLE),
+                Ok(()),
+                "storage point {spent}"
+            );
+        }
+        assert_eq!(masteries.territory_point_level(pool, storage), CAP);
+        assert_eq!(
+            masteries.spend_territory_point(&rules, pool, storage, RANK, AVAILABLE),
+            Err(TerritoryRefusal::AtMaxLevel),
+            "storage is at its MaxLevel"
+        );
+        assert_eq!(
+            masteries.spend_territory_point(&rules, pool, standing, RANK, AVAILABLE),
+            Ok(()),
+            "another bonus still takes a point"
+        );
+        assert_eq!(
+            masteries.territory_unspent(&rules, pool, AVAILABLE),
+            u16::try_from(AVAILABLE).expect("small") - CAP - 1
+        );
+        let restored =
+            Masteries::default().with_territory_points(&masteries.carried_territory_points());
+        assert_eq!(
+            restored.carried_territory_points(),
+            [(pool, storage, CAP), (pool, standing, 1)],
+            "a save keeps both, in first-spent order"
         );
     }
 

@@ -207,6 +207,7 @@ pub(crate) mod store_purchase;
 mod supply_generators;
 mod swing_hits;
 mod territory_bonuses;
+mod territory_choices;
 mod territory_purchase;
 mod title_choice;
 mod town_projects;

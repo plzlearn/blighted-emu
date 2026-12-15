@@ -1,0 +1,38 @@
+# Territory standing choices: client-patches/territory-standing-choices (README.md there).
+# Holds no game code: the edit replaces the whole shipped function with a call to our module.
+client_build = "25810808"
+
+[[new_file]]
+path = "lyshineui/projectnp/territorychoices.luac"
+source = "territorychoices.lua"
+
+# TerritoryBonusPopup:UpdateAvailableRewards (main/8). Its upvalue 0 is the popup's
+# TerritoryDataHandler (the shipped body starts with GETUPVAL 1 0, then
+# SELF 1 1 'GetRedeemableTerritoryRewards'), which the module needs. The shipped body holds a
+# CLOSURE, which the patch tool cannot write back, so the module also does what the shipped body
+# did when its own path fails.
+[[file]]
+pak = "DataStrm-part3.pak"
+entry = "lyshineui/territory/territorystanding/territorybonuspopup.luac"
+[[file.edit]]
+kind = "lua_function"
+function = "main/8"
+max_stack = 8
+code = """
+-- local ok, m = pcall(RequireScript, 'LyShineUI.ProjectNP.TerritoryChoices')
+GETGLOBAL 1 'pcall'
+GETGLOBAL 2 'RequireScript'
+LOADK 3 'LyShineUI.ProjectNP.TerritoryChoices'
+CALL 1 3 3
+-- if ok and m then pcall(m.UpdateAvailableRewards, self, TerritoryDataHandler) end
+TEST 1 0
+JMP 7
+TEST 2 0
+JMP 5
+GETGLOBAL 3 'pcall'
+GETTABLE 4 2 'UpdateAvailableRewards'
+MOVE 5 0
+GETUPVAL 6 0
+CALL 3 4 1
+RETURN 0 1
+"""
