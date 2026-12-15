@@ -15,7 +15,8 @@ use nw_capture::{
     CLIENT_TO_SERVER, CaptureError, Decoder, LedgerRecord, SERVER_TO_CLIENT, parse_ledger,
 };
 use nw_messages::{
-    BodyCodec, BundlePayload, ClientInputMsg, MessageError, RECEIVE_INPUT_FROM_CLIENT_TYPE_INDEX,
+    BodyCodec, BundlePayload, ClientInputMsg, MessageError, PLAYER_MANAGER_SELF_IDENTIFICATION_MSG_TYPE_INDEX,
+    RECEIVE_INPUT_FROM_CLIENT_TYPE_INDEX,
     REQUEST_RESPAWN_TYPE_INDEX, ReplicatedStateBundle, RequestRespawnMsg, ServerMessage,
 };
 use nw_reflect::{Envelope, REGISTRATION_RESPONSE_MSG_TYPE_INDEX, RegistrationResponseMsg};
@@ -25,6 +26,10 @@ pub const CLOCK_EPOCH_UNIX_MS: u64 = 946_684_800_000;
 pub const NANOS_PER_MILLI: u64 = 1_000_000;
 
 const DIRECTIONS: usize = 2;
+
+/// Server types whose codec drops retail fields on purpose: `PlayerManagerSelfIdentificationMsg`
+/// keeps only the character id and writes every other field as zero.
+const LOSSY_SERVER_TYPES: [u64; 1] = [PLAYER_MANAGER_SELF_IDENTIFICATION_MSG_TYPE_INDEX];
 
 /// A decode failure: the stream of that connection and direction stops there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +152,12 @@ impl CaptureReport {
             && let Some(decoded) = ServerMessage::decode(index, &envelope.body)
         {
             let message = decoded.map_err(|error| format!("type {index}: {error}"))?;
+            if LOSSY_SERVER_TYPES.contains(&index) {
+                // The codec keeps only what this server sends, so a retail body is checked by its
+                // decode (the whole wire grammar) and not by its bytes.
+                *self.bodies.entry(index).or_default() += 1;
+                return Ok(());
+            }
             self.same_bytes(index, message.encode(), &envelope.body)?;
             if let ServerMessage::Bundle(bundle) = message {
                 self.check_members(&bundle)?;

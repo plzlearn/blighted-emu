@@ -17,8 +17,11 @@
 //! version data (an object of type 5762: source action, inventory key, version, transaction id,
 //! the item data object of type 5946 holding a JSON object of integer members, the child links)
 //! and a run of bytes after the links whose meaning is not known: each item form here writes
-//! the run retail sent with it ([`ItemData`]). Strings are a length byte and the bytes;
-//! integers are big-endian.
+//! the run retail sent with it ([`ItemData`]). Strings are a wide prefix-coded length (one byte
+//! up to 127; retail's 183-byte pagination key, 2026-12-14, takes two) and the bytes; integers
+//! are big-endian. Retail splits a long inventory into pages: a `SkinCollection` 5792 of 1,000
+//! items carried a pagination key naming its last item (Inferred: 1,000 is the page size, and the
+//! key is empty on the last page, as in every smaller retail answer).
 
 use crate::facet::FacetHeader;
 use crate::wire::{MessageError, RAW_ID_LEN, Reader, Writer};
@@ -36,6 +39,9 @@ const REQUEST_CONTEXT_TYPE: u64 = 5828;
 const ITEM_VERSION_DATA_TYPE: u64 = 5762;
 /// The type index of the item data object (`m_jsonValue`).
 const ITEM_DATA_TYPE: u64 = 5946;
+/// The type index of the object a child link holds before its item (Observed: every `SkinSlot`
+/// link of the 76 `ItemPool` items of a retail 5792, 2026-12-14).
+const LINKED_ITEM_TYPE: u64 = 5763;
 /// An object pointer that is set.
 const OBJECT_PRESENT: u8 = 1;
 /// The JSON kind of an object.
@@ -70,8 +76,8 @@ const SKIN_TAIL: [u8; 2] = [0, 1];
 const MISSING_TAIL: [u8; 3] = [0, 0, 0];
 /// The zero bytes that end a 5771 after its items (17 in every retail body).
 const GET_ITEMS_TRAILER: [u8; 17] = [0; 17];
-/// Longest string this server writes and reads: below the one-byte length form's limit.
-const MAX_STRING_BYTES: usize = 127;
+/// Longest string this server writes and reads (a longer length is a misread body).
+const MAX_STRING_BYTES: usize = 4096;
 /// Most items of one answer this server reads.
 const MAX_ITEMS: u64 = 0x10_0000;
 const FIELD: &str = "inventory service";
@@ -105,12 +111,30 @@ pub struct InventoryKey {
 pub enum ItemData {
     /// An item of a listed inventory (5792) with integer members (`isCollected`).
     Listed(Vec<(String, u64)>),
+    /// An item of a listed inventory (5792) with child links: an `ItemPool` item with its
+    /// `SkinSlot`, whose item is the `EquippedSkins` entry of the skin it wears (retail
+    /// 2026-12-14: 76 of 76 items of a played character's pool, each with one link).
+    Linked {
+        /// Its integer members.
+        members: Vec<(String, u64)>,
+        /// Its links.
+        links: Vec<ItemLink>,
+    },
     /// A found skin entry (5771, `EquippedSkins`) with integer members (`a`, `b`, `g`, `r`).
     Skin(Vec<(String, u64)>),
     /// An item-pool entry (5771) with no members and at most one child link, named.
     Pool(Option<String>),
     /// An entry that is not found (5771).
     Missing,
+}
+
+/// A child link of a listed item: its name and the item it holds (in the listed form).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemLink {
+    /// The link name (`SkinSlot`).
+    pub name: String,
+    /// The linked item.
+    pub item: Box<ServiceItem>,
 }
 
 /// One item of the service.
@@ -145,6 +169,8 @@ pub struct ServiceInventory {
     pub version: u64,
     /// The transaction id of its version.
     pub transaction: [u8; RAW_ID_LEN],
+    /// The key of the next page: empty on the last (or only) page.
+    pub pagination: String,
 }
 
 /// An answer of the inventory service.
@@ -173,13 +199,14 @@ fn write_string(writer: &mut Writer, text: &str) -> Result<(), MessageError> {
             limit: MAX_STRING_BYTES as u64,
         });
     }
-    // At most `MAX_STRING_BYTES`.
-    writer.u8(text.len() as u8).bytes(text.as_bytes());
+    writer
+        .wide_prefixed(text.len() as u64)
+        .bytes(text.as_bytes());
     Ok(())
 }
 
 fn read_string(reader: &mut Reader<'_>) -> Result<String, MessageError> {
-    let length = usize::from(reader.u8()?);
+    let length = usize::try_from(reader.wide_prefixed()?).unwrap_or(usize::MAX);
     if length > MAX_STRING_BYTES {
         return Err(MessageError::CountTooLarge {
             count: length as u64,
@@ -310,6 +337,20 @@ impl ServiceItem {
                 write_members(writer, members)?;
                 writer.u8(0).bytes(&LISTED_TAIL);
             }
+            ItemData::Linked { members, links } => {
+                write_members(writer, members)?;
+                let count = u8::try_from(links.len()).map_err(|_| MessageError::CountTooLarge {
+                    count: links.len() as u64,
+                    limit: u64::from(u8::MAX),
+                })?;
+                writer.u8(count);
+                for link in links {
+                    write_string(writer, &link.name)?;
+                    write_object(writer, LINKED_ITEM_TYPE);
+                    link.item.write(writer)?;
+                }
+                writer.bytes(&LISTED_TAIL);
+            }
             ItemData::Skin(members) => {
                 write_members(writer, members)?;
                 writer.u8(0).bytes(&SKIN_TAIL);
@@ -354,7 +395,18 @@ impl ServiceItem {
             JSON_OBJECT => {
                 let members = read_members(reader)?;
                 let links = reader.u8()?;
-                if listed {
+                if listed && links > 0 {
+                    let links = (0..links)
+                        .map(|_| {
+                            let name = read_string(reader)?;
+                            read_object(reader, LINKED_ITEM_TYPE)?;
+                            let item = Box::new(Self::read(reader, true)?);
+                            Ok(ItemLink { name, item })
+                        })
+                        .collect::<Result<Vec<_>, MessageError>>()?;
+                    read_run(reader, &LISTED_TAIL)?;
+                    ItemData::Linked { members, links }
+                } else if listed {
                     read_run(reader, &LISTED_TAIL)?;
                     ItemData::Listed(members)
                 } else if members.is_empty() {
@@ -438,11 +490,8 @@ impl InventoriesMsg {
                     item.write(&mut writer)?;
                 }
                 inventory.key.write(&mut writer)?;
-                writer
-                    .u64(inventory.version)
-                    .bytes(&inventory.transaction)
-                    // The pagination key: none.
-                    .u8(0);
+                writer.u64(inventory.version).bytes(&inventory.transaction);
+                write_string(&mut writer, &inventory.pagination)?;
             }
             Self::GetItems { request, items } => {
                 request.write(&mut writer, REQUEST_GET_ITEMS);
@@ -478,7 +527,7 @@ impl InventoriesMsg {
                 let key = InventoryKey::read(&mut reader)?;
                 let version = reader.u64()?;
                 let transaction = reader.raw_id()?;
-                let _pagination = read_string(&mut reader)?;
+                let pagination = read_string(&mut reader)?;
                 Self::QueryInventories {
                     request,
                     inventory: ServiceInventory {
@@ -486,6 +535,7 @@ impl InventoriesMsg {
                         items,
                         version,
                         transaction,
+                        pagination,
                     },
                 }
             }
@@ -563,6 +613,7 @@ mod tests {
                 items: Vec::new(),
                 version: 1,
                 transaction: TRANSACTION,
+                pagination: String::new(),
             },
         };
         let bytes = round_trip(&message);
@@ -573,6 +624,31 @@ mod tests {
         expected.extend_from_slice(&TRANSACTION);
         expected.push(0);
         assert_eq!(bytes, expected);
+    }
+
+    #[test]
+    fn a_long_pagination_key_takes_the_two_byte_length() {
+        let pagination = format!("{OWNER}##SkinCollection##Appearance##254293446##{OWNER}{OWNER}");
+        assert!(pagination.len() > 127);
+        let message = InventoriesMsg::QueryInventories {
+            request: request(REGIONALITY_PERSONAL),
+            inventory: ServiceInventory {
+                key: key("SkinCollection"),
+                items: Vec::new(),
+                version: 1607,
+                transaction: TRANSACTION,
+                pagination: pagination.clone(),
+            },
+        };
+        let bytes = round_trip(&message);
+        let mut length = Writer::new();
+        length.wide_prefixed(pagination.len() as u64);
+        let length = length.finish();
+        assert_eq!(length.len(), 2);
+        assert_eq!(length[0] & 0xc0, 0x80);
+        let tail = bytes.len() - pagination.len();
+        assert_eq!(bytes[tail - 2..tail], length[..]);
+        assert_eq!(&bytes[tail..], pagination.as_bytes());
     }
 
     #[test]
@@ -605,6 +681,68 @@ mod tests {
                 items: vec![item],
                 version: 1,
                 transaction: TRANSACTION,
+                pagination: String::new(),
+            },
+        };
+        round_trip(&message);
+    }
+
+    #[test]
+    fn a_pool_item_with_its_skin_slot_is_the_retail_linked_shape() {
+        let skin = ServiceItem {
+            item_type: ITEM_TYPE_SKIN,
+            id: "2958132517".to_owned(),
+            scope: OWNER.to_owned(),
+            source: 0,
+            inventory: key("EquippedSkins"),
+            version: 2,
+            transaction: TRANSACTION,
+            data: ItemData::Listed(
+                ["a", "b", "g", "r"]
+                    .into_iter()
+                    .map(|name| (name.to_owned(), 0))
+                    .collect(),
+            ),
+        };
+        let item = ServiceItem {
+            item_type: ITEM_TYPE_INSTANCE,
+            id: "D4D83CF8DDF74050B0862AC3F4F7E6F7".to_owned(),
+            scope: "global".to_owned(),
+            source: 0,
+            inventory: key("ItemPool"),
+            version: 4,
+            transaction: TRANSACTION,
+            data: ItemData::Linked {
+                members: Vec::new(),
+                links: vec![ItemLink {
+                    name: "SkinSlot".to_owned(),
+                    item: Box::new(skin),
+                }],
+            },
+        };
+        let mut writer = Writer::new();
+        item.write(&mut writer).expect("item");
+        let bytes = writer.finish();
+        // The retail run after the pool item's transaction id: the data object with no members,
+        // one link named `SkinSlot`, the linked object (5763), and then the skin item.
+        let mut head = hex("01ba5c060001");
+        head.extend_from_slice(b"\x08SkinSlot");
+        head.extend_from_slice(&hex("01835a000000020a"));
+        let at = bytes
+            .windows(head.len())
+            .position(|window| window == head.as_slice())
+            .expect("the link run");
+        assert!(at > 0);
+        // The skin's own links (none) and run, then the pool item's run.
+        assert_eq!(bytes[bytes.len() - 3..], [0, 0, 0]);
+        let message = InventoriesMsg::QueryInventories {
+            request: request(REGIONALITY_GLOBAL),
+            inventory: ServiceInventory {
+                key: key("ItemPool"),
+                items: vec![item.clone(), item],
+                version: 674,
+                transaction: TRANSACTION,
+                pagination: String::new(),
             },
         };
         round_trip(&message);
