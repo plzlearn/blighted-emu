@@ -91,6 +91,20 @@ const EXPERIENCE_POINTS: BonusPointRule = BonusPointRule {
     least: 0.0025,
 };
 
+/// What the points of every share bonus are worth (`TB_GainStanding`, `TB_GainGatherRate`,
+/// `TB_GainFactionRep` and the three `TB_Tax*` fee cuts; the client shows the same totals for
+/// each): 5 % for the first, each later point 0.865 of the one before, and never less than
+/// 0.25 %. Fitted to the client's totals for 1 to 28 points
+/// (5, 9.3, 13.1, 16.3, 19.1, 21.5, 23.6, 25.4, 27.0, 28.4, 29.5, 30.5, 31.4, 32.2, 32.8, 33.4,
+/// 33.9, 34.3, 34.7, 35.0, 35.3, 35.5, 35.8, 36.0, 36.3, 36.5, 36.8, 37.0 %): every total within
+/// 0.05 of its shown value only with a ratio of 0.865 (searched in steps of 0.0001). The 0.25 %
+/// floor takes over at the 22nd point.
+const SHARE_POINTS: BonusPointRule = BonusPointRule {
+    first: 0.05,
+    worth_of_last: 0.865,
+    least: 0.0025,
+};
+
 /// What each point of a territory standing bonus adds: the first point `first`, each later
 /// point `worth_of_last` of the one before, and never less than `least` a point (the flat
 /// rate a long run of points tapers to). A flat bonus has `worth_of_last` 1 and `least` equal
@@ -214,9 +228,13 @@ impl TerritoryBonusKind {
     ///   `EncumbranceData`, so 25000), flat +25 a point (the user's reading).
     /// - House Items: 9 points +45, flat 5 a point.
     /// - Gathering 75 points +48.8 %; Faction Reputation 45 points +41.3 %; each fee 5 points
-    ///   -19.1 %; Standing 4 points +16.3 %. One total each does not give a first value, a
-    ///   taper and a flat rate, and these do not fit the experience rule's shape with the
-    ///   first-point values of the reward cards (5 %, 9.3 %), so they wait for more readings.
+    ///   -19.1 %; Standing 4 points +16.3 %.
+    /// - Standing, Gathering, Faction Reputation and the three fees: the same totals for 1 to
+    ///   28 points, one at a time (the user's reading, Monarch's Bluffs, 2026-12-14): see
+    ///   [`SHARE_POINTS`]. That rule also gives the single Windward totals above (75 points
+    ///   48.78 %, 45 points 41.28 %, 5 points 19.10 %, 4 points 16.30 %).
+    /// - Experience (not here: [`territory_experience_share`]): 28 points +28.6 % (same
+    ///   reading); that rule gives 28.607 %.
     pub const fn rule(self) -> Option<BonusPointRule> {
         match self {
             Self::Storage => Some(BonusPointRule::flat(250.0)),
@@ -226,7 +244,7 @@ impl TerritoryBonusKind {
             | Self::FactionReputation
             | Self::StationFee
             | Self::TradingPostFee
-            | Self::PropertyTax => None,
+            | Self::PropertyTax => Some(SHARE_POINTS),
         }
     }
 
@@ -729,7 +747,43 @@ pub(crate) mod tests {
         assert!((territory_experience_share(3) - 0.03 * 2.71).abs() < CLOSE);
         let twenty_fifth = territory_experience_share(25) - territory_experience_share(24);
         assert!((twenty_fifth - 0.0025).abs() < CLOSE);
-        // Unmeasured bonuses do nothing yet.
+        // The client's totals of each share bonus for 1 to 28 points (Monarch's Bluffs,
+        // 2026-12-14), in percent with one decimal.
+        let standing = [
+            5.0, 9.3, 13.1, 16.3, 19.1, 21.5, 23.6, 25.4, 27.0, 28.4, 29.5, 30.5, 31.4, 32.2, 32.8,
+            33.4, 33.9, 34.3, 34.7, 35.0, 35.3, 35.5, 35.8, 36.0, 36.3, 36.5, 36.8, 37.0,
+        ];
+        for bonus in TerritoryBonusKind::ALL {
+            if matches!(
+                bonus,
+                TerritoryBonusKind::Storage | TerritoryBonusKind::HouseItems
+            ) {
+                continue;
+            }
+            for (points, shown) in (1..).zip(standing) {
+                let total = bonus.total(points) * 100.0;
+                assert!(
+                    (total - shown).abs() <= 0.05 + CLOSE,
+                    "{bonus:?} {points}: {total}"
+                );
+            }
+        }
+        assert!((territory_experience_share(28) - 0.286).abs() < 0.000_5);
+        // The single Windward totals.
+        let windward = [
+            (TerritoryBonusKind::GatherRate, 75, 48.8),
+            (TerritoryBonusKind::FactionReputation, 45, 41.3),
+            (TerritoryBonusKind::StationFee, 5, 19.1),
+            (TerritoryBonusKind::Standing, 4, 16.3),
+        ];
+        for (bonus, points, shown) in windward {
+            let total = bonus.total(points) * 100.0;
+            assert!(
+                (total - shown).abs() <= 0.05 + CLOSE,
+                "{bonus:?} {points}: {total}"
+            );
+        }
+        // No points add nothing.
         for bonus in TerritoryBonusKind::ALL {
             assert!(bonus.total(0).abs() < CLOSE, "{bonus:?}");
             if bonus.rule().is_none() {

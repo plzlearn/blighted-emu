@@ -765,7 +765,10 @@ impl SimWorld {
             None => (
                 hand_work_ms(work_ms, territory_speed).div_ceil(GATHER_TICK_MS) * GATHER_TICK_MS
                     + GATHER_TICK_MS,
-                HAND_EFFICIENCY,
+                // A hand gather sped up by the territory bonus sends its speed, as a tool
+                // gather's efficiency holds it. Unverified: the client's progress bar does not
+                // follow the sent efficiency of a tool gather either (2026-12-14).
+                HAND_EFFICIENCY * territory_speed.max(1.0),
             ),
         };
         let run = GatherRun {
