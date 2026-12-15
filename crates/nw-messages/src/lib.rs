@@ -405,7 +405,7 @@ pub use transmog::{
 };
 pub mod inventories;
 pub use inventories::{
-    INVENTORIES, InventoriesMsg, InventoryKey, ItemData, ServiceInventory, ServiceItem,
+    INVENTORIES, InventoriesMsg, InventoryKey, ItemData, ItemLink, ServiceInventory, ServiceItem,
     ServiceRequest,
 };
 pub mod status_effects;

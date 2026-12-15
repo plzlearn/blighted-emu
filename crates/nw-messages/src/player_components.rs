@@ -509,7 +509,14 @@ impl EmptyState {
         if byte == NO_SLOT {
             return Ok(Self { class });
         }
-        if body.first() != Some(&byte) || reader.bytes(body.len() - 1)? != &body[1..] {
+        // A shorter body with the same slot byte is a delta (retail: one changed stat multiplier,
+        // 2026-12-14), not a cut-off first body: it is unsized here, so the walk passes it by
+        // its layout instead of failing.
+        let tail = body.len().saturating_sub(1);
+        if body.first() != Some(&byte)
+            || reader.remaining() < tail
+            || reader.bytes(tail)? != &body[1..]
+        {
             return Err(unsized_body);
         }
         Ok(Self { class })
@@ -2305,6 +2312,19 @@ mod tests {
             EmptyState::read(class, &mut reader),
             Err(MessageError::Unsized { .. })
         ));
+    }
+
+    #[test]
+    fn a_stat_multiplier_delta_is_passed_by_its_layout() {
+        // One group with one member: component 43, class 1525, slot 1, child 0 (the multiplier
+        // table) as a delta of one entry: mask, key 48, version 3, value 10,000 and its flag.
+        let payload = crate::gear::tests::hex("01012bb517020101013001030000271000");
+        assert_eq!(STAT_MULTIPLIER_FIRST_BODY[0], payload[5]);
+        let decoded = BundlePayload::decode(&payload).expect("the walk passes the delta");
+        let member = &decoded.groups[0].members[0];
+        assert_eq!(member.component, 43);
+        assert_eq!(member.state.type_index(), STAT_MULTIPLIER_TABLE_TYPE_INDEX);
+        assert_eq!(decoded.encode().expect("encode"), payload);
     }
 
     #[test]

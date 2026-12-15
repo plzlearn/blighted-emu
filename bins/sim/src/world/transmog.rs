@@ -232,6 +232,7 @@ fn login_inventories(
             items: Vec::new(),
             version: FIRST_VERSION,
             transaction: random_id(),
+            pagination: String::new(),
         },
     };
     let collection = InventoriesMsg::QueryInventories {
@@ -260,6 +261,8 @@ fn login_inventories(
             // Best guess: one version per collected skin (retail 310 for 423 skins).
             version: skins.len() as u64,
             transaction: random_id(),
+            // One page: this server sends every collected skin at once.
+            pagination: String::new(),
         },
     };
     [
