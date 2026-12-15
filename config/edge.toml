@@ -333,6 +333,21 @@ nighthaven = 1.0
 [fast_travel]
 free = false
 
+# Seasonal events: turn an event of the game data on or off for the whole server. One table per
+# event, named by its schedule id (EventWinter = Winter Convergence, TurkeyTerror,
+# EggcitingDefense, FuryOfTheSpriggan, LegacyOfCrassus, ...).
+#   enabled = true, with start and end (UTC, YYYY-MM-DDTHH:MM:SS): the event runs in that window.
+#   enabled = true, no dates: the event runs until you change it.
+#   enabled = false: the event stays off, whatever the game data or the remote config files say.
+# An event not listed here keeps the dates of the remote config files (schedule-overrides) and
+# the game data. edge-http sends the result to the game (remote config
+# javelin.schedule-overrides), and the sims use the same list, so the event the game shows and
+# the event content the open world spawns match. Restart edge-http and the sims after a change.
+[seasonal_events.EventWinter]
+enabled = true
+start = "2026-12-13T00:00:00"
+end = "2027-01-06T17:00:00"
+
 # The community's voice chat service (config/voice-server.toml). The social service's [voice]
 # api_url (https://game.<domain>/vivox/api2/) sends the game's voice code here first, and
 # edge-http answers with the hosts below. Left out, edge-http does not answer, and voice chat

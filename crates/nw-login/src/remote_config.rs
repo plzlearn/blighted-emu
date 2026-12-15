@@ -55,6 +55,9 @@ const JAVELIN: &str = "javelin";
 const XP_MULTIPLIERS: &str = "xp-multipliers";
 /// Its key of the free fast travel switch, a bool (client cvar `FUN_140169720`).
 const FAST_TRAVEL_FREE: &str = "playtest-disable-fast-travel-costs";
+/// Its key of the schedule overrides, a list that `[seasonal_events]` adds to
+/// ([`crate::seasonal_events`]).
+const SCHEDULE_OVERRIDES: &str = "schedule-overrides";
 /// Its key of the influence a held tower gives every 5 s, an unsigned number: the client's tower
 /// text "+{TowerInfluenceValue} Influence every 5 seconds" (client cvar
 /// `javelin.faction-influence-tower-influence-amount`, a UInt; no retail layer sets it), served
@@ -223,8 +226,11 @@ impl RemoteConfigSets {
     /// [`ENDPOINTS_APPLICATION`] `RegionId` layer are set to `game.<domain>`, and the
     /// [`SERVER_KEYS_APPLICATION`] `ProductId` layer gets `javelin.xp-multipliers` from
     /// `[experience]`, `javelin.playtest-disable-fast-travel-costs` from `[fast_travel]` and the
-    /// tower values of the influence race ([`with_server_keys`]), which no file may set; other
-    /// layers are served byte for byte.
+    /// tower values of the influence race ([`with_server_keys`]), which no file may set. With
+    /// `[seasonal_events]` set, every `publicGameplay` layer that lists
+    /// `javelin.schedule-overrides` gets the events merged into that list, and the `ProductId`
+    /// layer gets a list when it has none ([`with_seasonal_events`]); other layers are served
+    /// byte for byte.
     pub fn load(config: &EdgeConfig) -> Result<Self, RemoteConfigError> {
         let root = &config.remote_config.directory;
         let server_keys_key = object_key(
@@ -258,7 +264,7 @@ impl RemoteConfigSets {
                         }
                     }
                 })?;
-                let Ok(Value::Object(object)) = serde_json::from_slice::<Value>(&bytes) else {
+                let Ok(Value::Object(mut object)) = serde_json::from_slice::<Value>(&bytes) else {
                     return Err(RemoteConfigError::NotObject { key });
                 };
                 if let Some(name) = server_key_set(&object) {
@@ -273,6 +279,11 @@ impl RemoteConfigSets {
                     with_game_host_endpoints(object, &config.game_authority(), &key)?
                 } else if key == server_keys_key {
                     with_server_keys(object, config, &key)?
+                } else if application == SERVER_KEYS_APPLICATION
+                    && !config.seasonal_events.is_empty()
+                    && schedule_overrides_of(&mut object).is_some()
+                {
+                    with_seasonal_events(object, config, &key)?
                 } else {
                     bytes
                 };
@@ -394,7 +405,52 @@ fn with_server_keys(
         TOWER_INFLUENCE_PERCENT_BONUS.to_owned(),
         Value::from(f64::from(tower_percent) / PERCENT_OF_WHOLE),
     );
+    if !config.seasonal_events.is_empty() && schedule_overrides_of(&mut object).is_none() {
+        if let Some(javelin) = object.get_mut(JAVELIN).and_then(Value::as_object_mut) {
+            javelin.insert(SCHEDULE_OVERRIDES.to_owned(), Value::Array(Vec::new()));
+        }
+    }
+    merge_seasonal_events(&mut object, config);
     serde_json::to_vec_pretty(&Value::Object(object)).map_err(|error| fail(error.to_string()))
+}
+
+/// The `javelin.schedule-overrides` list of `object`, nested or written flat (the key stack of
+/// the sims reads both); `None` when it sets none.
+fn schedule_overrides_of(object: &mut Map<String, Value>) -> Option<&mut Vec<Value>> {
+    let flat = format!("{JAVELIN}{KEY_PATH_SEPARATOR}{SCHEDULE_OVERRIDES}");
+    if object.contains_key(&flat) {
+        return object.get_mut(&flat).and_then(Value::as_array_mut);
+    }
+    object
+        .get_mut(JAVELIN)
+        .and_then(Value::as_object_mut)
+        .and_then(|javelin| javelin.get_mut(SCHEDULE_OVERRIDES))
+        .and_then(Value::as_array_mut)
+}
+
+/// `object`'s schedule overrides with `[seasonal_events]` merged in
+/// ([`crate::seasonal_events::SeasonalEventsConfig::merged_into`]).
+fn merge_seasonal_events(object: &mut Map<String, Value>, config: &EdgeConfig) {
+    if config.seasonal_events.is_empty() {
+        return;
+    }
+    if let Some(entries) = schedule_overrides_of(object) {
+        *entries = config.seasonal_events.merged_into(entries);
+    }
+}
+
+/// `object` (a layer that sets `javelin.schedule-overrides`) with `[seasonal_events]` merged
+/// into that list, as JSON text: whichever layer's list wins, it holds the events.
+fn with_seasonal_events(
+    mut object: Map<String, Value>,
+    config: &EdgeConfig,
+    key: &str,
+) -> Result<Vec<u8>, RemoteConfigError> {
+    merge_seasonal_events(&mut object, config);
+    serde_json::to_vec_pretty(&Value::Object(object)).map_err(|error| RemoteConfigError::ServerKey {
+        key: key.to_owned(),
+        reason: error.to_string(),
+    })
 }
 
 /// The S3 route: `GET /<key>` (and `HEAD`).
@@ -889,6 +945,63 @@ pub(crate) mod tests {
         config.fast_travel.free = true;
         let served = served_javelin(&RemoteConfigSets::load(&config).expect("sets"));
         assert_eq!(served[FAST_TRAVEL_FREE], Value::Bool(true));
+    }
+
+    /// The `javelin.schedule-overrides` of every served `publicGameplay` layer that sets one.
+    fn served_schedule_overrides(sets: &RemoteConfigSets) -> Vec<Vec<String>> {
+        let mut found = Vec::new();
+        for key in sets.keys() {
+            if !key.contains(&format!("/{SERVER_KEYS_APPLICATION}/")) {
+                continue;
+            }
+            if let Some(entries) = served_json(sets, key)[JAVELIN][SCHEDULE_OVERRIDES].as_array() {
+                found.push(
+                    entries
+                        .iter()
+                        .filter_map(|entry| entry.as_str().map(str::to_owned))
+                        .collect(),
+                );
+            }
+        }
+        found
+    }
+
+    /// A seasonal event of `[seasonal_events]` takes the place of the files' entry for it in
+    /// every layer that lists overrides, so whichever list wins holds it; an event no file names
+    /// is added too. Left out, the lists are the files' own.
+    #[test]
+    fn seasonal_events_reach_the_schedule_overrides() {
+        use crate::seasonal_events::SeasonalEvent;
+
+        let files = served_schedule_overrides(&sets());
+        assert!(!files.is_empty(), "the tracked sets list schedule overrides");
+        let (_dir, mut config) = copied_sets();
+        config.seasonal_events.events.insert(
+            "EventWinter".to_owned(),
+            SeasonalEvent {
+                enabled: false,
+                start: None,
+                end: None,
+            },
+        );
+        config.seasonal_events.events.insert(
+            "SummerMedley".to_owned(),
+            SeasonalEvent {
+                enabled: true,
+                start: Some("2027-06-01T17:00:00".to_owned()),
+                end: Some("2027-06-29T17:00:00".to_owned()),
+            },
+        );
+        let served = served_schedule_overrides(&RemoteConfigSets::load(&config).expect("sets"));
+        assert_eq!(served.len(), files.len() + 1, "the ProductId layer gets a list");
+        for entries in &served {
+            let winter: Vec<_> = entries
+                .iter()
+                .filter(|entry| entry.to_lowercase().starts_with("eventwinter;"))
+                .collect();
+            assert_eq!(winter, ["EventWinter;2000-01-01T00:00:00;2000-01-01T00:00:01"]);
+            assert!(entries.contains(&"SummerMedley;2027-06-01T17:00:00;2027-06-29T17:00:00".to_owned()));
+        }
     }
 
     #[test]

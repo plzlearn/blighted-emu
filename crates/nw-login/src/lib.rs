@@ -31,6 +31,7 @@ pub mod remote_config;
 pub mod s3;
 #[cfg(all(test, feature = "infra"))]
 mod scripted_client;
+pub mod seasonal_events;
 pub mod secrets;
 pub mod shop;
 pub mod signature;
