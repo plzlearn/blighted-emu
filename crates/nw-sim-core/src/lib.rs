@@ -34,7 +34,8 @@ pub use among::{AmongCharacters, CharacterBody};
 pub use brain::{BrainAction, ChaseBrain, ChaseSettings, Gait, MobState, Seen, walk_within};
 pub use camera_check::CameraView;
 pub use cells::{
-    CellGrid, CellGridError, CellId, CellOwners, MAX_CELLS, assign_columns, checkerboard_owner, level_bounds,
+    CellGrid, CellGridError, CellId, CellOwners, MAX_CELLS, assign_columns, checkerboard_owner,
+    level_bounds,
 };
 pub use character::{
     Character, CharacterInput, Intent, JumpScale, MountPace, MountPaces, Posture, Sprint180Root,

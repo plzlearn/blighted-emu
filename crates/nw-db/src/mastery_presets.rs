@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! ProjectNP: the weapon mastery presets of a character (world migration 0055): for each weapon
+//! ProjectNP: the weapon mastery presets of a character (world migration 5001): for each weapon
 //! tree, three tabs of points and mapped slots, the tab the tree is on and the tabs' names
-//! (migration 0056). They belong to the
+//! (migration 5002). They belong to the
 //! progression ([`crate::SavedProgression`]): loaded and saved with it, in its transaction.
 
 use sqlx::{PgPool, Postgres, Transaction};
@@ -30,7 +30,7 @@ pub struct SavedMasteryPresets {
     pub points: Vec<SavedPresetPoint>,
     /// The mapped slots of the tabs.
     pub slots: Vec<SavedPresetSlot>,
-    /// The names given to tabs (migration 0056); a tab not listed has its default name.
+    /// The names given to tabs (migration 5002); a tab not listed has its default name.
     pub names: Vec<SavedPresetName>,
 }
 

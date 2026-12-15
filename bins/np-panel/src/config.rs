@@ -133,7 +133,7 @@ pub struct ItemsConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotsConfig {
-    /// The `nw-testclient` program.
+    /// The `client-bot` program (the key keeps the name of its predecessor, `nw-testclient`).
     pub testclient_bin: PathBuf,
     /// Its configuration (its `[swarm]` section: start position, walking, login rate).
     pub testclient_config: PathBuf,

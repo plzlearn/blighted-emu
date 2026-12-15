@@ -473,33 +473,6 @@ mod tests {
     }
 
     #[test]
-    fn the_storage_amounts_go_as_children_2_and_3_and_read_back() {
-        const VERSION: u64 = 5;
-        let amounts = |amount| {
-            Some(FullList {
-                version: Some(VERSION),
-                elements: vec![StorageAmount {
-                    storage: bag(),
-                    amount,
-                }],
-            })
-        };
-        let state = GlobalStorageState {
-            weights: amounts(739),
-            slot_counts: amounts(3),
-            ..GlobalStorageState::default()
-        };
-        let mut writer = Writer::new();
-        state.write(&mut writer).expect("write");
-        let body = writer.finish();
-        // The slot, then children 2 and 3 of 4 (mask 0b1100).
-        assert_eq!(body[..2], [SLOT_0, 0b1100]);
-        let mut reader = Reader::new(&body);
-        assert_eq!(GlobalStorageState::read(&mut reader), Ok(state));
-        assert!(reader.is_empty());
-    }
-
-    #[test]
     fn another_child_is_unsized() {
         // Child 1 (`m_lootCollectibles`) after the map.
         let mut body = bytes(TRACKED);

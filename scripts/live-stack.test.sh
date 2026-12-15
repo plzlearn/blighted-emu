@@ -82,7 +82,7 @@ fake_root="$work_dir/fake"
 mkdir -p "$fake_root/target/release" "$fake_root/local-data/edge-http" "$fake_root/pids"
 touch "$fake_root/local-data/m3-test.env" "$fake_root/local-data/edge-http/edge.toml" \
   "$fake_root/local-data/world-director.toml"
-for program in edge-http world-director social sim rep-gateway blighted-admin nw-testclient; do
+for program in edge-http world-director social sim rep-gateway blighted-admin client-bot; do
   printf '#!/usr/bin/env bash\necho "$*" > "%s/pids/%s.args"\nenv > "%s/pids/%s.env"\necho $$ > "%s/pids/%s"\necho "started $$"\necho "level ${NW_SIM_LEVEL:-} metrics ${NW_SIM_METRICS_LISTEN:-}"\nexec sleep %s\n' \
     "$fake_root" "$program" "$fake_root" "$program" "$fake_root" "$program" "$FAKE_SLEEP_S" \
     >"$fake_root/target/release/$program"

@@ -192,8 +192,8 @@ mod tests {
 
     fn page(env_file: PathBuf) -> BotPage {
         let config = BotsConfig {
-            testclient_bin: PathBuf::from("/nonexistent/nw-testclient"),
-            testclient_config: PathBuf::from("local-data/nw-testclient.toml"),
+            testclient_bin: PathBuf::from("/nonexistent/client-bot"),
+            testclient_config: PathBuf::from("local-data/client-bot.toml"),
             testclient_env_file: env_file,
             account_prefix: "npbot".to_owned(),
             character_prefix: "Npbot".to_owned(),

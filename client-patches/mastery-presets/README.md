@@ -2,7 +2,7 @@
 
 Three saved builds per weapon, switched and renamed in the mastery tree window. The sim side is
 `bins/sim/src/world/presets.rs` and `bins/sim/src/world/progression.rs`; the names are stored in
-`character_mastery_preset_name` (migration 0056).
+`character_mastery_preset_name` (migration 5002).
 
 This folder is a client mod (`docs/client-patch.md`, "Client mods").
 

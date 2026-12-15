@@ -415,7 +415,12 @@ mod tests {
         assert!(!borders_itself(&two, false));
         let one = CellOwners::checkerboard(grid(), &[0]);
         assert!(one.cells().iter().all(|cell| *cell == Some(0)));
-        assert!(CellOwners::<usize>::checkerboard(grid(), &[]).cells().iter().all(Option::is_none));
+        assert!(
+            CellOwners::<usize>::checkerboard(grid(), &[])
+                .cells()
+                .iter()
+                .all(Option::is_none)
+        );
     }
 
     #[test]
@@ -423,8 +428,9 @@ mod tests {
         // On 7 x 7 cells no layout without a touching pair can be even: each 2 x 2 square holds
         // all four owners, so the odd last row and column fall to two of them.
         let owners = CellOwners::checkerboard(grid(), &[0_usize, 1, 2, 3]);
-        let counts: Vec<usize> =
-            (0..4).map(|n| owners.cells().iter().filter(|c| **c == Some(n)).count()).collect();
+        let counts: Vec<usize> = (0..4)
+            .map(|n| owners.cells().iter().filter(|c| **c == Some(n)).count())
+            .collect();
         assert_eq!(counts, vec![14, 11, 14, 10]);
     }
 

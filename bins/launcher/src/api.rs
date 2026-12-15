@@ -6,11 +6,12 @@ use std::io::Read;
 use std::time::Duration;
 
 use nw_protocol::launcher_api::{
-    CLIENT_PATCH_PATH, DISCORD_AUTHORIZE_URL, DISCORD_CODE_PATH, DISCORD_POLL_PATH, DISCORD_START_PATH, DiscordCode,
-    DiscordPoll, DiscordPollReply, DiscordStart, ErrorBody, INFO_PATH, LOGIN_PATH, LOGOUT_PATH,
-    LauncherInfo, LauncherSession, MAX_CLIENT_PATCH_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH, PasswordCredentials,
-    PlayReply, REGISTER_PATH, RecoveryCodes, TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH, TOTP_OFF_PATH,
-    TOTP_PATH, TotpCode, TotpSetup, TotpStatus,
+    CLIENT_PATCH_PATH, DISCORD_AUTHORIZE_URL, DISCORD_CODE_PATH, DISCORD_POLL_PATH,
+    DISCORD_START_PATH, DiscordCode, DiscordPoll, DiscordPollReply, DiscordStart, ErrorBody,
+    INFO_PATH, LOGIN_PATH, LOGOUT_PATH, LauncherInfo, LauncherSession, MAX_CLIENT_PATCH_BYTES,
+    NEWS_SOURCE_PATH, NewsSource, PLAY_PATH, PasswordCredentials, PlayReply, REGISTER_PATH,
+    RecoveryCodes, TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH, TOTP_OFF_PATH, TOTP_PATH, TotpCode,
+    TotpSetup, TotpStatus,
 };
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::{StatusCode, Url};

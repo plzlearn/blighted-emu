@@ -30,7 +30,7 @@
 //!
 //! **The checks** (the user's rules): the territory is a claim without an owner; the player has a
 //! faction, is PvP-flagged, stands within [`CLAIM_REACH_M`] of the claim position (the fort's
-//! capture point, [`super::land_claims::CLAIM_POSITIONS`]) and holds [`CLAIM_COST`]. The sim
+//! capture point, [`nw_messages::land_claim::CLAIM_POSITIONS`]) and holds [`CLAIM_COST`]. The sim
 //! takes the coins at once (so they cannot be spent twice) and asks the world database
 //! ([`nw_db::claim_free_territory`]), which checks the governor or consul rank and that the
 //! claim is still free in one transaction. A refused buy gives the coins back. The owners are
@@ -44,9 +44,10 @@ use nw_sim_core::Position;
 
 use super::gathering::{GATHER_ACCEPTED, GATHER_BUSY};
 use super::gm_chat::{GM_COMMAND_PREFIX, GmChat};
-use super::land_claims::{AskedPurchase, NO_SUCH_CLAIM, PurchaseDone, claim_position};
+use super::land_claims::{AskedPurchase, NO_SUCH_CLAIM, PurchaseDone};
 use super::wallet::CoinReason;
 use super::{Body, Player, SimWorld, gather_answer, send_now};
+use nw_messages::land_claim::claim_position;
 
 /// The command word.
 const WORD: &str = "claimterritory";
@@ -314,7 +315,7 @@ impl SimWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::land_claims::CLAIM_POSITIONS;
+    use nw_messages::land_claim::CLAIM_POSITIONS;
 
     /// Claim 0 (territory key [`CLAIM_KEYS`] 0) and a buyer at its capture point.
     fn at_fort() -> (u16, Buyer) {

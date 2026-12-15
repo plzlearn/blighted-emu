@@ -32,9 +32,7 @@ mod rolls;
 pub(super) use charms::{CharmRefusal, CharmTarget};
 pub(super) use durability::RepairPick;
 use holdings::Holdings;
-pub(super) use holdings::{
-    ItemRefusal, MAX_CONTAINER_SLOTS, MovedStack, StorageAccess, StorageSummary,
-};
+pub(super) use holdings::{ItemRefusal, MAX_CONTAINER_SLOTS, MovedStack};
 pub(super) use ledger::{ItemChange, ItemReason};
 pub(super) use rolls::BagEntry;
 
@@ -3357,7 +3355,7 @@ pub(crate) mod tests {
         );
 
         // Storage equip also binds BoE item.
-        gear.open_storage([1; RAW_ID_LEN], true);
+        gear.open_storage([1; RAW_ID_LEN], true, 0);
         let storage_kit = kits.item(STORAGE_RAPIER).expect("storage rapier");
         assert!(gear.add(storage_kit, 1, ItemReason::GmGive));
         let st_inst = gear

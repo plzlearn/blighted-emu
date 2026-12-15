@@ -23,7 +23,7 @@
 //! the owner company's ownership and the war gate's resting rule
 //! ([`super::siege_structures::GATE_PERMISSION_RULE`], raid 0, faction 0), on the sim whose cells
 //! hold its place. Its door (interaction 67, `TeleportToOtherSideOfDoor_FortGate`) passes a
-//! PvP-flagged player as a war gate's door does ([`super::door_frames`]) and refuses every
+//! PvP-flagged player as a war gate's door does ([`nw_world::door_frames`]) and refuses every
 //! other player. A territory without an owner has no gates.
 
 use std::collections::BTreeMap;
@@ -40,12 +40,13 @@ use nw_world::records::Capital;
 use bevy_ecs::entity::Entity;
 
 use super::crafting::{Station, Stations};
-use super::door_frames::DoorFrame;
 use super::encounter_roots::place_member;
-use super::land_claims::{CLAIM_POSITIONS, Territories};
+use super::land_claims::Territories;
 use super::siege_structures::{GATE_PERMISSION_RULE, GateDoor};
 use super::turrets::turret_ownership;
 use super::{Player, SimWorld};
+use nw_messages::land_claim::CLAIM_POSITIONS;
+use nw_world::door_frames::DoorFrame;
 
 /// The territory whose recorded gates the forts without a war capture copy: Reekwater's, whose
 /// fort and war camp gates are tier 1 (an unupgraded fort's; Inferred) and whose war camp has

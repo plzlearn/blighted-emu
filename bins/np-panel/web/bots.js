@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Bots (moderators read, admins run): test bots in the live world, in batches. Each batch is one
-// `nw-testclient swarm` process on the server; its bots log in at the swarm start position and
+// `client-bot fleet` process on the server; its bots log in at the swarm start position and
 // walk back and forth there until the batch is stopped. The page refreshes every 2 seconds.
 import { api, atLeast, element, toast } from "./api.js";
 import { batchLetters, batchStateClass, batchStateText, runningFor, sizeChoices } from "./bots-model.js";
