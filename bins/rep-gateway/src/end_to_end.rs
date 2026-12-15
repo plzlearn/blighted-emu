@@ -271,6 +271,7 @@ impl Servers {
             level: LEVEL.to_owned(),
             starts: vec![START],
             grid: CellGrid::new(LEVEL_M, LEVEL_M, CELL_M).expect("grid"),
+            cell_layout: world_director::sims::CellLayout::Stripes,
             admit_timeout: ADMIT_TIMEOUT,
             takeover_timeout: TAKEOVER_TIMEOUT,
             chat_probation_hours: NO_CHAT_PROBATION_HOURS,

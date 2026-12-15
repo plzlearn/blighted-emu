@@ -76,6 +76,8 @@ pub struct DirectorSettings {
     pub starts: Vec<Position>,
     /// The cells of the level.
     pub grid: CellGrid,
+    /// ProjectNP: how the cells are shared over the sims.
+    pub cell_layout: crate::sims::CellLayout,
     /// Longest wait for a sim to take a player.
     pub admit_timeout: Duration,
     /// Longest wait of a login for the sims to end and save the character's old session.
@@ -480,14 +482,24 @@ impl<Q: QueueStore> Loop<Q> {
 
     fn reassign_now(&mut self) {
         self.version += 1;
-        let assignment = Assignment::new(
+        let assignment = Assignment::with_layout(
             self.version,
             self.settings.grid,
+            self.settings.cell_layout,
             self.sims.slots(&self.context.level),
             self.sims.other_slots(&self.context.level),
         );
-        for (sim, from_x, to_x) in assignment.x_ranges() {
-            tracing::info!(sim = %sim.id, from_x, to_x, version = self.version, "cells assigned");
+        match self.settings.cell_layout {
+            crate::sims::CellLayout::Stripes => {
+                for (sim, from_x, to_x) in assignment.x_ranges() {
+                    tracing::info!(sim = %sim.id, from_x, to_x, version = self.version, "cells assigned");
+                }
+            }
+            crate::sims::CellLayout::Checkerboard => {
+                for (sim, cells) in assignment.cell_counts() {
+                    tracing::info!(sim = %sim.id, cells, version = self.version, "checkerboard cells assigned");
+                }
+            }
         }
         metrics::counter!(METRIC_TABLE_CHANGES).increment(1);
         self.publish(assignment.table());
@@ -629,6 +641,7 @@ mod tests {
             level: LEVEL.to_owned(),
             starts: vec![WEST],
             grid: CellGrid::new(LEVEL_M, LEVEL_M, CELL_M).expect("grid"),
+            cell_layout: crate::sims::CellLayout::Stripes,
             admit_timeout: ADMIT_TIMEOUT,
             takeover_timeout: TAKEOVER_TIMEOUT,
             chat_probation_hours: 0,

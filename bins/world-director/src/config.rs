@@ -44,6 +44,9 @@ pub struct DirectorConfig {
     pub start_positions: Vec<StartPosition>,
     /// Edge length of a cell, in metres.
     pub cell_size_m: f32,
+    /// ProjectNP: how the cells are shared over the sims; stripes when left out.
+    #[serde(default)]
+    pub cell_layout: crate::sims::CellLayout,
     /// Longest wait for a sim to take a player.
     pub admit_timeout_ms: u64,
     /// Longest wait of a login for the sims to end and save the character's old session (a

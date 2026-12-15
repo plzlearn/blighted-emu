@@ -35,6 +35,11 @@ level = "newworld_vitaeeterna"
 start_positions = [{ x = 11132.5, y = 7305.9 }]
 # The edge length of one map cell, in metres. 2048 is one region of the map file.
 cell_size_m = 2048.0
+# How the cells are shared over the open-world sims: "stripes" (columns of equal width, west to
+# east) or "checkerboard". With 4 or more sims a checkerboard cell never touches another cell of
+# its own sim, not even by a corner, so each sim holds pieces spread over the whole map. With 3
+# sims only corners can repeat, with 2 it is the plain checkerboard. Left out: "stripes".
+cell_layout = "checkerboard"
 # The longest wait, in milliseconds, for a sim to take a player who logs in. Keep it below
 # join_timeout_ms of config/rep-gateway.toml.
 admit_timeout_ms = 3000
