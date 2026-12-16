@@ -35,6 +35,7 @@ pub mod store;
 pub mod swarm;
 pub mod sync;
 pub mod systems;
+pub mod tutorial;
 pub mod view;
 pub mod voice;
 

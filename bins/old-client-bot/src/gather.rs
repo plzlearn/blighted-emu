@@ -30,6 +30,7 @@ use crate::hunt::{planar, send_input};
 use crate::pair::{Check, SEND_INTERVAL};
 use crate::record_walk::{InteractionEnd, Mover, WalkGround};
 use crate::rep::RepClient;
+use crate::tutorial::TutorialExit;
 use crate::udp::RepOutcome;
 use crate::view::{CombatView, InteractionAnswer};
 
@@ -551,6 +552,8 @@ struct GatherBot {
     sending: Option<u64>,
     view: CombatView,
     own: Option<WorldPosition>,
+    /// Its leave of the tutorial, where a new character starts.
+    tutorial: TutorialExit,
     clock: BundleClock,
     unread_messages: u64,
     first_unread: Option<String>,
@@ -569,7 +572,7 @@ impl FleetBot for GatherBot {
         for received in outcome.messages.drain(..) {
             match self.view.read(&received) {
                 Ok(Some(position)) => {
-                    self.own = Some(position);
+                    self.tutorial.saw(position);
                     self.mover.server_place(Position {
                         x: position.x,
                         y: position.y,
@@ -586,6 +589,11 @@ impl FleetBot for GatherBot {
         let bundles = self.view.bundles() - bundles_before;
         self.clock
             .saw(usize::try_from(bundles).unwrap_or(usize::MAX), since);
+        // Its own place only once it is out of the tutorial ([`crate::tutorial`]): it picks
+        // what it goes after from its first place.
+        if let Some(position) = self.tutorial.step(client, self.view.own_number(), since)? {
+            self.own = Some(position);
+        }
         let Some(own) = self.own else {
             return Ok(());
         };
@@ -667,6 +675,7 @@ pub async fn run_gather(
         sending: None,
         view: CombatView::default(),
         own: None,
+        tutorial: TutorialExit::default(),
         clock: BundleClock::new(),
         unread_messages: 0,
         first_unread: None,

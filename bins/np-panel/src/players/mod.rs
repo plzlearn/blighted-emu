@@ -317,11 +317,6 @@ impl Players {
         }
     }
 
-    /// The shared live state of the bus (the bot batches report their events to it).
-    pub fn live_state(&self) -> SharedState {
-        self.live.clone()
-    }
-
     /// What the bus shows now: sims, players, the cell table, events.
     pub fn live_view(&self) -> LiveView {
         lock(&self.live).view()

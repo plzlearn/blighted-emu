@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Bots page routes. Moderators read them; admins start and stop batches.
 //!
-//! - `GET /api/bots`: `{sizes, max_bots, prefix, asked, online, batches, events}`: the batch
-//!   sizes, the limit, the bots' character name start, the bots of every batch (waiting ones too), this panel's bots now in the world, the
-//!   batches, and the newest batch events (logins, exits, errors).
-//! - `POST /api/bots` `{size}`: a new batch of `size` bots.
-//! - `POST /api/bots/{batch}/stop`: stops one batch.
-//! - `POST /api/bots/stop-all`: stops every batch.
+//! - `GET /api/bots`: `{sizes, max_bots, modes, asked, online, batches, events}`: the batch
+//!   sizes, the limit of all kinds together, the kinds (`{id, title, prefix, asked, online}`),
+//!   the bots of every batch (waiting ones too), this panel's bots now in the world, the batches
+//!   (each with its kind's `mode`), and the newest batch events of every kind (logins, exits,
+//!   errors), each led by its kind's title.
+//! - `POST /api/bots` `{size, mode?}`: a new batch of `size` bots of kind `mode` (`swarm`,
+//!   `hunt` or `gather`; left out: `swarm`).
+//! - `POST /api/bots/{mode}/{batch}/stop`: stops one batch.
+//! - `POST /api/bots/stop-all`: stops every batch of every kind.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -15,22 +18,20 @@ use axum::routing::{get, post};
 use axum::{Extension, Router};
 use blighted_admin::live::bots::{BATCH_SIZES, BotsError};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::auth::{PanelUser, Role};
-use crate::bots::BotPage;
+use crate::bots::{BotMode, BotPage, SWARM};
 use crate::server::{AppState, audit_entry, need};
 
 /// List and start batches.
 pub const BOTS_ROUTE: &str = "/api/bots";
 /// Stop one batch.
-pub const STOP_ROUTE: &str = "/api/bots/{batch}/stop";
+pub const STOP_ROUTE: &str = "/api/bots/{mode}/{batch}/stop";
 /// Stop every batch.
 pub const STOP_ALL_ROUTE: &str = "/api/bots/stop-all";
 /// The newest batch events the page gets.
 const EVENTS_SHOWN: usize = 30;
-/// Event texts of the bot batches start with this.
-const BATCH_EVENT: &str = "batch ";
 const TARGET: &str = "bots";
 
 /// The Bots page routes.
@@ -46,6 +47,15 @@ fn page_of(state: &AppState) -> Result<BotPage, (StatusCode, &'static str)> {
         StatusCode::NOT_FOUND,
         "the Bots page is off: no [bots] (and [players]) in the config",
     ))
+}
+
+fn mode_of<'a>(page: &'a BotPage, id: &str) -> Result<&'a BotMode, (StatusCode, String)> {
+    page.mode(id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            format!("no bot kind {id:?} here (the config's [bots] decides)"),
+        )
+    })
 }
 
 /// The status of a refused batch request.
@@ -65,31 +75,50 @@ async fn list(State(state): State<AppState>, Extension(user): Extension<PanelUse
         Ok(page) => page,
         Err(answer) => return answer.into_response(),
     };
-    let batches = page.bots.list();
-    let asked: u32 = batches.iter().map(|batch| batch.size).sum();
-    let (online, events) = match &state.players {
-        Some(players) => {
-            let view = players.live_view();
-            let online = view
+    let names: Vec<String> = state
+        .players
+        .as_ref()
+        .map(|players| {
+            players
+                .live_view()
                 .players
-                .iter()
-                .filter(|player| page.is_ours(&player.name))
-                .count();
-            let events: Vec<_> = view
-                .events
                 .into_iter()
-                .filter(|event| event.text.starts_with(BATCH_EVENT))
-                .collect();
-            let skip = events.len().saturating_sub(EVENTS_SHOWN);
-            (online, events.into_iter().skip(skip).collect())
+                .map(|player| player.name)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut modes = Vec::new();
+    let mut batches = Vec::new();
+    let mut events = Vec::new();
+    for mode in &page.modes {
+        let online = names.iter().filter(|name| mode.is_ours(name)).count();
+        modes.push(json!({
+            "id": mode.id,
+            "title": mode.title,
+            "prefix": mode.character_prefix,
+            "asked": mode.asked(),
+            "online": online,
+        }));
+        for batch in mode.bots.list() {
+            let mut view = serde_json::to_value(&batch).unwrap_or(Value::Null);
+            if let Value::Object(fields) = &mut view {
+                fields.insert("mode".to_owned(), json!(mode.id));
+            }
+            batches.push(view);
         }
-        None => (0, Vec::new()),
-    };
+        events.extend(mode.events().into_iter().map(|event| {
+            json!({ "time_ms": event.time_ms, "text": format!("{}: {}", mode.title, event.text) })
+        }));
+    }
+    events.sort_by_key(|event| event["time_ms"].as_u64().unwrap_or(0));
+    let skip = events.len().saturating_sub(EVENTS_SHOWN);
+    let events: Vec<Value> = events.into_iter().skip(skip).collect();
+    let online = names.iter().filter(|name| page.is_ours(name)).count();
     Json(json!({
         "sizes": BATCH_SIZES,
         "max_bots": page.max_bots,
-        "prefix": page.character_prefix,
-        "asked": asked,
+        "modes": modes,
+        "asked": page.asked(),
         "online": online,
         "batches": batches,
         "events": events,
@@ -100,6 +129,8 @@ async fn list(State(state): State<AppState>, Extension(user): Extension<PanelUse
 #[derive(Debug, Deserialize)]
 struct StartRequest {
     size: u32,
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 async fn start(
@@ -114,16 +145,33 @@ async fn start(
         Ok(page) => page,
         Err(answer) => return answer.into_response(),
     };
-    match page.bots.start(request.size) {
+    let id = request.mode.as_deref().unwrap_or(SWARM);
+    let mode = match mode_of(&page, id) {
+        Ok(mode) => mode,
+        Err(answer) => return answer.into_response(),
+    };
+    let detail = json!({ "size": request.size, "mode": mode.id });
+    // The limit is of every kind together; each runner only knows its own batches.
+    let asked = page.asked();
+    let result = if BATCH_SIZES.contains(&request.size)
+        && asked.saturating_add(request.size) > page.max_bots
+    {
+        Err(BotsError::Limit {
+            running: asked,
+            max: page.max_bots,
+        })
+    } else {
+        mode.bots.start(request.size)
+    };
+    match result {
         Ok(batch) => {
-            let detail = json!({ "size": request.size, "batch": batch.batch });
+            let detail = json!({ "size": request.size, "mode": mode.id, "batch": batch.batch });
             state
                 .audit(audit_entry(&user, "bots_start", TARGET, detail, "done"))
                 .await;
-            Json(json!({ "batch": batch })).into_response()
+            Json(json!({ "batch": batch, "mode": mode.id })).into_response()
         }
         Err(error) => {
-            let detail = json!({ "size": request.size });
             let result = format!("refused: {error}");
             state
                 .audit(audit_entry(&user, "bots_start", TARGET, detail, result))
@@ -136,7 +184,7 @@ async fn start(
 async fn stop(
     State(state): State<AppState>,
     Extension(user): Extension<PanelUser>,
-    Path(batch): Path<u32>,
+    Path((id, batch)): Path<(String, u32)>,
 ) -> Response {
     if let Err(refused) = need(&user, Role::Admin) {
         return refused.into_response();
@@ -145,8 +193,12 @@ async fn stop(
         Ok(page) => page,
         Err(answer) => return answer.into_response(),
     };
-    let detail = json!({ "batch": batch });
-    match page.bots.stop(batch) {
+    let mode = match mode_of(&page, &id) {
+        Ok(mode) => mode,
+        Err(answer) => return answer.into_response(),
+    };
+    let detail = json!({ "mode": mode.id, "batch": batch });
+    match mode.bots.stop(batch) {
         Ok(()) => {
             state
                 .audit(audit_entry(&user, "bots_stop", TARGET, detail, "done"))
@@ -168,8 +220,11 @@ async fn stop_all(
         Ok(page) => page,
         Err(answer) => return answer.into_response(),
     };
-    let batches = page.bots.list().len();
-    page.bots.stop_all();
+    let mut batches = 0;
+    for mode in &page.modes {
+        batches += mode.bots.list().len();
+        mode.bots.stop_all();
+    }
     let detail = json!({ "batches": batches });
     state
         .audit(audit_entry(&user, "bots_stop_all", TARGET, detail, "done"))
@@ -180,14 +235,11 @@ async fn stop_all(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
 
     use axum::http::Method;
-    use blighted_admin::live::state::LiveState;
-    use serde_json::Value;
 
     use super::*;
-    use crate::config::BotsConfig;
+    use crate::config::{BotModeConfig, BotsConfig};
     use crate::server::tests::{add_user, log_in, request, send, state};
 
     fn page(env_file: PathBuf) -> BotPage {
@@ -198,9 +250,14 @@ mod tests {
             account_prefix: "npbot".to_owned(),
             character_prefix: "Npbot".to_owned(),
             max_bots: 100,
+            hunt: Some(BotModeConfig {
+                bin: PathBuf::from("/nonexistent/hunt"),
+                account_prefix: "nphunt".to_owned(),
+                character_prefix: "Nphunt".to_owned(),
+            }),
+            gather: None,
         };
-        let live = Arc::new(Mutex::new(LiveState::default()));
-        BotPage::new(&config, live)
+        BotPage::new(&config)
     }
 
     #[tokio::test]
@@ -238,6 +295,13 @@ mod tests {
         assert_eq!(body["max_bots"], 100);
         assert_eq!(body["asked"], 0);
         assert_eq!(body["sizes"], json!(BATCH_SIZES));
+        let kinds: Vec<&str> = body["modes"]
+            .as_array()
+            .expect("modes")
+            .iter()
+            .map(|mode| mode["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(kinds, ["swarm", "hunt"], "no [bots.gather]: no gather kind");
 
         let ask = json!({ "size": 10 });
         let (status, _, _) = send(
@@ -270,12 +334,36 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let hunt = json!({ "size": 10, "mode": "hunt" });
         let (status, _, _) = send(
             &state,
-            request(Method::POST, "/api/bots/9/stop", None, Some(&admin)),
+            request(Method::POST, BOTS_ROUTE, Some(&hunt), Some(&admin)),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "no hunt program either"
+        );
+        let gather = json!({ "size": 10, "mode": "gather" });
+        let (status, _, _) = send(
+            &state,
+            request(Method::POST, BOTS_ROUTE, Some(&gather), Some(&admin)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "not in the config");
+        let (status, _, _) = send(
+            &state,
+            request(Method::POST, "/api/bots/swarm/9/stop", None, Some(&admin)),
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "no such batch");
+        let (status, _, _) = send(
+            &state,
+            request(Method::POST, "/api/bots/fish/0/stop", None, Some(&admin)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "no such kind");
         let (status, _, body) = send(
             &state,
             request(Method::POST, STOP_ALL_ROUTE, None, Some(&admin)),

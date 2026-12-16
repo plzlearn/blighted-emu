@@ -33,6 +33,7 @@ use crate::pair::{Check, INPUT_CHANNEL, SEND_INTERVAL};
 use crate::record_walk::{Mover, WalkGround};
 use crate::rep::RepClient;
 use crate::respawn::respawn_request;
+use crate::tutorial::TutorialExit;
 use crate::udp::RepOutcome;
 use crate::view::CombatView;
 use tokio::sync::watch;
@@ -545,6 +546,8 @@ struct HuntBot {
     mover: Mover,
     view: CombatView,
     own: Option<WorldPosition>,
+    /// Its leave of the tutorial, where a new character starts.
+    tutorial: TutorialExit,
     clock: BundleClock,
     unread_messages: u64,
     first_unread: Option<String>,
@@ -563,7 +566,7 @@ impl FleetBot for HuntBot {
         for received in outcome.messages.drain(..) {
             match self.view.read(&received) {
                 Ok(Some(position)) => {
-                    self.own = Some(position);
+                    self.tutorial.saw(position);
                     self.mover.server_place(Position {
                         x: position.x,
                         y: position.y,
@@ -581,6 +584,11 @@ impl FleetBot for HuntBot {
         let bundles = self.view.bundles() - bundles_before;
         self.clock
             .saw(usize::try_from(bundles).unwrap_or(usize::MAX), since);
+        // Its own place only once it is out of the tutorial ([`crate::tutorial`]): it picks
+        // what it goes after from its first place.
+        if let Some(position) = self.tutorial.step(client, self.view.own_number(), since)? {
+            self.own = Some(position);
+        }
         let Some(own) = self.own else {
             return Ok(());
         };
@@ -678,6 +686,7 @@ pub async fn run_hunt(
         mover: Mover::new(InputDevice::Keys, (Arc::clone(&ground.0), ground.1)),
         view: CombatView::default(),
         own: None,
+        tutorial: TutorialExit::default(),
         clock: BundleClock::new(),
         unread_messages: 0,
         first_unread: None,
