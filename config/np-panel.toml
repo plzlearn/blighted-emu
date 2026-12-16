@@ -124,12 +124,15 @@ design_dir = "content"
 client_build_config = "config/client-build.toml"
 
 # The Bots page: test bots in the live world, in batches of 1, 10, 100 or 1,000. Each batch is
-# `client-bot fleet`, running until you stop it: its bots log in at the start position
-# of testclient_config and walk back and forth there. A batch gets only the NW_SECRET_ lines of
-# testclient_env_file. Needs [players]. Leave this section out and the page is off.
+# old-client-bot's swarm, running until you stop it: its bots log in (a new character leaves the
+# tutorial first), walk to the [swarm] start of testclient_config nearest to them and back and
+# forth there. scripts/np-panel-swarm-bot.sh turns the batch runner's `client-bot fleet` into
+# that, as client-bot replays retail captures this server does not have. The swarm password is
+# NW_SECRET_BOT_SWARM_PASSWORD. A batch gets only the NW_SECRET_ lines of testclient_env_file.
+# Needs [players]. Leave this section out and the page is off.
 [bots]
-testclient_bin = "target/release/client-bot"
-testclient_config = "local-data/client-bot.toml"
+testclient_bin = "scripts/np-panel-swarm-bot.sh"
+testclient_config = "local-data/old-client-bot.toml"
 testclient_env_file = "local-data/m3-test.env"
 # The start of the bots' account and character names; each batch adds its own letters. Keep
 # them apart from the admin site's (live.bot_account_prefix and live.bot_character_prefix).

@@ -7,13 +7,16 @@
 //! the others' changes ([`crate::sync`]): the action-to-visible delay of the player replication.
 //! A bot must appear near its start line: new characters appear at the world director's start
 //! positions. A bot that dies asks to respawn after the retail wait and walks back to its lane.
+//! A new character that starts in the tutorial (ProjectNP's director) leaves it first, as a play
+//! bot does, and walks from where it enters the open world.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nw_messages::{ClientKey, InputDevice, WorldPosition};
+use nw_carrier::MESSAGE_CHANNEL;
+use nw_messages::{ClientFacetMsg, ClientKey, FacetHeader, InputDevice, WorldPosition};
 use nw_reflect::REGISTRATION_STATUS_AUTHORIZED;
-use nw_sim_core::{Ground, Position};
+use nw_sim_core::{Ground, Position, TUTORIAL_START};
 use reqwest::Client;
 
 use crate::bot_error::BotError;
@@ -25,6 +28,7 @@ use crate::fleet::{
 use crate::hunt::send_input;
 use crate::pair::Check;
 use crate::pair::INPUT_CHANNEL;
+use crate::play::{CALL_COMPONENT, FIRST_LINE_DELAY, LEAVE_FLAG, LEVEL_CHANGE_WAIT};
 use crate::record_walk::{Mover, WalkGround};
 use crate::rep::RepClient;
 use crate::respawn::{RETAIL_RESPAWN_WAIT, respawn_request};
@@ -393,6 +397,60 @@ struct Bot {
     life: Revival,
     /// How far from its start line it first saw itself, in metres.
     start_distance_m: Option<f32>,
+    /// Its leave of the tutorial, where a new character starts.
+    tutorial: TutorialLeave,
+    /// Where it last saw itself.
+    last_own: Option<WorldPosition>,
+}
+
+/// Radius around [`TUTORIAL_START`], in metres, of the tutorial level: the ship and the island
+/// to its exit (`TUTORIAL_EXIT` is 640 m south of the start). Every open-world start is
+/// thousands of metres from there.
+const TUTORIAL_AREA_M: f32 = 1500.0;
+
+/// Whether a bot that sees itself at `position` is in the tutorial.
+fn in_tutorial(position: WorldPosition) -> bool {
+    let (dx, dy) = (position.x - TUTORIAL_START.x, position.y - TUTORIAL_START.y);
+    dx.hypot(dy) <= TUTORIAL_AREA_M
+}
+
+/// Where a bot is with the tutorial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum TutorialLeave {
+    /// It never saw itself in the tutorial.
+    #[default]
+    NotThere,
+    /// It first saw itself in the tutorial at this time.
+    Seen(Duration),
+    /// It asked to leave; the open world is loaded by this time.
+    Leaving(Duration),
+}
+
+impl TutorialLeave {
+    /// Whether a bot that sees itself outside the tutorial at `since` may start its walk there:
+    /// not while the level change it asked for is under way.
+    fn walks(self, since: Duration) -> bool {
+        match self {
+            Self::NotThere | Self::Seen(_) => true,
+            Self::Leaving(until) => since >= until,
+        }
+    }
+
+    /// The state of a bot that sees itself in the tutorial at `since`: seen from then on the
+    /// first time, and again when a leave brought it nowhere.
+    fn in_tutorial_at(self, since: Duration) -> Self {
+        match self {
+            Self::NotThere => Self::Seen(since),
+            Self::Leaving(until) if since >= until => Self::Seen(since),
+            other => other,
+        }
+    }
+
+    /// Whether a bot that first saw itself in the tutorial asks to leave at `since`: once the
+    /// sim takes the leave, after the first time sync (play's first-line wait).
+    fn leaves_at(self, since: Duration) -> bool {
+        matches!(self, Self::Seen(at) if since.saturating_sub(at) >= FIRST_LINE_DELAY)
+    }
 }
 
 /// What a bot does about its own death in a tick.
@@ -555,9 +613,7 @@ impl FleetBot for Bot {
                 self.sync.saw(&self.probe, entity, blocking, now);
             }
             if let Some(position) = read.own_position {
-                if self.walk.is_none() {
-                    self.walk = self.first_walk(position, since)?;
-                }
+                self.last_own = Some(position);
                 self.mover.server_place(Position {
                     x: position.x,
                     y: position.y,
@@ -572,6 +628,27 @@ impl FleetBot for Bot {
             }
         }
         self.state.tick(since);
+        // From its last own place, as a bot standing in the open world after the level change
+        // gets no new one.
+        if self.walk.is_none()
+            && let Some(position) = self.last_own
+        {
+            if in_tutorial(position) {
+                self.tutorial = self.tutorial.in_tutorial_at(since);
+            } else if self.tutorial.walks(since) {
+                self.walk = self.first_walk(position, since)?;
+            }
+        }
+        if self.tutorial.leaves_at(since)
+            && let Some(own) = self.view.own_number()
+        {
+            let leave = ClientFacetMsg::ReturnToMainWorld {
+                header: FacetHeader::of(CALL_COMPONENT, own),
+                flag: LEAVE_FLAG,
+            };
+            client.send_message(MESSAGE_CHANNEL, true, leave.type_index(), leave.encode()?)?;
+            self.tutorial = TutorialLeave::Leaving(since + LEVEL_CHANGE_WAIT);
+        }
         if self.walk.is_none() {
             return Ok(());
         }
@@ -676,6 +753,8 @@ pub async fn run_swarm(
         state: CrossingCheck::default(),
         life: Revival::default(),
         start_distance_m: None,
+        tutorial: TutorialLeave::default(),
+        last_own: None,
     });
     run_fleet(http, fleet, new_client, new_bot, stop, report).await
 }
@@ -1015,6 +1094,37 @@ mod tests {
         walk.track.stood_at(&walk.route, respawned);
         assert_eq!(walk.track.crossings, 0, "the respawn move is no crossing");
         assert!(walk.track.worst_off_route_m < 0.01);
+    }
+
+    #[test]
+    fn the_tutorial_is_where_new_characters_start() {
+        assert!(in_tutorial(at(TUTORIAL_START.x, TUTORIAL_START.y)));
+        assert!(in_tutorial(at(491.63, 210.79)), "the tutorial's exit");
+        assert!(!in_tutorial(at(7280.5, 3141.5)), "Monarch's Bluffs beach");
+        assert!(!in_tutorial(at(11132.5, 7305.9)), "the swarm start");
+    }
+
+    #[test]
+    fn a_bot_leaves_the_tutorial_before_it_walks() {
+        let seen = Duration::from_secs(10);
+        let state = TutorialLeave::NotThere.in_tutorial_at(seen);
+        assert_eq!(state, TutorialLeave::Seen(seen));
+        // Later sights in the tutorial keep the first time, so the wait ends.
+        assert_eq!(state.in_tutorial_at(seen + Duration::from_secs(1)), state);
+        assert!(!state.leaves_at(seen + Duration::from_secs(1)));
+        assert!(state.leaves_at(seen + FIRST_LINE_DELAY));
+        // No walk from the tutorial's last own places while the open world loads.
+        let until = seen + LEVEL_CHANGE_WAIT;
+        let leaving = TutorialLeave::Leaving(until);
+        assert!(!leaving.walks(until - Duration::from_secs(1)));
+        assert!(leaving.walks(until));
+        assert_eq!(
+            leaving.in_tutorial_at(until - Duration::from_secs(1)),
+            leaving
+        );
+        // Still in the tutorial after the wait: it asks again.
+        assert_eq!(leaving.in_tutorial_at(until), TutorialLeave::Seen(until));
+        assert!(TutorialLeave::NotThere.walks(Duration::ZERO));
     }
 
     #[test]
