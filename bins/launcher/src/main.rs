@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use launcher::commands::{self, AppState};
 use launcher::install_crypto_provider;
 use launcher::news::{NewsCache, NewsState};
-use launcher::server::server_override;
+use launcher::server::{first_start_server, server_override};
 use launcher::session::Session;
 use launcher::settings::{Settings, default_settings_path};
 use launcher::steam;
@@ -40,15 +40,18 @@ fn main() -> ExitCode {
     settings.options.fill_from_env(lookup);
     let found = steam::scan(lookup);
     settings.options.fill_from_scan(&found);
+    let first_start = settings.profiles.is_empty();
     let mut session = Session::new(path, settings, found);
-    // Debug builds only: a developer's test world named by PROJECTNP_SERVER.
+    // Debug builds only: a developer's test world named by PROJECTNP_SERVER. Otherwise a launcher
+    // with no saved server yet connects to the community server it ships with.
     if let Some(server) = server_override(lookup) {
         session = session.with_server(server);
+    } else if let Some(server) = first_start_server(first_start) {
+        session = session.with_server(server.to_owned());
     }
     let news = NewsState::open(NewsCache::new(session.settings_dir()));
-    // The updater plugin needs a `plugins.updater` block in `tauri.conf.json` to start. This
-    // launcher has none while its update check is off (`updates::UPDATES_ENABLED`), so the plugin
-    // is not registered and nothing is fetched from the upstream releases.
+    // The updater plugin reads the `plugins.updater` block of `tauri.conf.json` (our endpoint and
+    // key). Debug builds do not check for updates (`updates::UPDATES_ENABLED`).
     let builder = tauri::Builder::default();
     let builder = if updates::UPDATES_ENABLED {
         builder.plugin(tauri_plugin_updater::Builder::new().build())

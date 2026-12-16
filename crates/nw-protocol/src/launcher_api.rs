@@ -24,6 +24,13 @@ pub const CLIENT_PATCH_PATH: &str = "/launcher/client-patch";
 /// Largest client interface bundle served and read; the same as `nw_client_patch`'s
 /// `MAX_BUNDLE_BYTES`.
 pub const MAX_CLIENT_PATCH_BYTES: usize = 8 << 20;
+/// `GET` the launcher's own update files under this path: `latest.json` (the Tauri updater
+/// manifest) and the signed installers it names. No update folder: `404`.
+pub const LAUNCHER_UPDATE_PATH: &str = "/launcher/update";
+/// The updater manifest's file name in the update folder.
+pub const LAUNCHER_UPDATE_MANIFEST: &str = "latest.json";
+/// Largest launcher update file served.
+pub const MAX_LAUNCHER_UPDATE_BYTES: u64 = 256 << 20;
 /// `POST` start a Discord login.
 pub const DISCORD_START_PATH: &str = "/launcher/discord/start";
 /// `POST` ask whether a Discord login finished.

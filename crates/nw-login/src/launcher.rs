@@ -5,7 +5,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -16,7 +16,8 @@ use nw_protocol::aws_mirror::AwsMirror;
 use nw_protocol::launcher_api::{
     AuthMode, CLIENT_PATCH_PATH, DISCORD_CODE_PATH, DISCORD_POLL_PATH, DISCORD_START_PATH,
     DiscordCode, DiscordPoll, DiscordPollReply, DiscordStart, INFO_PATH, LOGIN_PATH, LOGOUT_PATH,
-    LauncherInfo, LauncherSession, MAX_CLIENT_PATCH_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH,
+    LAUNCHER_UPDATE_MANIFEST, LAUNCHER_UPDATE_PATH, LauncherInfo, LauncherSession,
+    MAX_CLIENT_PATCH_BYTES, MAX_LAUNCHER_UPDATE_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH,
     PasswordCredentials, PlayReply, REGISTER_PATH, RecoveryCodes, TOTP_BEGIN_PATH,
     TOTP_CONFIRM_PATH, TOTP_OFF_PATH, TOTP_PATH, TotpCode, TotpSetup, TotpStatus,
 };
@@ -98,6 +99,10 @@ where
         .route(INFO_PATH, get(info::<A, G, R, D, X>))
         .route(NEWS_SOURCE_PATH, get(news_source::<A, G, R, D, X>))
         .route(CLIENT_PATCH_PATH, get(client_patch::<A, G, R, D, X>))
+        .route(
+            &format!("{LAUNCHER_UPDATE_PATH}/{{file}}"),
+            get(launcher_update::<A, G, R, D, X>),
+        )
         .route(REGISTER_PATH, post(register::<A, G, R, D, X>))
         .route(LOGIN_PATH, post(login::<A, G, R, D, X>))
         .route(PLAY_PATH, post(play::<A, G, R, D, X>))
@@ -350,6 +355,60 @@ async fn client_patch<A, G, R, D, X>(
         }
         Err(error) => {
             tracing::warn!(error = %error, "client patch bundle not readable; not served");
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
+}
+
+/// Whether `name` may be served from the update folder: one plain file name of letters, digits,
+/// `.`, `-` and `_`, not starting with a dot (no folders, no hidden files).
+fn is_update_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+/// `GET /launcher/update/<file>`: a file of `[launcher] update_dir`, read on each request so a
+/// new release needs no restart. `latest.json` is the Tauri updater manifest; the installers it
+/// names are signed, and the launcher checks that signature, so the files are served as they
+/// are. No folder, a name that is not a plain file name, a missing file or one over
+/// [`MAX_LAUNCHER_UPDATE_BYTES`]: `404`.
+async fn launcher_update<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+    Path(file): Path<String>,
+) -> axum::response::Response {
+    let Some(dir) = state.config.launcher.update_dir.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !is_update_file_name(&file) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let path = dir.join(&file);
+    let servable = tokio::fs::metadata(&path)
+        .await
+        .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_LAUNCHER_UPDATE_BYTES);
+    if !servable {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let content_type = if file == LAUNCHER_UPDATE_MANIFEST {
+        "application/json"
+    } else {
+        "application/octet-stream"
+    };
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(error) => {
+            tracing::warn!(error = %error, file, "launcher update file not readable; not served");
             StatusCode::NOT_FOUND.into_response()
         }
     }
@@ -1071,6 +1130,56 @@ pub(crate) mod tests {
         std::fs::write(&file, vec![b' '; MAX_CLIENT_PATCH_BYTES + 1]).expect("write");
         let (status, _) = send(&with_patch(file), "GET", CLIENT_PATCH_PATH, None, "").await;
         assert_eq!(status, StatusCode::NOT_FOUND, "too large");
+    }
+
+    #[tokio::test]
+    async fn launcher_update_files_come_from_the_update_folder() {
+        let manifest = format!("{LAUNCHER_UPDATE_PATH}/{LAUNCHER_UPDATE_MANIFEST}");
+        let (status, _) = send(&app(state(AuthMode::Password)), "GET", &manifest, None, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "no folder configured");
+        let dir = tempfile::tempdir().expect("dir");
+        let updates = dir.path().join("updates");
+        std::fs::create_dir(&updates).expect("mkdir");
+        std::fs::write(updates.join(LAUNCHER_UPDATE_MANIFEST), b"{\"version\":\"0.2.0\"}")
+            .expect("write");
+        std::fs::write(updates.join("ProjectNP_0.2.0_x64-setup.exe"), b"installer")
+            .expect("write");
+        std::fs::write(updates.join(".hidden"), b"no").expect("write");
+        std::fs::write(dir.path().join("secret.txt"), b"no").expect("write");
+        let with_updates = || {
+            let mut updated = state(AuthMode::Password);
+            let mut config = (*updated.config).clone();
+            config.launcher.update_dir = Some(updates.clone());
+            updated.config = Arc::new(config);
+            app(updated)
+        };
+        let (status, body) = send(&with_updates(), "GET", &manifest, None, "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_ref(), b"{\"version\":\"0.2.0\"}");
+        let installer = format!("{LAUNCHER_UPDATE_PATH}/ProjectNP_0.2.0_x64-setup.exe");
+        let (status, body) = send(&with_updates(), "GET", &installer, None, "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_ref(), b"installer");
+        for refused in [".hidden", "..%2Fsecret.txt", "missing.exe", "%2E%2E"] {
+            let (status, _) = send(
+                &with_updates(),
+                "GET",
+                &format!("{LAUNCHER_UPDATE_PATH}/{refused}"),
+                None,
+                "",
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+        }
+    }
+
+    #[test]
+    fn update_file_names_are_plain_names() {
+        assert!(is_update_file_name("latest.json"));
+        assert!(is_update_file_name("ProjectNP_0.2.0_x64-setup.exe"));
+        for name in ["", ".", "..", ".env", "a/b", "a\\b", "../x", "a b"] {
+            assert!(!is_update_file_name(name), "{name}");
+        }
     }
 
     #[tokio::test]

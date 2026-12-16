@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The launcher's own update: the state at the right of the tab row and the update popup
 // (updates.rs). "Later" closes the popup for this launch; "Update ready" opens it again.
-// Project NP has no update endpoint yet, so Rust sends the state "disabled" and this file
-// shows nothing; the rest is kept for the day updates are turned on.
+// Debug builds do not check for updates: Rust sends the state "disabled" and this file shows
+// nothing.
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -14,7 +14,7 @@ const STATE_TEXT = {
   available: "Update ready",
   installing: "Installing the update",
   failed: "Could not check for updates",
-  // This launcher does not check for updates yet (updates.rs UPDATES_ENABLED): nothing shows.
+  // A debug build does not check for updates (updates.rs UPDATES_ENABLED): nothing shows.
   disabled: "",
 };
 /** Why "Update now" is off while the game runs (updates.rs GAME_RUNNING_REFUSAL). */
