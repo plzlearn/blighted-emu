@@ -129,13 +129,16 @@ pub struct ItemsConfig {
     pub client_build_config: PathBuf,
 }
 
-/// The Bots page's settings: the test client that runs the batches.
+/// The Bots page's settings: the programs that run the batches. The keys at the top are the
+/// walking bots (old-client-bot's swarm); `[bots.hunt]` and `[bots.gather]` add the bots that
+/// fight mobs and that gather, with the same configuration, secrets and limit.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotsConfig {
-    /// The `client-bot` program (the key keeps the name of its predecessor, `nw-testclient`).
+    /// The walking bots' program (the key keeps the name of the old test client,
+    /// `nw-testclient`): `scripts/np-panel-swarm-bot.sh`.
     pub testclient_bin: PathBuf,
-    /// Its configuration (its `[swarm]` section: start position, walking, login rate).
+    /// The bots' configuration (`[swarm]`, `[hunt]` and `[gather]`: starts, walking, login rate).
     pub testclient_config: PathBuf,
     /// The `KEY=VALUE` file whose `NW_SECRET_*` lines the batches get.
     pub testclient_env_file: PathBuf,
@@ -143,8 +146,38 @@ pub struct BotsConfig {
     pub account_prefix: String,
     /// Character names of the bots start with this (letters only); the batch letters follow.
     pub character_prefix: String,
-    /// Most bots of all batches together (1 to 20,000).
+    /// Most bots of all batches together, of every kind (1 to 20,000).
     pub max_bots: u32,
+    /// The bots that fight mobs; left out, the page offers none.
+    #[serde(default)]
+    pub hunt: Option<BotModeConfig>,
+    /// The bots that gather; left out, the page offers none.
+    #[serde(default)]
+    pub gather: Option<BotModeConfig>,
+}
+
+impl BotsConfig {
+    /// The character name starts of every kind of bot of the page.
+    pub fn character_prefixes(&self) -> Vec<String> {
+        std::iter::once(&self.character_prefix)
+            .chain(self.hunt.iter().map(|mode| &mode.character_prefix))
+            .chain(self.gather.iter().map(|mode| &mode.character_prefix))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Another kind of bot batch of the Bots page (`[bots.hunt]`, `[bots.gather]`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotModeConfig {
+    /// Its program (`scripts/np-panel-hunt-bot.sh`, `scripts/np-panel-gather-bot.sh`).
+    pub bin: PathBuf,
+    /// Account names of these bots start with this (letters and digits); no other kind's may
+    /// start with it or be its start, so that no two batches share names.
+    pub account_prefix: String,
+    /// Character names of these bots start with this (letters only), apart from the others'.
+    pub character_prefix: String,
 }
 
 /// Most bots `[bots] max_bots` may allow.
@@ -156,21 +189,58 @@ fn check_bots(bots: &BotsConfig, has_players: bool) -> Result<(), PanelConfigErr
     if !has_players {
         return invalid("bots", "needs the [players] section (who is online)");
     }
-    let account_ok = !bots.account_prefix.is_empty()
-        && bots
-            .account_prefix
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric());
-    if !account_ok {
-        return invalid("bots.account_prefix", "must be letters and digits");
+    let kinds = [
+        Some((
+            "bots.account_prefix",
+            "bots.character_prefix",
+            &bots.account_prefix,
+            &bots.character_prefix,
+        )),
+        bots.hunt.as_ref().map(|mode| {
+            (
+                "bots.hunt.account_prefix",
+                "bots.hunt.character_prefix",
+                &mode.account_prefix,
+                &mode.character_prefix,
+            )
+        }),
+        bots.gather.as_ref().map(|mode| {
+            (
+                "bots.gather.account_prefix",
+                "bots.gather.character_prefix",
+                &mode.account_prefix,
+                &mode.character_prefix,
+            )
+        }),
+    ];
+    let kinds: Vec<_> = kinds.into_iter().flatten().collect();
+    for (account_key, character_key, account, character) in &kinds {
+        if account.is_empty() || !account.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return invalid(account_key, "must be letters and digits");
+        }
+        if character.is_empty() || !character.chars().all(|c| c.is_ascii_alphabetic()) {
+            return invalid(character_key, "must be letters only");
+        }
     }
-    let character_ok = !bots.character_prefix.is_empty()
-        && bots
-            .character_prefix
-            .chars()
-            .all(|c| c.is_ascii_alphabetic());
-    if !character_ok {
-        return invalid("bots.character_prefix", "must be letters only");
+    let apart = |a: &str, b: &str| {
+        let (a, b) = (a.to_ascii_lowercase(), b.to_ascii_lowercase());
+        !a.starts_with(&b) && !b.starts_with(&a)
+    };
+    for (index, (account_key, character_key, account, character)) in kinds.iter().enumerate() {
+        for (_, _, other_account, other_character) in &kinds[index + 1..] {
+            if !apart(account, other_account) {
+                return invalid(
+                    account_key,
+                    "must not start another kind's or start with it",
+                );
+            }
+            if !apart(character, other_character) {
+                return invalid(
+                    character_key,
+                    "must not start another kind's or start with it",
+                );
+            }
+        }
     }
     if !(1..=MAX_BOTS_LIMIT).contains(&bots.max_bots) {
         return invalid("bots.max_bots", "must be 1 to 20000");

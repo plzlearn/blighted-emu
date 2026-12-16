@@ -134,17 +134,17 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
         if let Some(players_config) = &config.players {
             // This panel's bots are bots on the map and in the lists too.
             let mut players_config = players_config.clone();
-            if let Some(bots) = &config.bots
-                && !players_config.bot_prefixes.contains(&bots.character_prefix)
-            {
-                players_config
-                    .bot_prefixes
-                    .push(bots.character_prefix.clone());
+            if let Some(bots) = &config.bots {
+                for prefix in bots.character_prefixes() {
+                    if !players_config.bot_prefixes.contains(&prefix) {
+                        players_config.bot_prefixes.push(prefix);
+                    }
+                }
             }
             let players_config = &players_config;
             let players = open_players(&config, players_config, closing.clone()).await?;
             if let Some(bots) = &config.bots {
-                state = state.with_bots(BotPage::new(bots, players.live_state()));
+                state = state.with_bots(BotPage::new(bots));
             }
             if let (Some(chat), Store::Db(pool)) = (&config.chat, &store) {
                 state = state.with_chat(Chat::start(

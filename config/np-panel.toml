@@ -124,10 +124,12 @@ design_dir = "content"
 client_build_config = "config/client-build.toml"
 
 # The Bots page: test bots in the live world, in batches of 1, 10, 100 or 1,000. Each batch is
-# old-client-bot's swarm, running until you stop it: its bots log in (a new character leaves the
-# tutorial first), walk to the [swarm] start of testclient_config nearest to them and back and
-# forth there. scripts/np-panel-swarm-bot.sh turns the batch runner's `client-bot fleet` into
-# that, as client-bot replays retail captures this server does not have. The swarm password is
+# one old-client-bot process, running until you stop it; a new bot character leaves the tutorial
+# first. The keys here are the walking bots (old-client-bot swarm): they walk to the [swarm]
+# start of testclient_config nearest to them and back and forth there. [bots.hunt] and
+# [bots.gather] below add bots that fight mobs ([hunt] of testclient_config) and that gather.
+# scripts/np-panel-swarm-bot.sh turns the batch runner's `client-bot fleet` into old-client-bot's
+# command, as client-bot replays retail captures this server does not have. The swarm password is
 # NW_SECRET_BOT_SWARM_PASSWORD. A batch gets only the NW_SECRET_ lines of testclient_env_file.
 # Needs [players]. Leave this section out and the page is off.
 [bots]
@@ -138,5 +140,19 @@ testclient_env_file = "local-data/m3-test.env"
 # them apart from the admin site's (live.bot_account_prefix and live.bot_character_prefix).
 account_prefix = "npbot"
 character_prefix = "Npbot"
-# The most bots of all batches together.
+# The most bots of all batches together, of every kind.
 max_bots = 2000
+
+# The bots that go after the mobs they see, or wait at the [hunt] start nearest them. Their name
+# prefixes must not start another kind's or start with one. Leave this out and the page has no
+# hunt bots.
+[bots.hunt]
+bin = "scripts/np-panel-hunt-bot.sh"
+account_prefix = "nphunt"
+character_prefix = "Nphunt"
+
+# The bots that gather the nodes near where they enter the world ([gather]).
+[bots.gather]
+bin = "scripts/np-panel-gather-bot.sh"
+account_prefix = "npgath"
+character_prefix = "Npgath"
