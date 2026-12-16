@@ -1,6 +1,6 @@
 [package]
 name = "launcher"
-version = "0.1.1"
+version = "0.2.0"
 description = "Project NP launcher: logs in to a community server, applies the signed client interface update and starts BlightedNewWorld.exe directly."
 edition.workspace = true
 rust-version.workspace = true

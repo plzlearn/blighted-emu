@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The launcher's own updates. Project NP has no update endpoint and no signing key yet, so
-//! the update check is off ([`UPDATES_ENABLED`]): the launcher never asks the upstream GitHub
-//! releases and trusts no upstream key. The rest of this file is the upstream code path, kept for
-//! the day the check is turned on again.
-//!
-//! When it is on: at each start the launcher asks the endpoint in `tauri.conf.json`
-//! (the `latest.json` of the newest GitHub Release) for a newer version. A newer version shows
+//! The launcher's own updates. A release build asks, at each start, the endpoint in
+//! `tauri.conf.json` (`https://login.jebs.world:8443/launcher/update/latest.json`, which edge-http
+//! serves from its `[launcher] update_dir`) for a newer version. `scripts/launcher-release.ps1`
+//! builds, signs and writes that `latest.json`. A newer version shows
 //! the update popup; "Update now" downloads it, checks its signature against the public key in
 //! `tauri.conf.json`, installs it and starts the new launcher. A failed check stays quiet: the
 //! launcher works as before. An update is refused while the game runs, because the Windows
@@ -17,14 +14,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-/// Whether the launcher checks for its own updates.
-///
-/// TODO(project-np): to turn updates on, (1) add a `plugins.updater` block to
-/// `tauri.conf.json` with OUR `endpoints` (the `latest.json` of our own releases) and OUR minisign
-/// `pubkey`, never the upstream ones, (2) set `bundle.createUpdaterArtifacts` to `true` there,
-/// and (3) set this to `true`. `main.rs` registers the updater plugin only when this is `true`,
-/// because the plugin does not start without its `tauri.conf.json` block.
-pub const UPDATES_ENABLED: bool = false;
+/// Whether the launcher checks for its own updates: release builds only, so a developer's debug
+/// build is never offered a release installer over itself. `main.rs` registers the updater plugin
+/// only when this is `true`.
+pub const UPDATES_ENABLED: bool = cfg!(not(debug_assertions));
 /// Event with the [`UpdateView`], sent at each change.
 pub const UPDATE_EVENT: &str = "update";
 /// Event with the [`UpdateProgress`] of a download.

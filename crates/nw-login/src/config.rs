@@ -145,6 +145,9 @@ pub struct LauncherConfig {
     /// The signed client interface bundle (made with the `nw-client-patch` tool's `seal`) that
     /// `GET /launcher/client-patch` serves; left out or missing: `404`, no update.
     pub client_patch: Option<std::path::PathBuf>,
+    /// The folder of the launcher's own updates: `latest.json` and the signed installers it
+    /// names, served under `GET /launcher/update/<file>`; left out: `404`, no update.
+    pub update_dir: Option<std::path::PathBuf>,
 }
 
 const fn default_public_https_port() -> u16 {

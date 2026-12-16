@@ -20,6 +20,16 @@ pub const SERVER_OVERRIDE_ENV: &str = "PROJECTNP_SERVER";
 /// player's PC cannot send a release launcher to another server at start.
 pub const SERVER_OVERRIDE_ENABLED: bool = cfg!(debug_assertions);
 
+/// The community server this launcher ships with: a launcher with no saved server connects to
+/// it at its first start. Players can still add, rename and remove servers.
+pub const DEFAULT_SERVER: &str = "jebs.world:8443";
+
+/// The server to connect to at start when nothing else names one: [`DEFAULT_SERVER`] while no
+/// server is saved yet, otherwise none (the selected saved server is used).
+pub fn first_start_server(no_saved_server: bool) -> Option<&'static str> {
+    no_saved_server.then_some(DEFAULT_SERVER)
+}
+
 /// The server named by [`SERVER_OVERRIDE_ENV`], trimmed, when this build takes it and it is a
 /// valid address ([`api_base_url`]).
 pub fn server_override(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -122,6 +132,16 @@ pub fn api_base_url(input: &str) -> Result<String, ServerAddressError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shipped_server_is_used_only_while_none_is_saved() {
+        assert_eq!(first_start_server(true), Some(DEFAULT_SERVER));
+        assert_eq!(first_start_server(false), None);
+        assert_eq!(
+            api_base_url(DEFAULT_SERVER).as_deref(),
+            Ok("https://login.jebs.world:8443")
+        );
+    }
 
     #[test]
     fn typed_forms_give_the_login_host() {

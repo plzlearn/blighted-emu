@@ -6,12 +6,14 @@ client interface update, starts the game and reads the news. The page only shows
 and calls Rust for each button. How the launcher starts the patched game is in
 [client-patch.md](client-patch.md).
 
-It is the BlightedEmu launcher with Project NP's changes (see [Credits](#credits)). The player
-types the community server once (for example `example.org` or `example.org:8443`); it is saved
-and the launcher connects to it at each start. Sign-up and login are the server's: a user name
-and password, or Discord, as the server's `[auth] mode` says. The launcher starts the patched
-game copy `BlightedNewWorld.exe`, which the player makes with `scripts/patch-client.py`
-([client-patch.md](client-patch.md)); the launcher does not make it.
+It is the BlightedEmu launcher with Project NP's changes (see [Credits](#credits)). At its first
+start, with no saved server yet, it connects to the community server it ships with,
+`jebs.world:8443` (`DEFAULT_SERVER` in `bins/launcher/src/server.rs`). Players can add other
+servers (for example `example.org` or `example.org:8443`); each is saved and the selected one is
+used at each start. Sign-up and login are the server's: a user name and password, or Discord, as
+the server's `[auth] mode` says. Before each start the launcher makes or refreshes the patched
+game copy `BlightedNewWorld.exe` next to `NewWorld.exe` (`bins/launcher/src/patch_client.rs`, the
+Rust port of `scripts/patch-client.py`; [client-patch.md](client-patch.md)) and starts it.
 
 ## Install
 
@@ -45,8 +47,9 @@ and the game starts as it is. A bundle of a new serial adds "Project NP interfac
 
 The launcher takes a bundle only when it is signed by the key in
 `bins/launcher/src/client_patch.rs`, `CLIENT_PATCH_PUBLIC_KEY_HEX` (the 64 hex digits that
-`projectnp-client-patch public-key` prints). While that is empty, a release build fetches and
-applies nothing.
+`projectnp-client-patch public-key` prints): the key of the server's
+`local-data/client-patch/test.key`. Bundles must be sealed with that key; a new key needs a new
+launcher release. With an empty key, a release build fetches and applies nothing.
 
 On the server, edge-http serves the file named by `[launcher] client_patch` in `edge.toml`
 (commented example in `config/edge.toml`). It reads the file at each request, so a new bundle
@@ -80,23 +83,43 @@ must resolve to the server, for example with lines in the Windows hosts file.
 
 ## Updates
 
-Project NP has no update endpoint and no update signing key yet, so the launcher's own update
-check is off (`UPDATES_ENABLED` in `bins/launcher/src/updates.rs`). The launcher never asks the
-upstream GitHub releases and trusts no upstream key; the updater plugin is not registered and
-`tauri.conf.json` has no `plugins.updater` block. A new launcher version is installed by hand.
+A release build checks for a newer launcher at each start. It reads
+`https://login.jebs.world:8443/launcher/update/latest.json` (the `plugins.updater` endpoint in
+`tauri.conf.json`), which edge-http serves from the folder named by `[launcher] update_dir` in
+`edge.toml` (commented example in `config/edge.toml`). A newer version shows a pop-up whose
+"Update now" downloads the installer, checks its signature against the minisign `pubkey` in
+`tauri.conf.json`, installs it without questions (`installMode` `passive`) and opens the new
+launcher. While the game runs, "Update now" is off, because on Windows the game's network calls
+pass through the launcher. A failed check stays quiet. Debug builds do not check
+(`UPDATES_ENABLED` in `bins/launcher/src/updates.rs`). The launcher never asks the upstream
+GitHub releases and trusts no upstream key.
 
-To turn updates on: add a `plugins.updater` block to `tauri.conf.json` with our own `endpoints`
-(the `latest.json` of our own releases) and our own minisign `pubkey`, set
-`bundle.createUpdaterArtifacts` to `true` there, and set `UPDATES_ENABLED` to `true`. When it is
-on, each start reads that `latest.json`; a newer version shows a pop-up whose "Update now"
-downloads it, checks its signature, installs it and opens the new launcher. While the game runs,
-"Update now" is off, because on Windows the game's network calls pass through the launcher.
+edge-http serves only plain file names in that folder itself (letters, digits, `.`, `-`, `_`,
+no leading dot), each at most 256 MiB, and reads them at each request, so a new release needs no
+restart. With no `update_dir`, every update address answers `404` and launchers find nothing.
+
+The update signing key is `local-data/launcher-signing/updater.key` on the Windows checkout
+(made with `cargo tauri signer generate`, no password; never in git). Keep a copy somewhere
+safe: launchers that are already out there take only updates signed with it. If it is lost,
+every player has to install a new launcher by hand.
 
 ## Releases
 
-The upstream release workflow (`.github/workflows/launcher-release.yml`) builds and publishes
-the upstream launcher's files and signs them with the upstream update key. It is not used for
-Project NP launchers until updates are turned on with our own endpoint and key.
+On Windows, raise `version` in `bins/launcher/Cargo.toml`, then:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\launcher-release.ps1 -Notes "- What changed"
+```
+
+`scripts/launcher-release.ps1` builds the installer with `cargo tauri build --bundles nsis`,
+signed with the update key, and writes `local-data/launcher-release/<version>/`:
+`ProjectNP_<version>_x64-setup.exe`, its `.sig` and `latest.json`. It prints the `scp` commands
+that copy them to the server's `update_dir` (`local-data/launcher-update`); copy the installer
+first and `latest.json` last. The same installer is the file to give new players.
+
+The upstream release workflow (`.github/workflows/launcher-release.yml`) and
+`scripts/launcher-release-manifest.py` publish the upstream launcher to GitHub with the upstream
+key; Project NP does not use them.
 
 ## Building
 
@@ -135,4 +158,5 @@ same licence, GPL-3.0-or-later. The licence header of each file is kept. What Pr
   News pictures are kept at 1600 px wide.
 - The signed client interface update is applied before each game start (above).
 - Debug builds take a test world server and a test signing key (above).
-- The update check is off (above).
+- Updates come from our own server, signed with our own key (above); a first start connects to
+  the server the launcher ships with.

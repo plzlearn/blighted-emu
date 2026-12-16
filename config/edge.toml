@@ -379,6 +379,11 @@ end = "2027-01-06T17:00:00"
 # `projectnp-client-patch seal`, crates/nw-client-patch). Read on each request, so a new bundle
 # needs no restart; left out or missing, the launcher gets 404 and applies nothing.
 # client_patch = "/srv/projectnp/client-patch/bundle.json"
+# The folder of the launcher's own updates, served at https://login.<domain>/launcher/update/:
+# latest.json (the updater manifest that scripts/launcher-release.ps1 writes) and the signed
+# installer it names. Read on each request, so a new release needs no restart; left out, the
+# launcher finds no update. Only plain file names in the folder itself are served.
+# update_dir = "/srv/projectnp/launcher-update"
 
 # One [[world]] section for each world. Copy the section for a second world, with its own id,
 # rep-gateway, world database and servers.

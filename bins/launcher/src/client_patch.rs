@@ -13,9 +13,11 @@ use nw_client_patch::{PUBLIC_KEY_LEN, Report, parse_public_key};
 use crate::api::{ApiError, LauncherApi};
 
 /// The owner's Ed25519 public key for interface updates, as the 64 hex digits that the
-/// `projectnp-client-patch` tool's `keygen` / `public-key` prints. Empty (the placeholder): no
-/// key yet, so a release build fetches and applies nothing.
-pub const CLIENT_PATCH_PUBLIC_KEY_HEX: &str = "";
+/// `projectnp-client-patch` tool's `keygen` / `public-key` prints: the key of the server's
+/// `local-data/client-patch/test.key`, which signs the bundle edge-http serves. Empty: a release
+/// build fetches and applies nothing.
+pub const CLIENT_PATCH_PUBLIC_KEY_HEX: &str =
+    "a27ca315f46884a835d6681646f74f7c26519e074d22682105aeb1f96ddde997";
 /// Time limit of the bundle download.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(8);
 /// The game's data folder, next to `Bin64`.
@@ -156,8 +158,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_placeholder_key_means_no_key() {
-        assert_eq!(public_key(), None, "the shipped placeholder");
+    fn the_built_in_key_is_a_key_and_placeholders_are_not() {
+        assert!(public_key().is_some(), "the shipped key");
+        assert_eq!(key_from(""), None, "an empty placeholder");
         assert_eq!(key_from(&"00".repeat(PUBLIC_KEY_LEN)), None);
         assert_eq!(key_from("abc"), None);
         assert!(key_from(&"1f".repeat(PUBLIC_KEY_LEN)).is_some());
@@ -168,15 +171,19 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         assert_eq!(
             signing_key_with(dir.path(), true),
-            None,
-            "no file, no built-in key"
+            public_key(),
+            "no file: the built-in key"
         );
         let key = "1f".repeat(PUBLIC_KEY_LEN);
         std::fs::write(dir.path().join(DEV_KEY_FILE), format!("\n{key}\n")).expect("write");
         assert_eq!(signing_key_with(dir.path(), true), key_from(&key));
-        assert_eq!(signing_key_with(dir.path(), false), None, "release build");
+        assert_eq!(
+            signing_key_with(dir.path(), false),
+            public_key(),
+            "release build: the built-in key"
+        );
         std::fs::write(dir.path().join(DEV_KEY_FILE), "not a key").expect("write");
-        assert_eq!(signing_key_with(dir.path(), true), None);
+        assert_eq!(signing_key_with(dir.path(), true), public_key());
     }
 
     #[test]
