@@ -34,7 +34,7 @@ export function mountPlayers(root, user) {
 
   const search = element("input", {
     type: "search",
-    placeholder: "Character, account, login, Discord name, email or id",
+    placeholder: "Character, account, login, Discord name or id",
     class: "grow",
     "aria-label": "Search players",
   });
@@ -219,7 +219,6 @@ export function mountPlayers(root, user) {
         ? facts([
             ["Name", account.display_name],
             ["Login", loginOf(account)],
-            account.email ? ["Email", account.email] : null,
             ["Made", formatDate(account.created_ms)],
             ["Last Discord login", formatDate(account.last_login_ms)],
             ["Game rank", rankLabel(account.rank)],

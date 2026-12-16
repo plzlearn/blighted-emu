@@ -507,7 +507,6 @@ mod tests {
             display_name: "Someone".to_owned(),
             username: Some("someone".to_owned()),
             discord_username: None,
-            email: None,
             created_ms: 1,
             last_login_ms: None,
             banned: false,

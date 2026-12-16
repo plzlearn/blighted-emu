@@ -24,8 +24,6 @@ pub struct PlayerAccountRow {
     pub username: Option<String>,
     /// The Discord name, for a Discord account.
     pub discord_username: Option<String>,
-    /// The Discord email, for a Discord account.
-    pub email: Option<String>,
     /// When the account was made.
     pub created_ms: i64,
     /// The last Discord login (password logins are not recorded).
@@ -71,7 +69,7 @@ fn ms(column: &str) -> String {
 
 fn account_select() -> String {
     format!(
-        "SELECT a.account_id, a.display_name, p.username, d.discord_username, d.email, {created}, \
+        "SELECT a.account_id, a.display_name, p.username, d.discord_username, {created}, \
          {last_login}, a.banned, {banned_until}, {muted}, {jailed}, r.rank \
          FROM account a \
          LEFT JOIN password_login p ON p.account_id = a.account_id \
@@ -101,7 +99,6 @@ type AccountTuple = (
     String,
     Option<String>,
     Option<String>,
-    Option<String>,
     i64,
     Option<i64>,
     bool,
@@ -117,7 +114,6 @@ fn account_of(row: AccountTuple) -> PlayerAccountRow {
         display_name,
         username,
         discord_username,
-        email,
         created_ms,
         last_login_ms,
         banned,
@@ -131,7 +127,6 @@ fn account_of(row: AccountTuple) -> PlayerAccountRow {
         display_name,
         username,
         discord_username,
-        email,
         created_ms,
         last_login_ms,
         banned,
@@ -187,8 +182,9 @@ pub fn like_pattern(text: &str) -> String {
     pattern
 }
 
-/// Accounts whose display name, login name, Discord name or email holds `text` (any case), or
-/// whose id is `text`; at most `limit`, newest first.
+/// Accounts whose display name, login name or Discord name holds `text` (any case), or whose id
+/// is `text`; at most `limit`, newest first. The Discord email is sealed (global migration 0013),
+/// so it is neither shown nor searched.
 ///
 /// # Errors
 ///
@@ -201,7 +197,7 @@ pub async fn panel_find_accounts(
     let id = Uuid::parse_str(text.trim()).ok();
     let rows: Vec<AccountTuple> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{} WHERE a.display_name ILIKE $1 OR p.username ILIKE $1 OR d.discord_username ILIKE $1 \
-         OR d.email ILIKE $1 OR a.account_id = $2 ORDER BY a.created_at DESC LIMIT $3",
+         OR a.account_id = $2 ORDER BY a.created_at DESC LIMIT $3",
         account_select()
     )))
     .bind(like_pattern(text.trim()))

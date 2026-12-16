@@ -4,8 +4,8 @@
 //! the panel audit log and to the game's `admin_audit` (command `panel_<action>`, the panel user
 //! in its detail).
 //!
-//! - `GET /api/players?q=TEXT`: characters whose name, account name, login name, Discord name or
-//!   email holds `TEXT` (or whose id is it); without `q`, everyone online.
+//! - `GET /api/players?q=TEXT`: characters whose name, account name, login name or Discord name
+//!   holds `TEXT` (or whose id is it); without `q`, everyone online.
 //! - `GET /api/players/{character}`: the character, its account and the account's characters.
 //! - `GET /api/places`: the teleport places (towns, shrines, outposts, ...).
 //! - `POST /api/players/{character}/kick` `{reason}`
@@ -102,7 +102,8 @@ fn players_of(state: &AppState) -> Result<Players, Answer> {
 }
 
 fn db_failed(error: &DbError) -> Answer {
-    tracing::warn!(%error, "players query failed");
+    // The debug form keeps the database's own message (a missing column after a migration).
+    tracing::warn!(?error, "players query failed");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         "database error".to_owned(),
