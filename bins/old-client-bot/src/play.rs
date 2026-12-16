@@ -175,12 +175,12 @@ const GM_QUEST: &str = "!quest";
 /// with it is sent as it is.
 const GM_LINE_START: char = '!';
 /// The byte of the client's leave of the tutorial (0 in the capture).
-const LEAVE_FLAG: u8 = 0;
+pub(crate) const LEAVE_FLAG: u8 = 0;
 /// Time a new character takes from the tutorial's leave into the open world (the leave, the
 /// level load and the own card there).
-const LEVEL_CHANGE_WAIT: Duration = Duration::from_secs(25);
+pub(crate) const LEVEL_CHANGE_WAIT: Duration = Duration::from_secs(25);
 /// Time from the own entity's first state to the first line: the client is in the world by then.
-const FIRST_LINE_DELAY: Duration = Duration::from_secs(2);
+pub(crate) const FIRST_LINE_DELAY: Duration = Duration::from_secs(2);
 /// Longest wait for the first line of an answer to a game master line.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 /// Time after the first line of an answer in which its other lines come.
