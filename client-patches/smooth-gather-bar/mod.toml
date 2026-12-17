@@ -1,0 +1,11 @@
+# The smooth gather bar mod (README.md here; docs/client-patch.md, "Client mods").
+id = "smooth-gather-bar"
+title = "Smooth gather bar"
+version = "1.1.0"
+description = "Every gather fills its progress ring smoothly from the gather's time, tool gathers too, and shows its speed beside it."
+server_feature = "the gather efficiency the sim sends, territory gathering bonus included, and its [Gather] speed line (bins/sim/src/world/gathering.rs)"
+# Reads the sim's speed lines with Channel.Watch from client-patches/shared/hidden-channel.lua.
+shared = ["hidden-channel"]
+
+# The part holds no game code (both edits replace whole shipped functions), so it is committed.
+patch = "patch.toml"

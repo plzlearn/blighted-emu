@@ -1,0 +1,57 @@
+# Smooth gather bar: client-patches/smooth-gather-bar (README.md there).
+# Holds no game code: both edits replace a whole shipped function with our own body.
+client_build = "25810808"
+
+[[new_file]]
+path = "lyshineui/projectnp/gatherspeed.luac"
+source = "gatherspeed.lua"
+
+# UnifiedInteractCard:UpdateCircleProgress(percent) (main/30). The shipped body stores the
+# percent, then sets the ring's fill only when the gathering type is not in
+# gatheringImpactTypes (the two impact types step the ring per tool hit instead). This one
+# always sets the fill, then has our module show the gather's speed.
+[[file]]
+pak = "DataStrm-part3.pak"
+entry = "lyshineui/hud/unifiedinteractcard/unifiedinteractcard.luac"
+[[file.edit]]
+kind = "lua_function"
+function = "main/30"
+max_stack = 8
+code = """
+-- self.remainingGatherPercent = percent
+SETTABLE 0 'remainingGatherPercent' 1
+-- UiImageBus.Event.SetFillAmount(self.Properties.CircleProgress, percent)
+GETGLOBAL 2 'UiImageBus'
+GETTABLE 2 2 'Event'
+GETTABLE 2 2 'SetFillAmount'
+GETTABLE 3 0 'Properties'
+GETTABLE 3 3 'CircleProgress'
+MOVE 4 1
+CALL 2 3 1
+-- local ok, m = pcall(RequireScript, 'LyShineUI.ProjectNP.GatherSpeed')
+GETGLOBAL 2 'pcall'
+GETGLOBAL 3 'RequireScript'
+LOADK 4 'LyShineUI.ProjectNP.GatherSpeed'
+CALL 2 3 3
+-- if ok and m then pcall(m.Update, self, percent) end
+TEST 2 0
+JMP 7
+TEST 3 0
+JMP 5
+GETGLOBAL 4 'pcall'
+GETTABLE 5 3 'Update'
+MOVE 6 0
+MOVE 7 1
+CALL 4 4 1
+RETURN 0 1
+"""
+
+# UnifiedInteractCard:OnMomentOfImpact (main/28). The shipped body steps the ring of an impact
+# gathering type at each tool hit and does nothing for the other types. This one does nothing.
+[[file.edit]]
+kind = "lua_function"
+function = "main/28"
+max_stack = 2
+code = """
+RETURN 0 1
+"""

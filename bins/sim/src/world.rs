@@ -8801,11 +8801,21 @@ mod tests {
                     && out.channel == MESSAGE_CHANNEL
             })
             .flat_map(|out| &out.envelopes)
-            .map(|bytes| {
+            .filter_map(|bytes| {
                 let envelope = Envelope::decode(bytes).expect("envelope");
-                ServerMessage::from_envelope(&envelope)
-                    .expect("known")
-                    .expect("decodes")
+                // A chat push (the hidden lines of our client mods: a gather's speed) is no game
+                // message.
+                let chat = envelope.type_index().is_some_and(|index| {
+                    matches!(
+                        nw_messages::social::SocialPush::decode(index, &envelope.body),
+                        Some(Ok((_, nw_messages::social::SocialPush::Chat(_))))
+                    )
+                });
+                (!chat).then(|| {
+                    ServerMessage::from_envelope(&envelope)
+                        .expect("known")
+                        .expect("decodes")
+                })
             })
             .collect()
     }

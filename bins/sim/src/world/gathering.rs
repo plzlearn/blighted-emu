@@ -542,6 +542,14 @@ impl GatherLock {
     }
 }
 
+/// The hidden line that tells the smooth gather bar mod (client-patches/smooth-gather-bar) the
+/// speed of a gather that starts: its efficiency, which the client's bar runs on, with the
+/// territory gathering bonus in it. The group alert channel carries it, which the chat window
+/// never shows.
+fn gather_speed_line(efficiency: f32) -> String {
+    format!("[Gather] {efficiency:.2}")
+}
+
 /// The work `elapsed_ms` of gather at `efficiency` did: that of its whole [`PROGRESS_STEP_MS`]
 /// steps, ms of `BaseGatherTime`.
 #[allow(
@@ -825,8 +833,10 @@ impl SimWorld {
                 hand_work_ms(work_ms, territory_speed).div_ceil(GATHER_TICK_MS) * GATHER_TICK_MS
                     + GATHER_TICK_MS,
                 // A hand gather sped up by the territory bonus sends its speed, as a tool
-                // gather's efficiency holds it. Unverified: the client's progress bar does not
-                // follow the sent efficiency of a tool gather either (2026-12-14).
+                // gather's efficiency holds it: the client's progress bar runs on the sent
+                // efficiency (live 2026-12-16, a test that scaled it ran the bar that much
+                // faster). The two impact gathering types step their bar per tool hit instead,
+                // which client-patches/smooth-gather-bar turns off.
                 HAND_EFFICIENCY * territory_speed.max(1.0),
             ),
         };
@@ -837,6 +847,7 @@ impl SimWorld {
         };
         let accept = gather_answer(number, request, GATHER_ACCEPTED, NO_NAME);
         send_now(&mut self.combat_messages, &player.connection, &[accept]);
+        let connection = player.connection.clone();
         // The name tag goes with the next bundle (retail: 20 to 74 ms after the accept).
         if hides_name_tag(&gatherable) {
             player.name_tag_gather = Some(request.interaction);
@@ -888,6 +899,9 @@ impl SimWorld {
             self.gate_switch_started(object);
             self.encounter_objects.gather_started(object);
         }
+        // The smooth gather bar mod shows the speed below the gather ring
+        // (client-patches/smooth-gather-bar).
+        self.answer_hidden(&connection, gather_speed_line(efficiency));
     }
 
     /// Player `number` gathers water at `now_ms` (interaction kind 15; craft2 report, retail
@@ -2804,6 +2818,13 @@ pub(crate) mod tests {
         assert_eq!(hand_work_ms(3_000, 1.0), 3_000);
         assert_eq!(hand_work_ms(3_000, 1.05), 2_857);
         assert_eq!(hand_work_ms(3_000, 0.5), 3_000, "never slower");
+    }
+
+    #[test]
+    fn a_gather_tells_the_smooth_bar_mod_its_speed() {
+        assert_eq!(gather_speed_line(1.0), "[Gather] 1.00");
+        assert_eq!(gather_speed_line(2.0 * 1.375), "[Gather] 2.75");
+        assert_eq!(gather_speed_line(1.2362), "[Gather] 1.24");
     }
 
     /// The retail threshold effects of Strength 25 and 250 and Constitution 50 (build 25810808)
