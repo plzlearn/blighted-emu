@@ -16,6 +16,11 @@
 # blighted-admin does not (its bot batches read the env file themselves). Logs go to LOG_DIR.
 # LIVE_STACK_ROOT overrides the repository folder (used by the tests).
 # LIVE_STACK_EDGE_PING_PORT sets the edge's region ping port (default 8080, plus the instance shift).
+# LIVE_STACK_EDGE_PING_ADDRESS sets the address the region ping listens on (default 127.0.0.1;
+# 0.0.0.0 on a server that players reach, with the port open in the firewall).
+# LIVE_STACK_LOGIN_FAIL_LIMIT sets the edge's login attempt limit per address and user name
+# (default 50000, for bot load tests from this computer; 10 on a server that players reach, the
+# limit of config/edge.toml). Bot swarms that log in many bots at once need the high default.
 # LIVE_STACK_ADMIN_PORT sets the admin site's port (default 9180, plus the instance shift).
 # One loop runs the servers (edge, director, social, sim-1 to sim-N, gateway) and reads the
 # control FIFO (LOG_DIR/control), one command per line:
@@ -83,7 +88,8 @@ readonly EDGE_METRICS_LISTEN="127.0.0.1:$((9100 + SHIFT))"
 # moves it when another program holds 8080 (2026-11-23: a Steam helper listens on 127.0.0.1:8080).
 readonly DEFAULT_EDGE_PING_PORT=8080
 readonly EDGE_PING_PORT=$((${LIVE_STACK_EDGE_PING_PORT:-$DEFAULT_EDGE_PING_PORT} + SHIFT))
-readonly EDGE_PING_LISTEN="127.0.0.1:$EDGE_PING_PORT"
+# LIVE_STACK_EDGE_PING_ADDRESS=0.0.0.0 lets players reach the region ping (a public server).
+readonly EDGE_PING_LISTEN="${LIVE_STACK_EDGE_PING_ADDRESS:-127.0.0.1}:$EDGE_PING_PORT"
 readonly GATEWAY_PORT=$((33435 + SHIFT))
 # LIVE_STACK_ADMIN_PORT moves the admin site when another program holds 9180 (2026-12-07: a
 # Logitech G HUB updater listens on 127.0.0.1:9180; WSL with mirrored networking shares it).
@@ -112,7 +118,7 @@ readonly DEFAULT_SIM_TICK_THREADS=4
 # Bots do not spread evenly over the sims' cells: each sim takes twice its usual 2,000.
 readonly SIM_MAX_PLAYERS=4000
 # Bots log in fast and all from this PC: room for 10,000 of them (the M5 load test settings).
-readonly LOGIN_FAIL_LIMIT=50000
+readonly LOGIN_FAIL_LIMIT="${LIVE_STACK_LOGIN_FAIL_LIMIT:-50000}"
 readonly GATEWAY_WORKERS=12
 readonly GATEWAY_MAX_CONNECTIONS=12000
 readonly HANDSHAKES_PER_IP_PER_SECOND=1000
