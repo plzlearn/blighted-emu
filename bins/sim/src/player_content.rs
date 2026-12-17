@@ -134,6 +134,8 @@ pub struct QuestDef {
     pub wire_objective: String,
     /// A mission's CRC-32 of its lowercase `MissionID` (the record's `m_missionId`).
     pub mission: Option<u32>,
+    /// A town project mission ([`MissionRow::project`]): the record's `m_isCommunityGoal`.
+    pub community_goal: bool,
     /// `ProgressionReward`: the rank and points of a categorical progression its end gives.
     pub progression_reward: Option<ProgressionReward>,
     /// `ObjectiveReward`: the objective its end starts.
@@ -271,6 +273,13 @@ pub struct MissionRow {
     pub goal_type: String,
     /// `IsPvpMission`.
     pub pvp: bool,
+    /// `TerritoryProjectId`: the town project a town board mission counts toward; `None` for
+    /// a faction mission. The client's town board lists only the running missions whose record
+    /// is a community goal (`lyshineui__common_territorydatahandler`
+    /// `GetObjectivesForTerritory`: `isCommunityGoal`, and a `destinationOverride` whose
+    /// settlement is the board's territory) and offers their turn-in; a mission without the
+    /// flag is a faction mission to the client, turned in at its faction representative.
+    pub project: Option<String>,
     /// `MinLevel` and `MaxLevel`: the player levels a board offers it to; `None` for no limit.
     pub levels: (Option<u32>, Option<u32>),
 }
@@ -390,6 +399,7 @@ fn mission_rows(tables: &Tables) -> Vec<MissionRow> {
             timer: row.task_timer_override,
             goal_type: row.mission_goal_type.to_lowercase(),
             pvp: row.is_pvp_mission.unwrap_or_default(),
+            project: cell(row.territory_project_id.as_ref()),
             levels: (
                 row.min_level.and_then(|level| u32::try_from(level).ok()),
                 row.max_level.and_then(|level| u32::try_from(level).ok()),
@@ -584,6 +594,7 @@ impl QuestBook {
                     .clone()
                     .or_else(|| template.success_event.clone()),
                 mission: Some(lowercase_crc32(&lower)),
+                community_goal: mission.project.is_some(),
                 required_faction: mission
                     .required_faction
                     .clone()
@@ -625,6 +636,7 @@ impl QuestBook {
             limit_group: ObjectiveLimitGroup::of_type(&row.kind),
             wire_objective: row.id.clone(),
             mission: None,
+            community_goal: false,
             progression_reward: row
                 .progression_reward
                 .as_deref()

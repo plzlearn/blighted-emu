@@ -128,6 +128,25 @@ impl SimWorld {
             .map(|(_, id)| *id)
     }
 
+    /// Saved take `take` with the zone capital plot as its board. The sim of 2026-12-16 16:22 to
+    /// the next fix saved the town board's own id instead, which no client outpost or claim
+    /// has, so the client's town board never lists the mission: such a take gets the plot
+    /// nearest to that board. Any other take is kept.
+    pub(super) fn repaired_take(&self, take: MissionTake) -> MissionTake {
+        let board = self
+            .content
+            .town_boards
+            .iter()
+            .find(|board| nw_messages::entity_ids::gde_ref_of(board.id) == take.board);
+        match board.and_then(|board| self.zone_plot_near(board.position)) {
+            Some(plot) => MissionTake {
+                board: plot,
+                ..take
+            },
+            None => take,
+        }
+    }
+
     /// A board call of the player of `connection` at `now_ms`.
     pub fn board_call(
         &mut self,

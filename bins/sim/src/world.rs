@@ -1758,6 +1758,7 @@ fn record_of(def: &QuestDef, take: Option<MissionTake>) -> JournalRecord {
     JournalRecord {
         mission: def.mission.unwrap_or_default(),
         take,
+        community_goal: def.community_goal,
         main_story: def.limit_group
             == Some(nw_content::objective_limits::ObjectiveLimitGroup::MainStory),
         ..JournalRecord::of(&def.wire_objective)
@@ -4233,11 +4234,12 @@ impl SimWorld {
         // journal. One that waits for its turn-in goes on waiting.
         let finished = quest.finished() && def.turn_in.is_none();
         let id = def.id.clone();
-        let record = record_of(&def, run.mission);
+        let take = run.mission.map(|take| self.repaired_take(take));
+        let record = record_of(&def, take);
         self.quests.entry(number).or_default().push(ActiveQuest {
             def,
             run: quest,
-            take: run.mission,
+            take,
         });
         self.quest_effects(number, effects, now_ms);
         if finished {
@@ -4353,7 +4355,8 @@ impl SimWorld {
             self.give_progression_reward(number, &quest.def.id, reward);
         }
         if quest.def.mission.is_some() {
-            self.gain_project_points(number, &quest.def.id);
+            let taken_in = quest.take.map(|take| take.territory);
+            self.gain_project_points(number, &quest.def.id, taken_in);
         }
         let items: Vec<(String, u32)> = quest.def.reward.into_iter().chain(reward.item).collect();
         self.give_loot(number, items, ItemReason::Quest, self.last_now_ms);
@@ -16055,9 +16058,16 @@ mod tests {
     /// The mission row's `AvailableTerritoryID` (territory 16).
     const ROW_TERRITORY: u16 = 16;
     const MISSION_FLINT: u32 = 3;
+    /// The town project [`MISSION`] counts toward.
+    const MISSION_PROJECT: &str = "BlacksmithProjectId_1";
+    /// The points [`MISSION`] adds to its project (`CommunityGoalAmount`).
+    const MISSION_POINTS: u32 = 40;
     /// The retail town board's raw id (board capture 2026-06-13).
     const BOARD: [u8; nw_messages::wire::RAW_ID_LEN] =
         [75, 101, 126, 26, 104, 224, 108, 159, 0, 0, 0, 0, 0, 0, 0, 0];
+    /// A zone capital plot's raw id: the provider the board's objective interactor names.
+    const ZONE_PLOT: [u8; nw_messages::wire::RAW_ID_LEN] =
+        [1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0];
 
     /// A world with the test kits, two one-timer quests (one repeatable, both giving flint) and
     /// one player wearing its kit.
@@ -16146,6 +16156,7 @@ mod tests {
             territory: ROW_TERRITORY,
             items: Some(gear::tests::FLINT.to_owned()),
             items_count: Some(i64::from(MISSION_FLINT)),
+            project: Some(MISSION_PROJECT.to_owned()),
             ..crate::player_content::MissionRow::default()
         }]);
         let mut combat = test_combat();
@@ -16233,6 +16244,23 @@ mod tests {
                 .iter()
                 .any(|quest| quest.def.id == HUNT),
             "the mission runs"
+        );
+        let hunt_crc = nw_formats::objectstream::lowercase_crc32(HUNT);
+        let record = world
+            .world
+            .get::<Player>(entity)
+            .and_then(|player| player.quest.as_ref().map(QuestTracker::first_state))
+            .and_then(|state| state.active)
+            .and_then(|active| {
+                active
+                    .elements
+                    .into_iter()
+                    .find(|record| record.mission == hunt_crc)
+            })
+            .expect("the mission's record");
+        assert!(
+            !record.community_goal,
+            "a faction mission is no community goal: its representative takes it in"
         );
         let player = world.world.get::<Player>(entity).expect("player");
         let change = player
@@ -17283,6 +17311,10 @@ mod tests {
         use nw_messages::{FacetHeader, ObjectiveInteractorClientMsg};
         let who = connection(1);
         let entity = world.player_by_number(1).expect("player");
+        // A zone capital plot near the board: the provider, which is not the destination.
+        Arc::make_mut(&mut world.content)
+            .zone_plots
+            .push(([0.0, 0.0, 0.0], ZONE_PLOT));
         world
             .world
             .get_mut::<Player>(entity)
@@ -17316,6 +17348,22 @@ mod tests {
         use nw_messages::{FacetHeader, ObjectiveInteractorClientMsg};
         let mut world = quest_world();
         let who = connection(1);
+        // The mission's project: a settlement upgrade (the blacksmith, upgrade 0).
+        Arc::make_mut(&mut world.content).territory_projects =
+            nw_content::territory_projects::TerritoryProjects::build(
+                [nw_content::territory_projects::TerritoryProject {
+                    id: MISSION_PROJECT.to_owned(),
+                    crc: nw_formats::objectstream::lowercase_crc32(MISSION_PROJECT),
+                    kind: nw_content::territory_projects::SETTLEMENT,
+                    upgrade: Some(0),
+                    level: 1,
+                    cost: 0,
+                    needed: 900,
+                    run_ms: 1,
+                    buff: None,
+                }],
+                [(MISSION, MISSION_PROJECT, MISSION_POINTS)],
+            );
         let record = take_town_mission(&mut world, MISSION_TERRITORY);
         let running: Vec<&str> = world
             .quests_of_player(1)
@@ -17329,7 +17377,14 @@ mod tests {
             nw_formats::objectstream::lowercase_crc32(MISSION_TEMPLATE)
         );
         assert_eq!(record.mission, MISSION_CRC);
-        assert_eq!(record.destination, BOARD);
+        assert_eq!(
+            record.destination, ZONE_PLOT,
+            "the destination is the zone plot (the client matches it to an outpost or claim)"
+        );
+        assert!(
+            record.community_goal,
+            "a town project mission is a community goal: its town board lists it"
+        );
         assert_eq!(record.origin_territory, MISSION_TERRITORY);
         assert!(record.accept_time > 0);
         world.give_loot(
@@ -17356,6 +17411,55 @@ mod tests {
         world.board_call(&who, turn_in, NOW);
         assert!(world.quests_of_player(1).is_empty(), "the turn-in ends it");
         assert_eq!(flint_of(&mut world), 0, "its items go back");
+        let points: Vec<(u16, u8, Option<u8>, u32)> = world
+            .territories
+            .pending_points()
+            .iter()
+            .map(|gain| (gain.territory, gain.kind, gain.upgrade, gain.points))
+            .collect();
+        assert_eq!(
+            points,
+            [(
+                MISSION_TERRITORY,
+                nw_content::territory_projects::SETTLEMENT,
+                Some(0),
+                MISSION_POINTS
+            )],
+            "its points go to the claim of the board it was taken at, not the row's territory"
+        );
+    }
+
+    #[test]
+    fn a_take_saved_with_the_town_board_s_id_loads_with_the_zone_plot() {
+        let mut world = quest_world();
+        let content = Arc::make_mut(&mut world.content);
+        content.zone_plots.push(([0.0, 0.0, 0.0], ZONE_PLOT));
+        let board_id = u64::from_le_bytes(BOARD[..8].try_into().expect("eight bytes"));
+        content.town_boards.push(nw_world::sign_boards::SignBoard {
+            id: board_id,
+            position: nw_sim_core::Position {
+                x: 1.0,
+                y: 1.0,
+                z: 0.0,
+            },
+        });
+        let saved = MissionTake {
+            board: BOARD,
+            accepted_ns: 1,
+            territory: MISSION_TERRITORY,
+        };
+        assert_eq!(
+            world.repaired_take(saved),
+            MissionTake {
+                board: ZONE_PLOT,
+                ..saved
+            }
+        );
+        let right = MissionTake {
+            board: ZONE_PLOT,
+            ..saved
+        };
+        assert_eq!(world.repaired_take(right), right, "a plot take is kept");
     }
 
     #[test]
