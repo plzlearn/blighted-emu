@@ -100,6 +100,10 @@ pub struct SpawnedSlice {
     pub variant: String,
     /// Its world position.
     pub position: Position,
+    /// Its turn about +z, radians (0 faces +y), from its spawner chain; a world file does not
+    /// keep it.
+    #[serde(skip)]
+    pub yaw_rad: f32,
 }
 
 /// The names of the fields read, as their name CRCs.
@@ -247,6 +251,8 @@ impl SliceSpawners {
                 slice: spawner.slice.clone(),
                 variant: spawner.variant.clone(),
                 position,
+                #[allow(clippy::cast_possible_truncation, reason = "an angle")]
+                yaw_rad: yaw.to_radians() as f32,
             });
             self.spawn(
                 &spawner.slice,

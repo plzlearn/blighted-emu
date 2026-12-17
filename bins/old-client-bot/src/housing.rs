@@ -296,6 +296,7 @@ mod tests {
             slice: String::new(),
             position: [0.0; 3],
             house_type: "HouseTypeTier1".to_owned(),
+            ..HousingPlot::default()
         };
         let id = plot_id(&plot);
         assert_eq!(id[..size_of::<u64>()], ID.to_le_bytes());

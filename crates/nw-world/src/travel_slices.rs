@@ -6,6 +6,10 @@
 //!   whose `HousingPlotComponent` names its house type (`m_houseTypeString`, a `HouseTypeData`
 //!   id). The 208 plots of `newworld_vitaeeterna` matched all 8 retail owned houses of the
 //!   captures (0.00 to 0.01 m from the replicated house position, the same house type CRC).
+//!   Its entity `In - EnterTransform` stands inside the house behind the door and
+//!   `Out - ExitTransform` outside the door (pak values of build 25810808: the house's
+//!   `In - InnerInteract` offers `HousingExit`, its `Out - OuterInteract` the enter and purchase
+//!   interactions).
 //! - A teleporter is a capital whose slice has an `InteractTeleportComponent`: the destination is
 //!   an entity of the same slice (`m_entityToTeleportTo`), placed by its `m_localTM` up its
 //!   `m_parentId` chain, then by the capital's transform. All 77 retail kind-82 interactions on
@@ -14,6 +18,7 @@
 use nw_formats::objectstream::{Element, lowercase_crc32};
 use serde::{Deserialize, Serialize};
 
+use crate::effect_areas::{MIN_CORNERS, POLYGON_PRISM_TYPE, PrismOutline, prism_outline};
 use crate::records::{Capital, Position};
 
 /// `Javelin::HousingPlotComponent`.
@@ -50,7 +55,65 @@ pub struct HousingPlot {
     pub position: Position,
     /// Its `HouseTypeData` id (`HouseTypeTier2`).
     pub house_type: String,
+    /// Where a player who enters the house stands: its `In - EnterTransform`.
+    pub enter: Option<PlotPoint>,
+    /// Where a player who leaves the house stands: its `Out - ExitTransform`.
+    pub exit: Option<PlotPoint>,
+    /// The house's walls: the polygon prisms of its `Prism` entities (some houses have one a
+    /// floor or a wing).
+    pub walls: Vec<PlotWalls>,
 }
+
+/// The walls of a house: an upright prism over a world outline.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlotWalls {
+    /// The outline's corners, world x and y, in order.
+    pub corners: Vec<[f32; 2]>,
+    /// The world z of its floor.
+    pub floor: f32,
+    /// Its height up from the floor.
+    pub height: f32,
+}
+
+impl PlotWalls {
+    /// Whether `at` (world) is within the walls.
+    #[must_use]
+    pub fn holds(&self, at: [f32; AXES]) -> bool {
+        let [x, y, z] = at;
+        if z < self.floor || z > self.floor + self.height {
+            return false;
+        }
+        let mut inside = false;
+        let mut previous = match self.corners.last() {
+            Some(last) => *last,
+            None => return false,
+        };
+        for &corner in &self.corners {
+            let ([ax, ay], [bx, by]) = (previous, corner);
+            if (ay > y) != (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax) {
+                inside = !inside;
+            }
+            previous = corner;
+        }
+        inside
+    }
+}
+
+/// A place of a house plot: a world position and the facing there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlotPoint {
+    /// The world position.
+    pub position: Position,
+    /// The facing, radians about +z (0 faces +y).
+    pub yaw_rad: f32,
+}
+
+/// The entity names of a plot slice's places inside and outside its house.
+const PLOT_ENTER: &[u8] = b"In - EnterTransform";
+const PLOT_EXIT: &[u8] = b"Out - ExitTransform";
+/// The start of the entity names of a plot slice's house walls (polygon prisms): `Prism`,
+/// `Prism1` and `Prism2`, `Prism 1st Floor` and `Prism 2nd Floor`.
+const PLOT_WALLS: &[u8] = b"Prism";
 
 /// A teleporter of the level.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -74,6 +137,7 @@ struct Names {
     id: u32,
     local: u32,
     parent: u32,
+    name: u32,
 }
 
 impl Names {
@@ -85,6 +149,7 @@ impl Names {
             id: lowercase_crc32("Id"),
             local: lowercase_crc32("m_localTM"),
             parent: lowercase_crc32("m_parentId"),
+            name: lowercase_crc32("Name"),
         }
     }
 }
@@ -114,6 +179,121 @@ pub fn plot_house_type(root: &Element) -> Option<String> {
         .find(|element| element.type_id == HOUSING_PLOT)?;
     let house_type = find(plot, names.house_type)?.as_string().ok()?;
     (!house_type.is_empty()).then(|| house_type.to_owned())
+}
+
+/// What a house plot's dynamic slice gives: its house type and its places inside and outside
+/// the house in the slice's frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlotSlice {
+    /// Its `HouseTypeData` id.
+    pub house_type: String,
+    /// The transform of its `In - EnterTransform` entity.
+    pub enter: Option<[f32; TRANSFORM_FLOATS]>,
+    /// The transform of its `Out - ExitTransform` entity.
+    pub exit: Option<[f32; TRANSFORM_FLOATS]>,
+    /// The transforms of its `Prism` entities and their polygon prisms: the house's walls.
+    pub walls: Vec<([f32; TRANSFORM_FLOATS], PrismOutline)>,
+}
+
+impl PlotSlice {
+    /// The plot of the dynamic slice whose root element is `root`; `None` for a slice without a
+    /// plot component.
+    pub fn of(root: &Element) -> Option<Self> {
+        let house_type = plot_house_type(root)?;
+        let all = descendants(root);
+        let entities = SliceEntities::of(&all);
+        // The entity's own `m_localTM`, not its parent chain: a plot slice stores it in the
+        // slice's frame already (pak values: `m_worldTM` equals `m_localTM` for every entity of
+        // `cityb_house_address_013`, whose `Gate` parent is turned a quarter; up the chain, the
+        // live 2026-12-16 recall home landed on the settlement storage beside the house).
+        let named = |name: &[u8]| {
+            entities
+                .all()
+                .find(|(_, entity)| {
+                    entity
+                        .child(entities.names.name)
+                        .is_some_and(|found| found.value == name)
+                })
+                .map(|(_, entity)| entity)
+        };
+        let placed = |name: &[u8]| {
+            named(name)
+                .and_then(|entity| local_transform(entity, &entities.names))
+                .map(|(transform, _)| transform)
+        };
+        // The `Prism` entities hold the house's walls in their own frame (pak values: a 35
+        // corner outline 9.85 m high in `cityb_house_address_013`, its entity turned a quarter;
+        // 20 of 215 plots split them, `Prism1` and `Prism2` or by floor in
+        // `citym_house_address_007b`).
+        let walls = entities
+            .all()
+            .filter(|(_, entity)| {
+                entity
+                    .child(entities.names.name)
+                    .is_some_and(|found| found.value.starts_with(PLOT_WALLS))
+            })
+            .filter_map(|(_, entity)| {
+                let (transform, _) = local_transform(entity, &entities.names)?;
+                let prism = descendants(entity)
+                    .into_iter()
+                    .find(|element| element.type_id == POLYGON_PRISM_TYPE)?;
+                let outline = prism_outline(prism).ok().flatten()?;
+                (outline.corners.len() >= MIN_CORNERS).then_some((transform, outline))
+            })
+            .collect();
+        Some(Self {
+            house_type,
+            enter: placed(PLOT_ENTER),
+            exit: placed(PLOT_EXIT),
+            walls,
+        })
+    }
+
+    /// The plot this slice makes, spawned at `position` turned `yaw_rad` about +z, with GDE id
+    /// `id` and pak path `slice`.
+    pub fn at(&self, id: u64, slice: &str, position: Position, yaw_rad: f32) -> HousingPlot {
+        let (sin, cos) = (yaw_rad / 2.0).sin_cos();
+        let rotation = [0.0, 0.0, sin, cos];
+        let place = |transform: &[f32; TRANSFORM_FLOATS]| {
+            let at = |first: usize| [transform[first], transform[first + 1], transform[first + 2]];
+            let moved = rotate(rotation, at(TRANSLATION_AT));
+            let forward = rotate(rotation, at(FORWARD_AT));
+            PlotPoint {
+                position: std::array::from_fn(|axis| position[axis] + moved[axis]),
+                yaw_rad: (-forward[0]).atan2(forward[1]),
+            }
+        };
+        HousingPlot {
+            id,
+            slice: slice.to_owned(),
+            position,
+            house_type: self.house_type.clone(),
+            enter: self.enter.as_ref().map(place),
+            exit: self.exit.as_ref().map(place),
+            walls: self
+                .walls
+                .iter()
+                .map(|(transform, outline)| {
+                    let world = |point: [f32; AXES]| {
+                        let moved = rotate(rotation, apply(transform, point));
+                        std::array::from_fn::<f32, AXES, _>(|axis| position[axis] + moved[axis])
+                    };
+                    PlotWalls {
+                        corners: outline
+                            .corners
+                            .iter()
+                            .map(|[x, y]| {
+                                let [wx, wy, _] = world([*x, *y, 0.0]);
+                                [wx, wy]
+                            })
+                            .collect(),
+                        floor: world([0.0; AXES])[2],
+                        height: outline.height,
+                    }
+                })
+                .collect(),
+        }
+    }
 }
 
 /// A 3x4 transform: three basis columns, then the translation.
@@ -364,6 +544,102 @@ mod tests {
             plot_house_type(&Element::with_children(0, Vec::new())),
             None
         );
+    }
+
+    #[test]
+    fn a_plot_places_its_doors_in_the_slice_frame_not_up_the_parent_chain() {
+        const GATE: u64 = 1;
+        const ENTER: u64 = 2;
+        const EXIT: u64 = 3;
+        let with_name = |mut entity: Element, name: &[u8]| {
+            entity.children.push(named("Name", name.to_vec()));
+            entity
+        };
+        // A parent turned a quarter and moved, as `cityb_house_address_013`'s `Gate`: its
+        // children's transforms are in the slice's frame already.
+        let gate = [
+            0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, -10.0, 0.5, 0.4,
+        ];
+        // The windsward tier 1 plot's places (pak values, rounded).
+        let root = Element::with_children(
+            0,
+            vec![
+                typed(
+                    HOUSING_PLOT,
+                    vec![named("m_houseTypeString", b"HouseTypeTier1".to_vec())],
+                ),
+                with_name(entity(GATE, gate, None), b"Gate (Entrance/Exit)"),
+                with_name(
+                    entity(ENTER, moved([-6.79, 0.66, 1.18]), Some(GATE)),
+                    PLOT_ENTER,
+                ),
+                with_name(
+                    entity(EXIT, moved([-9.37, 0.64, 0.10]), Some(GATE)),
+                    PLOT_EXIT,
+                ),
+            ],
+        );
+        let slice = PlotSlice::of(&root).expect("a plot");
+        assert_eq!(slice.house_type, "HouseTypeTier1");
+        // A quarter turn: +x goes to +y.
+        let plot = slice.at(7, "p", [100.0, 200.0, 30.0], std::f32::consts::FRAC_PI_2);
+        let enter = plot.enter.expect("an enter place");
+        let exit = plot.exit.expect("an exit place");
+        for (found, wanted) in enter
+            .position
+            .iter()
+            .zip([100.0 - 0.66, 200.0 - 6.79, 31.18])
+        {
+            assert!((found - wanted).abs() < EPSILON, "{found} {wanted}");
+        }
+        for (found, wanted) in exit
+            .position
+            .iter()
+            .zip([100.0 - 0.64, 200.0 - 9.37, 30.10])
+        {
+            assert!((found - wanted).abs() < EPSILON, "{found} {wanted}");
+        }
+        // The identity facing (+y) turned a quarter faces -x.
+        assert!((enter.yaw_rad - std::f32::consts::FRAC_PI_2).abs() < EPSILON);
+        assert_eq!((plot.id, plot.slice.as_str()), (7, "p"));
+        let bare = Element::with_children(
+            0,
+            vec![typed(
+                HOUSING_PLOT,
+                vec![named("m_houseTypeString", b"HouseTypeTier1".to_vec())],
+            )],
+        );
+        let bare = PlotSlice::of(&bare).expect("a plot");
+        assert_eq!((bare.enter, bare.exit), (None, None));
+    }
+
+    #[test]
+    fn a_plot_places_its_walls_and_holds_what_is_within_them() {
+        let square = PrismOutline {
+            corners: vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]],
+            height: 3.0,
+        };
+        let slice = PlotSlice {
+            house_type: "HouseTypeTier1".to_owned(),
+            enter: None,
+            exit: None,
+            walls: vec![(moved([1.0, 0.0, 2.0]), square)],
+        };
+        let position: Position = [100.0, 200.0, 30.0];
+        let walls = slice.at(7, "p", position, 0.0).walls.remove(0);
+        assert_eq!(walls.corners[1], [103.0, 200.0]);
+        assert!((walls.floor - 32.0).abs() < EPSILON);
+        assert!(walls.holds([102.0, 201.0, 33.0]));
+        assert!(!walls.holds([104.0, 201.0, 33.0]), "beside");
+        assert!(!walls.holds([102.0, 201.0, 36.0]), "above");
+        assert!(!walls.holds([102.0, 201.0, 31.0]), "below");
+        // Turned a quarter: x 98 to 100, y 201 to 203.
+        let turned = slice
+            .at(7, "p", position, std::f32::consts::FRAC_PI_2)
+            .walls
+            .remove(0);
+        assert!(turned.holds([99.0, 202.0, 33.0]));
+        assert!(!turned.holds([102.0, 201.0, 33.0]));
     }
 
     #[test]
