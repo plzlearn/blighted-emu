@@ -23,7 +23,8 @@ pub static PANEL_MIGRATOR: Migrator = sqlx::migrate!("./migrations/panel");
 const USERNAME_KEY: &str = "panel_user_username_key";
 /// The columns of a [`PanelUserRow`], in its order.
 const USER_COLUMNS: &str = "panel_user.id, panel_user.username, panel_user.role, panel_user.disabled, \
-     panel_user.created_by, panel_user.created_ms, panel_user.last_login_ms";
+     panel_user.created_by, panel_user.created_ms, panel_user.last_login_ms, \
+     (panel_user.totp_secret IS NOT NULL)";
 
 /// A pool for the panel: its connections search `np_panel`, then `public`. Makes the schema when
 /// it is not there and applies the panel migrations.
@@ -78,9 +79,20 @@ pub struct PanelUserRow {
     pub created_ms: i64,
     /// The last good login.
     pub last_login_ms: Option<i64>,
+    /// Whether the user has set up an authenticator app.
+    pub totp_enabled: bool,
 }
 
-type UserRecord = (Uuid, String, String, bool, Option<Uuid>, i64, Option<i64>);
+type UserRecord = (
+    Uuid,
+    String,
+    String,
+    bool,
+    Option<Uuid>,
+    i64,
+    Option<i64>,
+    bool,
+);
 /// A [`UserRecord`] with the password hash.
 type LoginRecord = (
     Uuid,
@@ -90,12 +102,14 @@ type LoginRecord = (
     Option<Uuid>,
     i64,
     Option<i64>,
+    bool,
     String,
 );
 
 impl PanelUserRow {
     fn of(record: UserRecord) -> Self {
-        let (id, username, role, disabled, created_by, created_ms, last_login_ms) = record;
+        let (id, username, role, disabled, created_by, created_ms, last_login_ms, totp_enabled) =
+            record;
         Self {
             id,
             username,
@@ -104,6 +118,7 @@ impl PanelUserRow {
             created_by,
             created_ms,
             last_login_ms,
+            totp_enabled,
         }
     }
 }
@@ -184,14 +199,14 @@ pub async fn panel_login(
     .bind(username)
     .fetch_optional(pool)
     .await?;
-    Ok(
-        row.map(|(id, name, role, disabled, by, created, last, hash)| {
+    Ok(row.map(
+        |(id, name, role, disabled, by, created, last, totp, hash)| {
             (
-                PanelUserRow::of((id, name, role, disabled, by, created, last)),
+                PanelUserRow::of((id, name, role, disabled, by, created, last, totp)),
                 hash,
             )
-        }),
-    )
+        },
+    ))
 }
 
 /// The panel user `id`.
@@ -242,6 +257,63 @@ pub async fn set_panel_login_time(pool: &PgPool, id: Uuid, now_ms: i64) -> Resul
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// The authenticator secret of the panel user `id`, if it has one.
+pub async fn panel_totp_secret(pool: &PgPool, id: Uuid) -> Result<Option<Vec<u8>>, DbError> {
+    let row: Option<(Option<Vec<u8>>,)> =
+        sqlx::query_as("SELECT totp_secret FROM panel_user WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.and_then(|(secret,)| secret))
+}
+
+/// Notes that a code of `step` was accepted for `id`; `false` when a code of that step or a
+/// later one was accepted already (a replayed code).
+pub async fn claim_panel_totp_step(pool: &PgPool, id: Uuid, step: i64) -> Result<bool, DbError> {
+    let done = sqlx::query(
+        "UPDATE panel_user SET totp_last_step = $2 WHERE id = $1 \
+         AND totp_secret IS NOT NULL AND (totp_last_step IS NULL OR totp_last_step < $2)",
+    )
+    .bind(id)
+    .bind(step)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Sets up the authenticator `secret` of `id`, whose code of `step` was just accepted; `false`
+/// when the user has one already (or is gone).
+pub async fn enable_panel_totp(
+    pool: &PgPool,
+    id: Uuid,
+    secret: &[u8],
+    step: i64,
+) -> Result<bool, DbError> {
+    let done = sqlx::query(
+        "UPDATE panel_user SET totp_secret = $2, totp_last_step = $3 \
+         WHERE id = $1 AND totp_secret IS NULL",
+    )
+    .bind(id)
+    .bind(secret)
+    .bind(step)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Removes the authenticator of `id` and forgets its last login, so the user sets up a new one
+/// at the next login, like a new user; `false` when there is no such user.
+pub async fn reset_panel_totp(pool: &PgPool, id: Uuid) -> Result<bool, DbError> {
+    let done = sqlx::query(
+        "UPDATE panel_user SET totp_secret = NULL, totp_last_step = NULL, last_login_ms = NULL \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Opens a session of `user` whose token hashes to `token_hash`.
@@ -585,6 +657,67 @@ mod infra_tests {
                     .expect("read")
                     .is_none()
             );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn an_authenticator_is_set_up_once_and_each_step_counts_once() {
+        with_test_schema(async |pool| {
+            PANEL_MIGRATOR.run(pool).await.expect("migrate");
+            let user = insert_panel_user(pool, &new_user("jake"))
+                .await
+                .expect("insert");
+            assert!(!user.totp_enabled);
+            assert_eq!(panel_totp_secret(pool, user.id).await.expect("read"), None);
+            assert!(
+                !claim_panel_totp_step(pool, user.id, 1)
+                    .await
+                    .expect("claim")
+            );
+            assert!(
+                enable_panel_totp(pool, user.id, b"secret", 10)
+                    .await
+                    .expect("on")
+            );
+            assert!(
+                !enable_panel_totp(pool, user.id, b"other", 11)
+                    .await
+                    .expect("again")
+            );
+            assert_eq!(
+                panel_totp_secret(pool, user.id).await.expect("read"),
+                Some(b"secret".to_vec())
+            );
+            assert!(
+                !claim_panel_totp_step(pool, user.id, 10)
+                    .await
+                    .expect("replay")
+            );
+            assert!(
+                claim_panel_totp_step(pool, user.id, 11)
+                    .await
+                    .expect("next")
+            );
+            assert!(
+                !claim_panel_totp_step(pool, user.id, 11)
+                    .await
+                    .expect("replay")
+            );
+            set_panel_login_time(pool, user.id, NOW)
+                .await
+                .expect("login");
+            let (found, _) = panel_login(pool, "jake")
+                .await
+                .expect("login")
+                .expect("user");
+            assert!(found.totp_enabled);
+            assert!(reset_panel_totp(pool, user.id).await.expect("reset"));
+            let row = panel_user(pool, user.id)
+                .await
+                .expect("read")
+                .expect("user");
+            assert_eq!((row.totp_enabled, row.last_login_ms), (false, None));
         })
         .await;
     }

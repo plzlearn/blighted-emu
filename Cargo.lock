@@ -2941,7 +2941,7 @@ dependencies = [
 
 [[package]]
 name = "launcher"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3383,10 +3383,13 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "blighted-admin",
+ "chrono",
  "clap",
+ "data-encoding",
  "futures-util",
  "getrandom 0.3.4",
  "hex",
+ "hmac",
  "http-body-util",
  "nw-bus",
  "nw-common",
@@ -3394,11 +3397,14 @@ dependencies = [
  "nw-db",
  "nw-design",
  "nw-login",
+ "nw-protocol",
  "nw-world",
+ "qrcode",
  "rep-gateway",
  "reqwest",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.11.1",
  "sim",
  "sqlx",

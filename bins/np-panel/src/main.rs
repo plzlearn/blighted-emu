@@ -36,6 +36,15 @@ enum Command {
         #[arg(long, value_parser = parse_role)]
         role: Role,
     },
+    /// Removes the authenticator of a panel user (a lost phone): it sets up a new one at the
+    /// next login. Ends the user's sessions.
+    ResetTotp {
+        /// Configuration file (it names the global database).
+        #[arg(long, default_value = DEFAULT_CONFIG)]
+        config: PathBuf,
+        /// The login name.
+        username: String,
+    },
 }
 
 fn parse_role(name: &str) -> Result<Role, String> {
@@ -69,5 +78,17 @@ fn main() -> ExitCode {
             }
             Err(error) => report(&error),
         },
+        Command::ResetTotp { config, username } => {
+            match np_panel::run::reset_totp(&config, &username) {
+                Ok(user) => {
+                    println!(
+                        "{}: authenticator removed; a new one is set up at the next login",
+                        user.username
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(error) => report(&error),
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ pub mod chat;
 pub mod config;
 pub mod console;
 pub mod items;
+pub mod news;
 pub mod perf;
 pub mod players;
 pub mod quests;

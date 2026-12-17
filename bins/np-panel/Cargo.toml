@@ -10,21 +10,27 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 blighted-admin = { path = "../blighted-admin" }
+chrono.workspace = true
 clap.workspace = true
+data-encoding.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true
+hmac.workspace = true
 nw-bus.workspace = true
 nw-common.workspace = true
 nw-content.workspace = true
 nw-db.workspace = true
 nw-design.workspace = true
 nw-login.workspace = true
+nw-protocol.workspace = true
 nw-world.workspace = true
+qrcode = { version = "0.14", default-features = false }
 rep-gateway.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
 sha2.workspace = true
 sim.workspace = true
 sqlx.workspace = true

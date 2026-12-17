@@ -37,7 +37,35 @@ Status: proposal, 2026-12-12. A new admin panel, separate from `bins/blighted-ad
   stored. 12 h idle expiry, logout deletes the row.
 - Request checks: every `/api` call needs a session; writes also need a same-origin `Origin`
   header and an `X-NP-Panel` header (CSRF), and the `Host` must be one the panel serves (DNS
-rebinding). Login failures lock a username (5 in 10 min lock it for 15 min).
+rebinding). Login failures lock a username at the address they came from (5 in 10 min lock it
+  for 15 min there), so a stranger cannot lock out an owner.
+- Two factors (`require_totp`, on by default): every login takes an authenticator-app code
+  (TOTP, RFC 6238: SHA-1, 6 digits, 30 s, one step of drift), and each code works once
+  (`panel_user.totp_last_step`). A wrong password and a wrong code get the same answer. A user
+  with no authenticator gets a setup at login instead of a session: a QR code, then one code
+  saves the secret (`panel_user.totp_secret`) and opens the session. Through the public address
+  (`hosts`) only a user that never logged in can do that, so a stolen password cannot add an
+  authenticator to an existing account; through the SSH tunnel anyone can. Owners reset a lost
+  authenticator on the Users page (it also forgets the last login, so the user sets up a new
+  one like a new user); on the server: `np-panel reset-totp <name>`.
+
+### The public address
+
+The panel listens on loopback only and serves plain HTTP. On the live server nginx serves it at
+`https://panel.jebs.world` (port 443, its own Let's Encrypt certificate):
+
+- `/etc/nginx/sites-available/projectnp-panel`: TLS 1.2/1.3, HSTS, a strict
+  Content-Security-Policy (scripts from the panel only; inline style attributes allowed), no
+  framing, no MIME sniffing, no referrer. Any other name on 443 has its TLS handshake refused.
+  Logins and setups are limited to 6 a minute per address (a burst of 5), everything else to
+  30 a second. nginx sends a fixed `Host: panel.jebs.world` and the client in `X-Real-IP`, which
+  the lockout and the audit log use.
+- fail2ban (`/etc/fail2ban/jail.d/projectnp-panel.conf`): 10 refused logins or setups in
+  10 minutes shut an address out for an hour.
+- `config/np-panel.toml` there: `hosts = ["panel.jebs.world"]`, `secure_cookie = true`.
+- The certificate renews with the login certificate (port 80 opens only while certbot runs);
+  the deploy hook `projectnp-panel-nginx.sh` reloads nginx, and `projectnp-edge.sh` copies only
+  the login certificate to edge-http.
 - Roles (a ladder): `owner` > `admin` > `moderator` > `viewer`.
   - viewer: read everything.
   - moderator: + kick, teleport, chat tools, temporary bans.

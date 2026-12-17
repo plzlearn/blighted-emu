@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod store;
+pub mod totp;
 
 use std::collections::HashMap;
 
@@ -90,6 +91,8 @@ pub struct PanelUser {
     pub created_ms: i64,
     /// The last good login, Unix ms.
     pub last_login_ms: Option<i64>,
+    /// Whether the user has set up an authenticator app.
+    pub totp_enabled: bool,
 }
 
 impl PanelUser {
@@ -103,6 +106,7 @@ impl PanelUser {
             created_by: row.created_by,
             created_ms: row.created_ms,
             last_login_ms: row.last_login_ms,
+            totp_enabled: row.totp_enabled,
         })
     }
 }

@@ -22,6 +22,10 @@ log_filter = "info"
 hosts = []
 # Mark the session cookie Secure. Only behind an HTTPS reverse proxy.
 secure_cookie = false
+# Every login takes an authenticator-app code too; a user sets one up at the first login. The
+# names in hosts count as the public address: through them a user that logged in before without
+# an authenticator cannot set one up (an owner resets it first). On unless set to false.
+# require_totp = true
 # The global database of config/edge.toml. Panel users, sessions and the panel audit log live
 # in its np_panel schema, which the panel makes and migrates at start.
 global_database = { url = "postgres://nw@127.0.0.1:5432/nw_global", max_connections = 4 }
@@ -163,3 +167,11 @@ max_batch = 60
 bin = "scripts/np-panel-gather-bot.sh"
 account_prefix = "npgath"
 character_prefix = "Npgath"
+
+# The Launcher news page: the posts the launcher shows and the game's message of the day. The
+# panel writes them into dir, the same folder as [launcher] news_dir of the edge config, which
+# edge-http serves to players at public_url (no trailing /). Point the edge config's
+# [website] site_url at public_url to use it. Leave the section out and the page is off.
+# [news]
+# dir = "local-data/news"
+# public_url = "https://login.example.org/news"

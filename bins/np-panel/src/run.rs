@@ -59,6 +59,9 @@ pub enum RunError {
     /// The runtime, the listener, the server or stdin failed.
     #[error("i/o: {0}")]
     Io(#[source] std::io::Error),
+    /// No panel user has that name.
+    #[error("no panel user is named {0}")]
+    NoSuchUser(String),
 }
 
 async fn open_store(config: &PanelConfig) -> Result<Store, RunError> {
@@ -119,7 +122,9 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
         let hasher = PasswordHasher::new(PARALLEL_HASHES).map_err(RunError::Hash)?;
         let (close, closing) = watch::channel(false);
         let mut state = AppState::new(store.clone(), hasher, config.hosts())
-            .with_secure_cookie(config.secure_cookie);
+            .with_secure_cookie(config.secure_cookie)
+            .with_require_totp(config.require_totp)
+            .with_public_hosts(config.hosts.clone());
         if let Some(console) = &config.console {
             state = state.with_console(
                 Console::start(
@@ -166,6 +171,9 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
                 Ok(items) => state = state.with_items(items),
                 Err(error) => tracing::warn!(%error, "the Items page is off"),
             }
+        }
+        if let Some(news) = &config.news {
+            state = state.with_news(crate::news::News::new(news));
         }
         tokio::spawn(sweep_sessions(store));
         let listener = tokio::net::TcpListener::bind(config.listen)
@@ -240,6 +248,38 @@ pub fn create_user(
                     action: "user_create".to_owned(),
                     target: user.username.clone(),
                     detail: serde_json::json!({ "role": role.name() }),
+                    result: "done".to_owned(),
+                },
+            )
+            .await?;
+        Ok(user)
+    })
+}
+
+/// Removes the authenticator of the panel user `username` (a lost phone): the user sets up a new
+/// one at the next login, also over the public address. Ends the user's sessions.
+///
+/// # Errors
+///
+/// [`RunError`] when there is no such user or the database cannot be used.
+pub fn reset_totp(config_path: &Path, username: &str) -> Result<PanelUser, RunError> {
+    let config = load_panel_config(config_path)?;
+    runtime()?.block_on(async {
+        let store = open_store(&config).await?;
+        let Some((user, _)) = store.login(username).await? else {
+            return Err(RunError::NoSuchUser(username.to_owned()));
+        };
+        store.reset_totp(user.id).await?;
+        store.close_sessions_of(user.id).await?;
+        store
+            .audit(
+                i64::try_from(nw_common::time::unix_ms()).unwrap_or(i64::MAX),
+                nw_db::PanelAuditEntry {
+                    user: None,
+                    username: "command line".to_owned(),
+                    action: "user_change".to_owned(),
+                    target: user.username.clone(),
+                    detail: serde_json::json!({ "totp_reset": true }),
                     result: "done".to_owned(),
                 },
             )
