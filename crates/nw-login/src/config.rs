@@ -148,6 +148,11 @@ pub struct LauncherConfig {
     /// The folder of the launcher's own updates: `latest.json` and the signed installers it
     /// names, served under `GET /launcher/update/<file>`; left out: `404`, no update.
     pub update_dir: Option<std::path::PathBuf>,
+    /// The server's own news folder, which the server panel writes: the launcher feed
+    /// (`api/news`), the message of the day (`api/game/cms/motd`) and the post pictures
+    /// (`media/*.jpg`), served under `GET /news/...` like a community website. Point
+    /// `[website] site_url` at `https://login.<domain>/news` to use it; left out: `404`.
+    pub news_dir: Option<std::path::PathBuf>,
 }
 
 const fn default_public_https_port() -> u16 {

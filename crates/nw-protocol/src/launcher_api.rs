@@ -31,6 +31,25 @@ pub const LAUNCHER_UPDATE_PATH: &str = "/launcher/update";
 pub const LAUNCHER_UPDATE_MANIFEST: &str = "latest.json";
 /// Largest launcher update file served.
 pub const MAX_LAUNCHER_UPDATE_BYTES: u64 = 256 << 20;
+/// `GET` the newest Windows launcher installer, the one `latest.json` names: a link to give new
+/// players that never goes stale. No update folder or no installer: `404`.
+pub const LAUNCHER_DOWNLOAD_PATH: &str = "/launcher/download";
+/// The platform of the Windows installer in `latest.json`.
+pub const LAUNCHER_WINDOWS_PLATFORM: &str = "windows-x86_64";
+/// Where edge-http serves the server's own news folder (`[launcher] news_dir`, written by the
+/// server panel), shaped like a community website: `[website] site_url` can name
+/// `https://login.<domain>/news`.
+pub const NEWS_SITE_PATH: &str = "/news";
+/// The launcher news feed in the news folder, and its path after [`NEWS_SITE_PATH`].
+pub const NEWS_FEED_FILE: &str = "api/news";
+/// The game's message of the day in the news folder, and its path after [`NEWS_SITE_PATH`].
+pub const NEWS_MOTD_FILE: &str = "api/game/cms/motd";
+/// The folder of the post pictures in the news folder, and its path after [`NEWS_SITE_PATH`].
+pub const NEWS_MEDIA_DIR: &str = "media";
+/// Largest news feed or message of the day served (the launcher reads at most 1 MiB).
+pub const MAX_NEWS_FEED_BYTES: u64 = 1 << 20;
+/// Largest post picture served (the launcher reads at most 4 MiB).
+pub const MAX_NEWS_PICTURE_BYTES: u64 = 4 << 20;
 /// `GET` the seasonal events and whether each is on ([`SeasonalState`]), so the launcher can
 /// build or put aside each event's client pak before the game starts.
 pub const SEASONAL_PATH: &str = "/launcher/seasonal";
