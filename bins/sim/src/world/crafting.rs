@@ -70,6 +70,9 @@ pub(super) const STATION_ENTITY_BASE: u64 = 1 << 37;
 /// take the upper half of the station range (the level has far fewer than `1 << 36` stations),
 /// below the loot bags (`1 << 38`).
 const CAMP_ENTITY_BASE: u64 = STATION_ENTITY_BASE | (1 << 36);
+/// First slot key of a keyed camp ([`Stations::place_keyed_camp`]): its key is added. The keyed
+/// camps take the upper half of the camp range (far fewer than `1 << 35` camps are placed).
+const KEYED_CAMP_ENTITY_BASE: u64 = CAMP_ENTITY_BASE | (1 << 35);
 /// The component of a spawn card.
 pub(super) const CARD_COMPONENT: u64 = 0;
 /// The status of an accepted and of a refused station interaction.
@@ -320,6 +323,19 @@ impl Stations {
         let number = CAMP_ENTITY_BASE + self.camps_placed;
         self.camps_placed += 1;
         self.camps.insert(number, station(number));
+        number
+    }
+
+    /// Puts `station` in as the camp of `key`; returns its slot key. The slot key follows from
+    /// `key` alone, so every sim of the level gives the same camp the same slot key: a player
+    /// that another sim hands over keeps the slots that sim gave it (the handoff's slots), and
+    /// a counted key ([`Stations::place_camp`]) names another camp in each sim. Live 2026-12-17
+    /// 04:24 UTC: Everfall's town stations were gone after a handoff from sim-2 to sim-3 and
+    /// came back at the next login.
+    pub(super) fn place_keyed_camp(&mut self, key: u64, station: Station) -> u64 {
+        let number = KEYED_CAMP_ENTITY_BASE + key;
+        self.changes.remove(&number);
+        self.camps.insert(number, station);
         number
     }
 
