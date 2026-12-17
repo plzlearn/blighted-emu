@@ -14,8 +14,24 @@
     <input id="username" name="username" autocomplete="username" required autofocus>
     <label for="password">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <label for="code">Authenticator code</label>
+    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" placeholder="Leave empty at your first login">
     <button class="primary" type="submit">Log in</button>
     <p class="error-text" id="error" role="alert"></p>
+  </form>
+  <form class="login-card setup-card" id="setup" hidden>
+    <h1>Two-factor setup</h1>
+    <p class="sub">Every panel login needs a code from an authenticator app.</p>
+    <ol class="setup-steps">
+      <li>Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Authy, 1Password...).</li>
+      <li>Scan this code, or type the key below.</li>
+    </ol>
+    <div class="setup-qr" id="setup-qr"></div>
+    <p class="setup-key"><code id="setup-key"></code></p>
+    <label for="setup-code">Then type the 6-digit code it shows</label>
+    <input id="setup-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" required>
+    <button class="primary" type="submit">Finish setup</button>
+    <p class="error-text" id="setup-error" role="alert"></p>
   </form>
   <script type="module" src="/assets/login.js"></script>
 </body>

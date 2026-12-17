@@ -54,6 +54,8 @@ pub enum Store {
 #[derive(Debug, Default)]
 pub struct Memory {
     users: Vec<(PanelUserRow, String)>,
+    /// Authenticator secret and last accepted step per user.
+    totp: HashMap<Uuid, (Vec<u8>, i64)>,
     sessions: HashMap<[u8; 32], (Uuid, i64)>,
     audit: Vec<PanelAuditRow>,
 }
@@ -103,6 +105,7 @@ impl Store {
                     created_by: user.created_by,
                     created_ms: user.created_ms,
                     last_login_ms: None,
+                    totp_enabled: false,
                 };
                 memory.users.push((row.clone(), user.password_hash));
                 user_of(row)
@@ -196,6 +199,80 @@ impl Store {
                     row.last_login_ms = Some(now_ms);
                 }
                 Ok(())
+            }
+        }
+    }
+
+    /// The authenticator secret of `id`, if it has one.
+    pub async fn totp_secret(&self, id: Uuid) -> Result<Option<Vec<u8>>, StoreError> {
+        match self {
+            Self::Db(pool) => Ok(nw_db::panel_totp_secret(pool, id).await?),
+            Self::Memory(memory) => Ok(Self::mem(memory)
+                .totp
+                .get(&id)
+                .map(|(secret, _)| secret.clone())),
+        }
+    }
+
+    /// Notes that a code of `step` was accepted for `id`; `false` for a replayed code (that
+    /// step or a later one was accepted already).
+    pub async fn claim_totp_step(&self, id: Uuid, step: i64) -> Result<bool, StoreError> {
+        match self {
+            Self::Db(pool) => Ok(nw_db::claim_panel_totp_step(pool, id, step).await?),
+            Self::Memory(memory) => {
+                Ok(Self::mem(memory)
+                    .totp
+                    .get_mut(&id)
+                    .is_some_and(|(_, last)| {
+                        let fresh = *last < step;
+                        if fresh {
+                            *last = step;
+                        }
+                        fresh
+                    }))
+            }
+        }
+    }
+
+    /// Sets up the authenticator `secret` of `id` (its code of `step` was accepted); `false`
+    /// when it has one already.
+    pub async fn enable_totp(
+        &self,
+        id: Uuid,
+        secret: &[u8],
+        step: i64,
+    ) -> Result<bool, StoreError> {
+        match self {
+            Self::Db(pool) => Ok(nw_db::enable_panel_totp(pool, id, secret, step).await?),
+            Self::Memory(memory) => {
+                let mut memory = Self::mem(memory);
+                let Some((row, _)) = memory.users.iter_mut().find(|(row, _)| row.id == id) else {
+                    return Ok(false);
+                };
+                if row.totp_enabled {
+                    return Ok(false);
+                }
+                row.totp_enabled = true;
+                memory.totp.insert(id, (secret.to_vec(), step));
+                Ok(true)
+            }
+        }
+    }
+
+    /// Removes the authenticator of `id` and forgets its last login (it sets up a new one at
+    /// the next login); `false` when there is no such user.
+    pub async fn reset_totp(&self, id: Uuid) -> Result<bool, StoreError> {
+        match self {
+            Self::Db(pool) => Ok(nw_db::reset_panel_totp(pool, id).await?),
+            Self::Memory(memory) => {
+                let mut memory = Self::mem(memory);
+                let Some((row, _)) = memory.users.iter_mut().find(|(row, _)| row.id == id) else {
+                    return Ok(false);
+                };
+                row.totp_enabled = false;
+                row.last_login_ms = None;
+                memory.totp.remove(&id);
+                Ok(true)
             }
         }
     }

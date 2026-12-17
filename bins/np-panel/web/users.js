@@ -77,6 +77,7 @@ function usersCard(me) {
               }),
             ),
             element("td", {}, user.disabled ? element("span", { class: "error-text" }, "disabled") : "active"),
+            element("td", {}, user.totp_enabled ? "on" : element("span", { class: "muted" }, "not set up")),
             element("td", { class: "muted" }, when(user.last_login_ms)),
             element(
               "td",
@@ -93,6 +94,21 @@ function usersCard(me) {
                 },
                 "Reset password",
               ),
+              " ",
+              user.totp_enabled || user.last_login_ms
+                ? element(
+                    "button",
+                    {
+                      type: "button",
+                      class: "small",
+                      onclick: () => {
+                        const question = `Remove the authenticator of ${user.username}? Their sessions end, and they set up a new one at their next login. Do this only when you know it is them (a lost phone).`;
+                        if (confirm(question)) change(user, { reset_totp: true }, `Authenticator of ${user.username} removed; they set up a new one at their next login`);
+                      },
+                    },
+                    "Reset 2FA",
+                  )
+                : null,
               " ",
               self
                 ? null
@@ -125,7 +141,7 @@ function usersCard(me) {
       element(
         "thead",
         {},
-        element("tr", {}, element("th", {}, "User"), element("th", {}, "Role"), element("th", {}, "State"), element("th", {}, "Last login"), element("th", {})),
+        element("tr", {}, element("th", {}, "User"), element("th", {}, "Role"), element("th", {}, "State"), element("th", {}, "2FA"), element("th", {}, "Last login"), element("th", {})),
       ),
       tbody,
     ),

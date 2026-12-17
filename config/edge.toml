@@ -398,6 +398,11 @@ end = "2027-01-06T17:00:00"
 # installer it names. Read on each request, so a new release needs no restart; left out, the
 # launcher finds no update. Only plain file names in the folder itself are served.
 # update_dir = "/srv/projectnp/launcher-update"
+# The server's own news folder, which the server panel's News page writes (np-panel [news] dir):
+# the launcher feed api/news, the message of the day api/game/cms/motd and the pictures media/.
+# edge-http serves it at https://login.<domain>/news/, like a community website, so set
+# [website] site_url = "https://login.<domain>/news" (with :<port> when not 443) to use it.
+# news_dir = "/srv/projectnp/news"
 
 # One [[world]] section for each world. Copy the section for a second world, with its own id,
 # rep-gateway, world database and servers.

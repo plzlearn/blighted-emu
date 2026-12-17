@@ -7,6 +7,7 @@ import { mountBots } from "./bots.js";
 import { mountChat } from "./chat.js";
 import { mountItems } from "./items.js";
 import { mountMap } from "./map.js";
+import { mountNews } from "./news.js";
 import { mountQuests } from "./quests.js";
 import { mountPerformance } from "./perf.js";
 import { mountPlayers } from "./players.js";
@@ -20,6 +21,7 @@ const PAGES = [
   { id: "items", title: "Items", mount: mountItems },
   { id: "quests", title: "Quests", mount: mountQuests },
   { id: "chat", title: "World chat", mount: mountChat },
+  { id: "news", title: "Launcher news", mount: mountNews },
   { id: "players", title: "Players", mount: mountPlayers },
   { id: "bots", title: "Bots", mount: mountBots, role: "moderator" },
   { id: "users", title: "Panel users", mount: mountUsers, role: "admin" },

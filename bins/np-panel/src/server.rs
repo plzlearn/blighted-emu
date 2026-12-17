@@ -4,6 +4,7 @@
 //! login needs a session. [`guard`] checks the `Host` of every request and the origin of every
 //! write.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{Path, Request, State};
@@ -16,7 +17,7 @@ use nw_db::PanelAuditEntry;
 use nw_login::password::PasswordHasher;
 
 use crate::assets::asset;
-use crate::auth::api::{auth_routes, login_routes};
+use crate::auth::api::{PendingSetup, auth_routes, login_routes};
 use crate::auth::store::Store;
 use crate::auth::{
     Lockout, PanelUser, Role, SESSION_IDLE_MS, session_cookie, session_token, token_hash,
@@ -30,6 +31,7 @@ use crate::console::api::console_routes;
 use crate::console::planned::planned_routes;
 use crate::items::Items;
 use crate::items::api::items_routes;
+use crate::news::{News, news_routes};
 use crate::perf::Perf;
 use crate::perf::api::perf_routes;
 use crate::players::Players;
@@ -51,12 +53,20 @@ pub struct AppState {
     pub(crate) lockout: Arc<Mutex<Lockout>>,
     hosts: Arc<Vec<String>>,
     pub(crate) secure_cookie: bool,
+    /// Whether a user without an authenticator must set one up at login.
+    pub(crate) require_totp: bool,
+    /// The `Host` values of the public address (behind the HTTPS proxy); the others are this
+    /// computer (an SSH tunnel).
+    pub(crate) public_hosts: Arc<Vec<String>>,
+    /// Authenticator setups started at login, by their token.
+    pub(crate) setups: Arc<Mutex<HashMap<String, PendingSetup>>>,
     pub(crate) console: Option<Console>,
     pub(crate) perf: Option<Perf>,
     pub(crate) players: Option<Players>,
     pub(crate) chat: Option<Chat>,
     pub(crate) items: Option<Items>,
     pub(crate) bots: Option<BotPage>,
+    pub(crate) news: Option<News>,
 }
 
 impl AppState {
@@ -68,12 +78,16 @@ impl AppState {
             lockout: Arc::default(),
             hosts: Arc::new(hosts),
             secure_cookie: false,
+            require_totp: false,
+            public_hosts: Arc::default(),
+            setups: Arc::default(),
             console: None,
             perf: None,
             players: None,
             chat: None,
             items: None,
             bots: None,
+            news: None,
         }
     }
 
@@ -122,6 +136,15 @@ impl AppState {
         }
     }
 
+    /// The same panel with the News page.
+    #[must_use]
+    pub fn with_news(self, news: News) -> Self {
+        Self {
+            news: Some(news),
+            ..self
+        }
+    }
+
     /// The same panel with the world chat log.
     #[must_use]
     pub fn with_chat(self, chat: Chat) -> Self {
@@ -138,6 +161,41 @@ impl AppState {
             secure_cookie,
             ..self
         }
+    }
+
+    /// The same panel that makes every user set up an authenticator app (`require_totp`).
+    #[must_use]
+    pub fn with_require_totp(self, require_totp: bool) -> Self {
+        Self {
+            require_totp,
+            ..self
+        }
+    }
+
+    /// The same panel whose public address answers to `hosts` (see [`AppState::is_public`]).
+    #[must_use]
+    pub fn with_public_hosts(self, hosts: Vec<String>) -> Self {
+        Self {
+            public_hosts: Arc::new(hosts),
+            ..self
+        }
+    }
+
+    /// Whether `headers` came through the public address, not through this computer.
+    pub(crate) fn is_public(&self, headers: &HeaderMap) -> bool {
+        headers
+            .get(header::HOST)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|host| {
+                self.public_hosts
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(host))
+            })
+    }
+
+    /// The authenticator setups started at login.
+    pub(crate) fn setups(&self) -> std::sync::MutexGuard<'_, HashMap<String, PendingSetup>> {
+        self.setups.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The login lockout.
@@ -205,6 +263,7 @@ pub fn router(state: AppState) -> Router {
         .merge(items_routes())
         .merge(quest_routes())
         .merge(bots_routes())
+        .merge(news_routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,

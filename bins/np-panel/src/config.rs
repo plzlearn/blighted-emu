@@ -43,6 +43,10 @@ fn default_heartbeat_misses() -> u32 {
     3
 }
 
+fn default_require_totp() -> bool {
+    true
+}
+
 /// The panel's settings.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,6 +62,11 @@ pub struct PanelConfig {
     /// Marks the session cookie `Secure`: only behind an HTTPS proxy.
     #[serde(default)]
     pub secure_cookie: bool,
+    /// Every user signs in with an authenticator-app code too, and sets one up at the first
+    /// login. On by default. `hosts` are taken as the public address: through it, a user without
+    /// an authenticator who logged in before cannot set one up (an owner resets it first).
+    #[serde(default = "default_require_totp")]
+    pub require_totp: bool,
     /// The global database; the panel keeps its users in its `np_panel` schema.
     pub global_database: DatabaseConfig,
     /// The variable with the global database password.
@@ -80,6 +89,36 @@ pub struct PanelConfig {
     /// The Bots page: test bot batches; needs `[players]`. Leave it out and it is off.
     #[serde(default)]
     pub bots: Option<BotsConfig>,
+    /// The News page: the launcher news and the message of the day. Leave it out and it is off.
+    #[serde(default)]
+    pub news: Option<NewsConfig>,
+}
+
+/// The News page's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewsConfig {
+    /// The news folder: the same folder as `[launcher] news_dir` of the edge config, which
+    /// edge-http serves to players.
+    pub dir: PathBuf,
+    /// The public address edge-http serves that folder at, with no trailing `/`, for example
+    /// `https://login.example.org/news`: the post pictures' addresses in the feed start with it.
+    pub public_url: String,
+}
+
+/// Why `news` cannot be used, or `None`.
+fn news_problem(news: &NewsConfig) -> Option<&'static str> {
+    let url = news.public_url.as_str();
+    let loopback = ["http://127.0.0.1", "http://localhost"]
+        .iter()
+        .any(|start| url.starts_with(start));
+    if !(url.starts_with("https://") || loopback) {
+        return Some("must start with https:// (or http:// to this computer)");
+    }
+    if url.ends_with('/') {
+        return Some("must not end with /");
+    }
+    None
 }
 
 /// The server console's settings.
@@ -377,6 +416,12 @@ impl PanelConfig {
         }
         if let Some(bots) = &self.bots {
             check_bots(bots, self.players.is_some())?;
+        }
+        if let Some(reason) = self.news.as_ref().and_then(news_problem) {
+            return Err(PanelConfigError::Invalid {
+                key: "news.public_url",
+                reason,
+            });
         }
         Ok(())
     }
