@@ -885,7 +885,7 @@ impl SimWorld {
                 .map(|(_, quantity, _)| quantity)
                 .sum::<u32>()
                 .saturating_add(crafts);
-            if gear.bag_count(perk_item) < needed {
+            if craft_count(gear, perk_item) < needed {
                 return Err(CraftRefusal::Ingredient);
             }
             takes.push((perk_item.clone(), crafts, false));
@@ -893,16 +893,27 @@ impl SimWorld {
         Ok(takes)
     }
 
-    /// Takes the stacks `taken` out of the bag of player `entity` and `fee` coins out of its
-    /// wallet; refused (nothing taken) when the bag or the wallet no longer holds them. The
-    /// stacks taken count for no item change: retail sends one 7048 per item a craft makes
-    /// ([`super::storage_search`]).
+    /// Takes the stacks `taken` out of the bag of player `entity`, the rest of each out of its
+    /// storages (the storage of the settlement it stands at first), and `fee` coins out of its
+    /// wallet; refused (nothing taken) when they no longer hold them. The stacks taken count for
+    /// no item change: retail sends one 7048 per item a craft makes
+    /// ([`super::storage_search`]); a changed stored total goes in that 7048.
     fn take_stacks(
         &mut self,
         entity: Entity,
         taken: &[Taken],
         fee: u32,
     ) -> Result<(), CraftRefusal> {
+        let here = self
+            .world
+            .get::<super::Body>(entity)
+            .map(|body| body.motion.position())
+            .and_then(|at| {
+                self.content
+                    .settlements
+                    .nearest_within(at.x, at.y, crate::trading_post::STORAGE_REACH_M)
+            })
+            .map(nw_world::settlements::settlement_storage);
         let Some(mut player) = self.world.get_mut::<Player>(entity) else {
             return Err(CraftRefusal::Ingredient);
         };
@@ -921,12 +932,21 @@ impl SimWorld {
         }
         if needed
             .iter()
-            .any(|(item, quantity)| gear.bag_count(item) < *quantity)
+            .any(|(item, quantity)| craft_count(gear, item) < *quantity)
         {
             return Err(CraftRefusal::Ingredient);
         }
         for (item, quantity, _) in taken {
-            gear.take_as(item, (*quantity, SYNC_CRAFT_USED), ItemReason::Craft);
+            let from_bag = gear.bag_count(item).min(*quantity);
+            if from_bag > 0 {
+                gear.take_as(item, (from_bag, SYNC_CRAFT_USED), ItemReason::Craft);
+            }
+            gear.take_stored(
+                item,
+                (*quantity - from_bag, SYNC_CRAFT_USED),
+                here,
+                ItemReason::Craft,
+            );
         }
         let (carried, stored) = (gear.carried(), gear.stored_stacks());
         let used: Vec<&str> = needed.iter().map(|(item, _)| *item).collect();
@@ -1133,11 +1153,23 @@ pub(super) fn bag_stacks(
     crafts: u32,
     picked: &[CraftIngredient],
 ) -> Option<Vec<Taken>> {
-    let carried: Vec<String> = gear
+    let mut carried: Vec<String> = gear
         .carried()
         .into_iter()
         .map(|item| item.item_id)
         .collect();
+    // The stored items come after the carried ones: the crafting window counts the storages'
+    // totals (the station's search, 7046) with the bag, and a refine of more ore than the bag
+    // holds takes the rest from storage (live 2026-12-16: 98 `IngotT2` from 392 stored `OreT1`
+    // were refused when only the bag counted).
+    for (item_id, _) in gear.stored_totals() {
+        if !carried
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&item_id))
+        {
+            carried.push(item_id);
+        }
+    }
     recipe
         .ingredients
         .iter()
@@ -1150,9 +1182,15 @@ pub(super) fn bag_stacks(
                 .find(|item| picked.iter().any(|pick| pick.item == lowercase_crc32(item)))
                 .or_else(|| carried.iter().find(fits))?;
             let category = matches!(ingredient.kind, IngredientKind::Category(_));
-            (gear.bag_count(chosen) >= needed).then(|| (chosen.clone(), needed, category))
+            (craft_count(gear, chosen) >= needed).then(|| (chosen.clone(), needed, category))
         })
         .collect()
+}
+
+/// How many of `item_id` a craft can take from `gear`: the bag's and the storages'.
+fn craft_count(gear: &Gear, item_id: &str) -> u32 {
+    gear.bag_count(item_id)
+        .saturating_add(gear.stored_count(item_id))
 }
 
 fn send_recipe_cooldowns(player: &mut Player, sent: LimitsSent) {
@@ -1641,6 +1679,65 @@ mod tests {
             answers.iter().all(|answer| answer.recipe.is_empty()),
             "idle only"
         );
+    }
+
+    #[test]
+    fn a_craft_takes_the_ingredients_the_bag_lacks_from_storage() {
+        // Live 2026-12-16: 98 `IngotT2` at a settlement smelter, the ore all in storage; the
+        // crafting window counted the stored ore (7046) and the craft was refused.
+        const CRAFTS: u32 = 3;
+        const IN_BAG: u32 = 2;
+        const STORAGE: [u8; RAW_ID_LEN] = [7; RAW_ID_LEN];
+        let (mut world, entity) = at_the_smelter(IN_BAG, COINS);
+        let ore = world.content.kits.item(ORE).cloned().expect("ore");
+        let stored = ORE_PER_CRAFT * CRAFTS - IN_BAG + 1;
+        {
+            let mut player = world.world.get_mut::<Player>(entity).expect("player");
+            let gear = player.gear.as_mut().expect("gear");
+            assert!(gear.store_new(STORAGE, &ore, stored, (0, ItemReason::GmGive)));
+            gear.take_storage_changes();
+        }
+        world.craft(
+            entity,
+            NUMBER,
+            lowercase_crc32(INGOT),
+            CRAFTS,
+            FEE_PER_CRAFT * CRAFTS,
+            &[],
+            &CraftChoice::default(),
+            NOW,
+        );
+        assert_eq!(world.crafts.len(), 1, "the stored ore counts");
+        world.crafts_due(NOW + CRAFT_MS);
+        assert_eq!(bag_count(&world, entity, INGOT), CRAFTS);
+        let mut player = world.world.get_mut::<Player>(entity).expect("player");
+        let gear = player.gear.as_mut().expect("gear");
+        assert_eq!(gear.bag_count(ORE), 0, "the bag's ore goes first");
+        assert_eq!(gear.stored_count(ORE), 1, "the rest from storage");
+        assert!(gear.take_storage_changes().contains(&STORAGE));
+    }
+
+    #[test]
+    fn a_craft_with_too_little_ore_in_bag_and_storage_is_refused() {
+        const STORAGE: [u8; RAW_ID_LEN] = [7; RAW_ID_LEN];
+        let (mut world, entity) = at_the_smelter(1, COINS);
+        let ore = world.content.kits.item(ORE).cloned().expect("ore");
+        {
+            let mut player = world.world.get_mut::<Player>(entity).expect("player");
+            let gear = player.gear.as_mut().expect("gear");
+            assert!(gear.store_new(STORAGE, &ore, ORE_PER_CRAFT - 2, (0, ItemReason::GmGive)));
+        }
+        world.craft(
+            entity,
+            NUMBER,
+            lowercase_crc32(INGOT),
+            1,
+            FEE_PER_CRAFT,
+            &[],
+            &CraftChoice::default(),
+            NOW,
+        );
+        assert!(world.crafts.is_empty());
     }
 
     /// The craft answers of `world`'s player since the last call, also those waiting for the

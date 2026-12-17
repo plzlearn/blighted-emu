@@ -1090,6 +1090,80 @@ impl Gear {
         totals
     }
 
+    /// How many of `item_id` (any case) the storage chests hold together.
+    pub(in crate::world) fn stored_count(&self, item_id: &str) -> u32 {
+        self.holdings
+            .storages
+            .values()
+            .flatten()
+            .flatten()
+            .filter(|stack| stack.item_id.eq_ignore_ascii_case(item_id))
+            .fold(0_u32, |sum, stack| sum.saturating_add(stack.item.quantity))
+    }
+
+    /// Takes `quantity` of `item_id` (any case) out of the storage chests in a change of sync
+    /// reason `sync`: from storage `first` before the others, emptying the slots of stacks it
+    /// uses up. Whether they held that many (nothing changes when not). A craft takes its
+    /// ingredients this way when the bag lacks them.
+    pub(in crate::world) fn take_stored(
+        &mut self,
+        item_id: &str,
+        (quantity, sync): (u32, u8),
+        first: Option<[u8; RAW_ID_LEN]>,
+        why: ItemReason,
+    ) -> bool {
+        if quantity == 0 {
+            return true;
+        }
+        if self.stored_count(item_id) < quantity {
+            return false;
+        }
+        let mut order: Vec<[u8; RAW_ID_LEN]> = first
+            .filter(|storage| self.holdings.storages.contains_key(storage))
+            .into_iter()
+            .collect();
+        order.extend(
+            self.holdings
+                .storages
+                .keys()
+                .filter(|storage| Some(**storage) != first),
+        );
+        let mut left = quantity;
+        for storage in order {
+            if left == 0 {
+                break;
+            }
+            let Some(slots) = self.holdings.storages.get_mut(&storage) else {
+                continue;
+            };
+            let mut touched = false;
+            for entry in slots.iter_mut() {
+                if left == 0 {
+                    break;
+                }
+                let Some(stack) = entry
+                    .as_mut()
+                    .filter(|stack| stack.item_id.eq_ignore_ascii_case(item_id))
+                else {
+                    continue;
+                };
+                let taken = left.min(stack.item.quantity);
+                stack.item.quantity -= taken;
+                stack.reason = sync;
+                left -= taken;
+                touched = true;
+                if stack.item.quantity == 0 {
+                    *entry = None;
+                }
+            }
+            if touched {
+                self.storage_touched(storage);
+            }
+        }
+        self.note_items(why, item_id, -i64::from(quantity));
+        true
+    }
+
     /// The player stops using what its second container shows (2473); whether it showed
     /// something.
     pub(in crate::world) fn close_container(&mut self) -> bool {
