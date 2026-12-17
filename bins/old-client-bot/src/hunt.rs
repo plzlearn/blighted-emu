@@ -16,9 +16,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use nw_carrier::MESSAGE_CHANNEL;
 use nw_messages::{
-    BodyCodec, ClientInputMsg, ClientKey, InputDevice, RECEIVE_INPUT_FROM_CLIENT_TYPE_INDEX,
-    WorldPosition,
+    BodyCodec, ClientFacetMsg, ClientInputMsg, ClientKey, FacetHeader, InputDevice,
+    RECEIVE_INPUT_FROM_CLIENT_TYPE_INDEX, WorldPosition,
 };
 use nw_reflect::REGISTRATION_STATUS_AUTHORIZED;
 use nw_sim_core::{Ground, Position, yaw_toward};
@@ -30,6 +31,7 @@ use crate::fleet::{
     FleetSettings, NewBot, NewClient, error_kinds, ratio, run_fleet,
 };
 use crate::pair::{Check, INPUT_CHANNEL, SEND_INTERVAL};
+use crate::play::CALL_COMPONENT;
 use crate::record_walk::{Mover, WalkGround};
 use crate::rep::RepClient;
 use crate::respawn::respawn_request;
@@ -87,7 +89,25 @@ pub struct HuntSettings {
     pub respawn_wait: Duration,
     /// Longest gap between two own bundles.
     pub max_bundle_gap: Duration,
+    /// The weapons a bot equips from its bag before it hunts, main hand first: those of its
+    /// backstory's beach bag. A new character gets them in its bag (the tutorial has the player
+    /// equip them), and a bot without a weapon in its hand hits nothing (live 2026-12-16: bots
+    /// of the Bots page swung at mobs for minutes without a hit; with the starter sword equipped
+    /// one hit 56 times in 75 s).
+    pub arms: Vec<StarterArm>,
 }
+
+/// A weapon of the starter kit and the paperdoll slot it goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StarterArm {
+    /// The client item index.
+    pub item_index: u32,
+    /// The paperdoll slot (`nw_messages::paperdoll::slot`).
+    pub slot: u32,
+}
+
+/// Time between two equip calls of a bot, as the play bot pauses after one.
+const ARM_GAP: Duration = Duration::from_secs(1);
 
 /// What a bot does on one tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -548,9 +568,49 @@ struct HuntBot {
     own: Option<WorldPosition>,
     /// Its leave of the tutorial, where a new character starts.
     tutorial: TutorialExit,
+    /// The starter arms it went through ([`HuntSettings::arms`]).
+    armed: usize,
+    /// When it sent its last equip call.
+    arm_sent: Option<Duration>,
     clock: BundleClock,
     unread_messages: u64,
     first_unread: Option<String>,
+}
+
+impl HuntBot {
+    /// Equips its next starter arm ([`HuntSettings::arms`]) from its bag, one per [`ARM_GAP`],
+    /// once the server sent the bag; an arm that is not in the bag (worn since an earlier run)
+    /// it passes over.
+    fn arm(&mut self, client: &mut RepClient, since: Duration) -> Result<(), BotError> {
+        let Some(own) = self.view.own_number() else {
+            return Ok(());
+        };
+        if self.view.bag().is_empty()
+            || self
+                .arm_sent
+                .is_some_and(|sent| since.saturating_sub(sent) < ARM_GAP)
+        {
+            return Ok(());
+        }
+        while let Some(arm) = self.hunter.settings.arms.get(self.armed).copied() {
+            self.armed += 1;
+            let Some((bag_slot, instance)) = self.view.bag_slot_of(arm.item_index) else {
+                continue;
+            };
+            let equip = ClientFacetMsg::EquipItem {
+                header: FacetHeader::of(CALL_COMPONENT, own),
+                bag_slot,
+                equip_slot: arm.slot,
+                quantity: 1,
+                instance,
+                flag: 0,
+            };
+            client.send_message(MESSAGE_CHANNEL, true, equip.type_index(), equip.encode()?)?;
+            self.arm_sent = Some(since);
+            break;
+        }
+        Ok(())
+    }
 }
 
 impl FleetBot for HuntBot {
@@ -592,6 +652,7 @@ impl FleetBot for HuntBot {
         let Some(own) = self.own else {
             return Ok(());
         };
+        self.arm(client, since)?;
         let mobs: Vec<(u64, WorldPosition)> = self.view.mobs().collect();
         self.hunter.saw_hits(self.view.hits_dealt());
         self.hunter.saw_own_life(self.view.own_dead(), since);
@@ -687,6 +748,8 @@ pub async fn run_hunt(
         view: CombatView::default(),
         own: None,
         tutorial: TutorialExit::default(),
+        armed: 0,
+        arm_sent: None,
         clock: BundleClock::new(),
         unread_messages: 0,
         first_unread: None,
@@ -721,6 +784,7 @@ mod tests {
             attack_interval: ATTACK_INTERVAL,
             respawn_wait: RESPAWN_WAIT,
             max_bundle_gap: Duration::from_millis(250),
+            arms: Vec::new(),
         })
     }
 

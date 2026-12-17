@@ -96,6 +96,7 @@ async fn list(State(state): State<AppState>, Extension(user): Extension<PanelUse
             "id": mode.id,
             "title": mode.title,
             "prefix": mode.character_prefix,
+            "max_batch": mode.max_batch,
             "asked": mode.asked(),
             "online": online,
         }));
@@ -151,6 +152,19 @@ async fn start(
         Err(answer) => return answer.into_response(),
     };
     let detail = json!({ "size": request.size, "mode": mode.id });
+    if BATCH_SIZES.contains(&request.size) && !mode.takes(request.size) {
+        let refusal = format!(
+            "a {} batch holds at most {} bots ([bots.{}] max_batch)",
+            mode.title,
+            mode.max_batch.unwrap_or_default(),
+            mode.id
+        );
+        let result = format!("refused: {refusal}");
+        state
+            .audit(audit_entry(&user, "bots_start", TARGET, detail, result))
+            .await;
+        return (StatusCode::BAD_REQUEST, refusal).into_response();
+    }
     // The limit is of every kind together; each runner only knows its own batches.
     let asked = page.asked();
     let result = if BATCH_SIZES.contains(&request.size)
@@ -254,6 +268,7 @@ mod tests {
                 bin: PathBuf::from("/nonexistent/hunt"),
                 account_prefix: "nphunt".to_owned(),
                 character_prefix: "Nphunt".to_owned(),
+                max_batch: Some(10),
             }),
             gather: None,
         };
@@ -345,6 +360,13 @@ mod tests {
             StatusCode::INTERNAL_SERVER_ERROR,
             "no hunt program either"
         );
+        let big_hunt = json!({ "size": 100, "mode": "hunt" });
+        let (status, _, _) = send(
+            &state,
+            request(Method::POST, BOTS_ROUTE, Some(&big_hunt), Some(&admin)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "past the hunt's max_batch");
         let gather = json!({ "size": 10, "mode": "gather" });
         let (status, _, _) = send(
             &state,

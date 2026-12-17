@@ -41,17 +41,17 @@ pub struct BotMode {
     /// The runner's events (and bot total), for this kind only.
     pub(crate) live: SharedState,
     pub(crate) character_prefix: String,
+    /// The most bots of one batch of this kind; `None`: any batch size.
+    pub(crate) max_batch: Option<u32>,
 }
 
 impl BotMode {
-    #[allow(clippy::too_many_arguments)]
     fn new(
-        id: &'static str,
-        title: &'static str,
+        (id, title): (&'static str, &'static str),
         bin: PathBuf,
         config: &BotsConfig,
-        account_prefix: &str,
-        character_prefix: &str,
+        (account_prefix, character_prefix): (&str, &str),
+        max_batch: Option<u32>,
     ) -> Self {
         let settings = BotSettings {
             bot_bin: bin,
@@ -69,7 +69,13 @@ impl BotMode {
             bots: Bots::new(settings, Arc::clone(&live)),
             live,
             character_prefix: character_prefix.to_owned(),
+            max_batch,
         }
+    }
+
+    /// Whether one batch of `size` bots of this kind is allowed.
+    pub fn takes(&self, size: u32) -> bool {
+        self.max_batch.is_none_or(|max| size <= max)
     }
 
     /// Bots of its batches, the waiting ones too.
@@ -101,32 +107,25 @@ impl BotPage {
     /// No batch yet.
     pub fn new(config: &BotsConfig) -> Self {
         let mut modes = vec![BotMode::new(
-            SWARM,
-            "Walk",
+            (SWARM, "Walk"),
             config.testclient_bin.clone(),
             config,
-            &config.account_prefix,
-            &config.character_prefix,
+            (&config.account_prefix, &config.character_prefix),
+            None,
         )];
-        if let Some(hunt) = &config.hunt {
-            modes.push(BotMode::new(
-                HUNT,
-                "Hunt",
-                hunt.bin.clone(),
-                config,
-                &hunt.account_prefix,
-                &hunt.character_prefix,
-            ));
-        }
-        if let Some(gather) = &config.gather {
-            modes.push(BotMode::new(
-                GATHER,
-                "Gather",
-                gather.bin.clone(),
-                config,
-                &gather.account_prefix,
-                &gather.character_prefix,
-            ));
+        for (id, title, kind) in [
+            (HUNT, "Hunt", &config.hunt),
+            (GATHER, "Gather", &config.gather),
+        ] {
+            if let Some(kind) = kind {
+                modes.push(BotMode::new(
+                    (id, title),
+                    kind.bin.clone(),
+                    config,
+                    (&kind.account_prefix, &kind.character_prefix),
+                    kind.max_batch,
+                ));
+            }
         }
         Self {
             modes,
