@@ -1,0 +1,4 @@
+# Bevy 0.20 needs Rust 1.97.1 or newer; the repository's own workspace stays on 1.95.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

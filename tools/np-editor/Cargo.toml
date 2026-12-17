@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The ProjectNP map editor. It is not a member of the repository's workspace: it has its own lock
+# file, so the server build never compiles the 3D engine.
+[package]
+name = "np-editor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "ProjectNP map editor: a 3D view of the New World levels"
+
+[workspace]
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
+bevy_egui = "0.43.2"
+nw-formats = { path = "../../crates/nw-formats" }
+nw-oodle = { path = "../../crates/nw-oodle" }
+serde = { version = "1", features = ["derive"] }
+# Key order and the text of numbers are kept, so a saved capital file differs from the stock one
+# only where it was edited.
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+crc32fast = "1"
+
+# The engine is slow without optimization; the editor's own code stays quick to build.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
