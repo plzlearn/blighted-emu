@@ -44,11 +44,25 @@ if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
 $version = $Matches[1]
 Write-Host "Building the Project NP launcher $version"
 
+# The Steam helper (tools/np-steam-pieces, .NET 10 SDK) goes into the installer next to the
+# launcher exe, where the launcher looks for it. Only release builds list it (bundle.externalBin
+# in a config of this build alone): tauri-build checks every listed file at each cargo build.
+$helperOut = Join-Path $root "target\np-steam-pieces"
+& dotnet publish (Join-Path $root "tools\np-steam-pieces") -c Release -r win-x64 --self-contained true `
+    -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o $helperOut
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish of np-steam-pieces failed ($LASTEXITCODE)" }
+$binariesDir = Join-Path $launcherDir "binaries"
+New-Item -ItemType Directory -Force $binariesDir | Out-Null
+# Tauri wants the target triple in the name and strips it in the installer.
+Copy-Item (Join-Path $helperOut "np-steam-pieces.exe") (Join-Path $binariesDir "np-steam-pieces-x86_64-pc-windows-msvc.exe") -Force
+$releaseConfig = Join-Path $root "target\launcher-release.conf.json"
+[System.IO.File]::WriteAllText($releaseConfig, '{"bundle":{"externalBin":["binaries/np-steam-pieces"]}}', (New-Object System.Text.UTF8Encoding $false))
+
 $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $keyFile -Raw).Trim()
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
 Push-Location $launcherDir
 try {
-    & cargo tauri build --bundles nsis
+    & cargo tauri build --bundles nsis --config $releaseConfig
     if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed ($LASTEXITCODE)" }
 }
 finally {
