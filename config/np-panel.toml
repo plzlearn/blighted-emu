@@ -150,6 +150,9 @@ max_bots = 2000
 bin = "scripts/np-panel-hunt-bot.sh"
 account_prefix = "nphunt"
 character_prefix = "Nphunt"
+# old-client-bot hunt takes at most 30 bots per [hunt] start (more see only bots): 60 with the
+# two beach starts of local-data/old-client-bot.toml.
+max_batch = 60
 
 # The bots that gather the nodes near where they enter the world ([gather]).
 [bots.gather]

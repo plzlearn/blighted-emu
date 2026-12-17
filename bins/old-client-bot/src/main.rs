@@ -34,10 +34,12 @@ use nw_content::layout::{ContentLayout, content_dir};
 use nw_content::level_doors::LevelDoors;
 use nw_content::poi_tags::PoiTags;
 use nw_content::quick_courses::QuickCourseRules;
+use nw_content::starter::{EquipSlot, StarterKits};
 use nw_content::town_props::TownProps;
 use nw_content::town_stations::TownStations;
 use nw_content::war_forts::WarForts;
 use nw_dtls::DtlsClientConfig;
+use nw_messages::paperdoll::slot as paperdoll_slot;
 use nw_messages::{InputDevice, WorldPosition};
 use nw_reflect::REGISTRATION_STATUS_AUTHORIZED;
 use nw_world::WorldFile;
@@ -60,7 +62,7 @@ use old_client_bot::gather::{GatherNode, run_gather};
 use old_client_bot::group::{
     GroupBoard, GroupSeat, LEADER, expedition_steps, floor_lines, quest_group_steps,
 };
-use old_client_bot::hunt::run_hunt;
+use old_client_bot::hunt::{StarterArm, run_hunt};
 use old_client_bot::pair::{Check, LATE_STATE_GAP, PairReport, PairSettings, RecordWalk, run_pair};
 use old_client_bot::play::{PlayData, PlayReport, PlaySettings, Verdict, Walking, run_play};
 use old_client_bot::record_walk::{LevelGrounds, WalkGround};
@@ -585,7 +587,19 @@ async fn hunt(
     trusted: DtlsClientConfig,
     ledger: Arc<LedgerSlot>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
-    let settings = Arc::new(config.hunt_settings(secret(SWARM_PASSWORD_ENV)?)?);
+    let mut settings = config.hunt_settings(secret(SWARM_PASSWORD_ENV)?)?;
+    settings.arms = starter_arms(config)?;
+    println!(
+        "starter arms of {}: {} (item index, paperdoll slot) {:?}",
+        config.hunt.backstory,
+        settings.arms.len(),
+        settings
+            .arms
+            .iter()
+            .map(|arm| (arm.item_index, arm.slot))
+            .collect::<Vec<_>>()
+    );
+    let settings = Arc::new(settings);
     let (_, ground, new_client) = fleet_parts(config, trusted, ledger)?;
     let errors_before = receive_errors();
     let stop = stop_signal(settings.fleet.duration.is_none());
@@ -606,6 +620,29 @@ async fn hunt(
         errors_before,
         &report.checks(&settings),
     ))
+}
+
+/// The weapons of the beach bag of the hunt backstory (`[hunt] backstory`): the first main-hand
+/// item and the first off-hand item, in kit order, main hand first. A new character gets them in
+/// its bag; the hunt bots equip them (`HuntSettings::arms`).
+fn starter_arms(config: &BotConfig) -> Result<Vec<StarterArm>, Box<dyn std::error::Error>> {
+    let tables = ContentBundle::load(&level_layout(config)?)?.tables;
+    let kits = StarterKits::from_tables(&tables);
+    let first = |wanted: EquipSlot, slot: u32| {
+        kits.bag(&config.hunt.backstory)
+            .iter()
+            .find(|item| item.slot == Some(wanted))
+            .map(|item| StarterArm {
+                item_index: item.item_index,
+                slot,
+            })
+    };
+    Ok(
+        first(EquipSlot::MainHand, paperdoll_slot::MAIN_HAND_OPTION_1)
+            .into_iter()
+            .chain(first(EquipSlot::OffHand, paperdoll_slot::OFF_HAND_OPTION_1))
+            .collect(),
+    )
 }
 
 async fn gather(

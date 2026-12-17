@@ -178,6 +178,10 @@ pub struct BotModeConfig {
     pub account_prefix: String,
     /// Character names of these bots start with this (letters only), apart from the others'.
     pub character_prefix: String,
+    /// The most bots one batch of this kind may hold; left out: any batch size. old-client-bot
+    /// hunt takes at most 30 bots per hunt start of its config (more see only bots).
+    #[serde(default)]
+    pub max_batch: Option<u32>,
 }
 
 /// Most bots `[bots] max_bots` may allow.
@@ -244,6 +248,14 @@ fn check_bots(bots: &BotsConfig, has_players: bool) -> Result<(), PanelConfigErr
     }
     if !(1..=MAX_BOTS_LIMIT).contains(&bots.max_bots) {
         return invalid("bots.max_bots", "must be 1 to 20000");
+    }
+    for (key, kind) in [
+        ("bots.hunt.max_batch", &bots.hunt),
+        ("bots.gather.max_batch", &bots.gather),
+    ] {
+        if kind.as_ref().and_then(|kind| kind.max_batch) == Some(0) {
+            return invalid(key, "must be above 0");
+        }
     }
     Ok(())
 }

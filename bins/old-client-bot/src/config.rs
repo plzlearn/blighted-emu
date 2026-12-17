@@ -309,6 +309,8 @@ impl BotConfig {
             attack_interval: Duration::from_millis(hunt.attack_interval_ms),
             respawn_wait: Duration::from_millis(hunt.respawn_wait_ms),
             max_bundle_gap: Duration::from_millis(hunt.max_bundle_gap_ms),
+            // The caller fills them in from the starter kits of the content tables.
+            arms: Vec::new(),
         })
     }
 

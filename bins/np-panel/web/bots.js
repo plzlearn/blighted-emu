@@ -19,6 +19,8 @@ export function mountBots(root, user) {
   let mode = "swarm";
   let modeIds = "";
   const titles = new Map();
+  // The newest answer, drawn again when the kind changes.
+  let lastState = null;
   const prefixes = new Map();
 
   const status = element("div", { class: "banner warn hidden" });
@@ -116,7 +118,7 @@ export function mountBots(root, user) {
               checked: each.id === mode,
               onchange: () => {
                 mode = each.id;
-                modeNote.textContent = MODE_NOTES[mode] ?? "";
+                if (lastState) render(lastState);
               },
             }),
             ` ${each.title}`,
@@ -129,8 +131,10 @@ export function mountBots(root, user) {
   }
 
   function render(state) {
+    lastState = state;
     const now = Date.now();
     renderModes(state.modes ?? []);
+    const maxBatch = (state.modes ?? []).find((each) => each.id === mode)?.max_batch ?? null;
     tiles.replaceChildren(
       tile(
         "Bots in the world",
@@ -141,18 +145,23 @@ export function mountBots(root, user) {
       tile("Batches", String(state.batches.length)),
     );
     startRow.replaceChildren(
-      ...sizeChoices(state.sizes, state.asked, state.max_bots).map(({ size, fits }) =>
-        element(
+      ...sizeChoices(state.sizes, state.asked, state.max_bots).map(({ size, fits }) => {
+        const tooBig = maxBatch !== null && size > maxBatch;
+        return element(
           "button",
           {
             type: "button",
-            disabled: !fits,
-            title: fits ? `Start ${size} ${size === 1 ? "bot" : "bots"}` : `Past the limit of ${state.max_bots.toLocaleString()} bots`,
+            disabled: !fits || tooBig,
+            title: tooBig
+              ? `A ${titles.get(mode) ?? mode} batch holds at most ${maxBatch} bots`
+              : fits
+                ? `Start ${size} ${size === 1 ? "bot" : "bots"}`
+                : `Past the limit of ${state.max_bots.toLocaleString()} bots`,
             onclick: () => start(size),
           },
           `+ ${size.toLocaleString()} ${size === 1 ? "bot" : "bots"}`,
-        ),
-      ),
+        );
+      }),
     );
     batchBody.replaceChildren(
       ...(state.batches.length
