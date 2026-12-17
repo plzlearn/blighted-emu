@@ -120,6 +120,8 @@ fn on_floor(ground: &(impl Ground + ?Sized), at: Position) -> bool {
         .is_none_or(|floor| (at.z - floor).abs() <= super::GROUNDED_SLACK_M)
 }
 
+mod house_stays;
+
 /// Interaction kinds of the client's `InteractionUIActions` that travel answers (survey of 721
 /// ledgers, `GAPS.md` section 2.0).
 pub mod kind {
@@ -338,6 +340,8 @@ pub(super) struct TravelState {
     plot: Option<[u8; RAW_ID_LEN]>,
     /// The plot of the house the player is in.
     inside: Option<[u8; RAW_ID_LEN]>,
+    /// Its stay in that house ([`house_stays`]).
+    stay: Option<house_stays::Stay>,
     /// The states its client does not have yet.
     due: StatesDue,
     /// Its placed camp's entity in this sim.
@@ -486,6 +490,11 @@ impl TravelState {
     /// The plot of the house it is in.
     pub(super) const fn inside(&self) -> Option<[u8; RAW_ID_LEN]> {
         self.inside
+    }
+
+    /// Where a save puts it while it is in its house: the house's exit place.
+    pub(super) fn house_exit(&self) -> Option<Position> {
+        self.stay.as_ref().map(house_stays::Stay::exit)
     }
 
     /// The plot of its last housing interaction.
@@ -728,10 +737,24 @@ impl SimWorld {
             TravelClientMsg::Unstuck { .. } => self.unstuck_request(entity, number, now_ms),
             TravelClientMsg::SetCampSkin { skin, .. } => self.set_camp_skin(entity, number, skin),
             TravelClientMsg::EnterPlot { facet, .. } => {
-                self.note_house_visit(entity, facet);
-                self.enter_plot(entity, number);
+                self.enter_house(entity, number, facet, now_ms);
             }
-            TravelClientMsg::ExitPlot { plot, .. } => self.exit_plot(entity, number, &plot),
+            TravelClientMsg::ExitPlot { plot, .. } => {
+                let staying = self
+                    .world
+                    .get::<Player>(entity)
+                    .is_some_and(|player| player.travel.stay.is_some());
+                tracing::info!(player = number, ?plot, staying, "house exit asked");
+                // A player in its house leaves whatever plot the call names (the housing HUD's
+                // Leave key, live 2026-12-16: no leave followed); outside a house an empty plot
+                // changes nothing.
+                if staying || !plot.is_none() {
+                    if let Some(mut player) = self.world.get_mut::<Player>(entity) {
+                        player.travel.named_home(&plot);
+                    }
+                    self.leave_house(entity, number, now_ms);
+                }
+            }
             TravelClientMsg::BuyHome { .. } => self.buy_home(entity, number),
             TravelClientMsg::AbandonHome { .. } => self.abandon_home(entity, number),
             TravelClientMsg::ResetCooldown { plot, .. } => {
@@ -1136,6 +1159,7 @@ impl SimWorld {
     /// breadcrumbs of the players who stand somewhere new.
     pub(super) fn tick_travel(&mut self, now_ms: u64) {
         self.reach_dungeon_points();
+        self.tick_house_stays(now_ms);
         self.tick_housing_states();
         self.tick_camps(now_ms);
         self.tick_camp_raids(now_ms);
@@ -1359,10 +1383,28 @@ impl SimWorld {
             // The places behind the player are far away now.
             player.travel.breadcrumbs.clear();
         }
-        let to = channel.to;
+        // A travel home goes into the house ([`house_stays`]); any other leaves the house the
+        // player is in.
+        let inside = match channel.purpose {
+            Purpose::Home { plot } => self.settle_in_house(entity, plot, now_ms),
+            _ => {
+                if self
+                    .world
+                    .get::<Player>(entity)
+                    .is_some_and(|player| player.travel.stay.is_some())
+                {
+                    self.end_stay(entity);
+                }
+                None
+            }
+        };
+        let (to, facing, placement) = match inside {
+            Some((to, facing)) => (to, facing, Placement::Stand),
+            None => (channel.to, channel.facing, Placement::Drop),
+        };
         tracing::info!(player = number, x = to.x, y = to.y, "fast travel arrives");
         self.mount_teleported(entity, now_ms);
-        self.place_player(entity, to, channel.facing, Placement::Drop, now_ms);
+        self.place_player(entity, to, facing, placement, now_ms);
     }
 
     /// Takes `azoth` from the azoth balance of `entity`: `false` (nothing taken) when it has
@@ -1695,10 +1737,23 @@ impl SimWorld {
                 self.note_plot(entity, request.target);
                 self.send_travel(entity, &[accepted]);
             }
+            // The door's Enter: only into a house of the player's own ([`house_stays`]).
             kind::HOUSING_QUICK_ENTER => {
-                self.note_plot(entity, request.target);
-                self.send_travel(entity, &[accepted]);
-                self.enter_plot(entity, number);
+                let owned = self
+                    .world
+                    .get::<Player>(entity)
+                    .is_some_and(|player| player.travel.home(&request.target).is_some());
+                if owned {
+                    self.send_travel(entity, &[accepted]);
+                    self.enter_own_house(entity, number, request.target, now_ms);
+                } else {
+                    tracing::info!(
+                        player = number,
+                        "house quick enter refused: not its own house"
+                    );
+                    let refused = gather_answer(number, request, INTERACTION_REFUSED, name);
+                    self.send_travel(entity, &[refused]);
+                }
             }
             kind::HOUSING_EXIT => {
                 let unnamed = gather_answer(number, request, EXITED, &[]);
@@ -1717,29 +1772,8 @@ impl SimWorld {
         }
     }
 
-    /// Player `number` enters the house of its last housing interaction: the loading screen
-    /// and the end of the channel (retail 3951 and 3696, 30 to 90 ms after the call).
-    fn enter_plot(&mut self, entity: Entity, number: u64) {
-        if let Some(mut player) = self.world.get_mut::<Player>(entity) {
-            player.travel.inside = player.travel.plot;
-            player.travel.due.housing = true;
-        }
-        self.send_plot_transition(entity, number);
-    }
-
-    /// Player `number` leaves the house it is in; an empty plot (outside one) changes nothing.
-    fn exit_plot(&mut self, entity: Entity, number: u64, plot: &PlotRef) {
-        if plot.is_none() {
-            return;
-        }
-        if let Some(mut player) = self.world.get_mut::<Player>(entity) {
-            player.travel.named_home(plot);
-            player.travel.inside = None;
-            player.travel.due.housing = true;
-        }
-        self.send_plot_transition(entity, number);
-    }
-
+    /// The loading screen and the end of the channel of a move into or out of a house (retail
+    /// 3951 and 3696, 30 to 90 ms after the call).
     fn send_plot_transition(&mut self, entity: Entity, number: u64) {
         let loading = ServerMessage::TeleportWithLoadingScreen(TeleportWithLoadingScreenMsg {
             header: header(player_component::PLAYER, number),
@@ -1850,6 +1884,13 @@ impl SimWorld {
     /// furniture goes back to the bag, and the house info follows (retail 3692 7.4 s after the
     /// 3701, with score 0).
     fn abandon_home(&mut self, entity: Entity, number: u64) {
+        // A player in the house it gives up goes out first.
+        let leaves = self.world.get::<Player>(entity).is_some_and(|player| {
+            player.travel.stay.is_some() && player.travel.inside == player.travel.plot
+        });
+        if leaves {
+            self.leave_house(entity, number, self.last_now_ms);
+        }
         let Some(home) = self.world.get_mut::<Player>(entity).and_then(|mut player| {
             let plot = player.travel.plot?;
             let at = player
@@ -2115,6 +2156,15 @@ impl SimWorld {
             Some(done) => done,
             None => (DECORATION_NOT_OWNER, u16::MAX),
         };
+        tracing::info!(
+            player = number,
+            item,
+            furniture = furniture.is_some(),
+            inside = plot.is_some(),
+            result,
+            index,
+            "house item placed"
+        );
         self.send_travel(
             entity,
             &[ServerMessage::Travel(TravelServerMsg::PlaceItemResult {
@@ -2689,7 +2739,7 @@ mod tests {
     use nw_formats::objectstream::lowercase_crc32;
     use nw_messages::travel::LandmarkRef;
     use nw_messages::{InputPosition, InteractionValidatedMsg};
-    use nw_world::travel_slices::{HousingPlot, Teleporter};
+    use nw_world::travel_slices::{HousingPlot, PlotPoint, PlotWalls, Teleporter};
 
     use super::*;
     use crate::player_content::PlayerContent;
@@ -2732,6 +2782,18 @@ mod tests {
     const INN_LANDING_FORWARD_M: f32 = 3.0;
     /// Where the test player stands, and the plot there.
     const HERE: [f32; 3] = [START_X, 10.0, 50.0];
+    /// The test plot's places inside and outside its house: its door faces +x.
+    const HOUSE_ENTER: [f32; 3] = [START_X + 4.0, 10.0, 51.0];
+    const HOUSE_ENTER_YAW: f32 = -1.5;
+    const HOUSE_EXIT: [f32; 3] = [START_X + 8.0, 10.0, 50.0];
+    /// The test house's walls: around the enter place, not the exit place, [`HERE`] or the
+    /// test door's east side.
+    const HOUSE_WALLS: [[f32; 2]; 4] = [
+        [START_X + 3.0, 8.0],
+        [START_X + 6.0, 8.0],
+        [START_X + 6.0, 12.0],
+        [START_X + 3.0, 12.0],
+    ];
     /// A territory that allows camps and houses (the Hive house plot's).
     const TERRITORY: u16 = 16;
     /// `HouseTypeTier2`: its cost and its fast travel cooldown.
@@ -2787,6 +2849,19 @@ mod tests {
                 slice: "slices/housing/plots/test/city_house_address_001".to_owned(),
                 position: HERE,
                 house_type: TIER_2.to_owned(),
+                enter: Some(PlotPoint {
+                    position: HOUSE_ENTER,
+                    yaw_rad: HOUSE_ENTER_YAW,
+                }),
+                exit: Some(PlotPoint {
+                    position: HOUSE_EXIT,
+                    yaw_rad: 0.0,
+                }),
+                walls: vec![PlotWalls {
+                    corners: HOUSE_WALLS.to_vec(),
+                    floor: 49.0,
+                    height: 6.0,
+                }],
             }],
             HashMap::from([(
                 BED_INDEX,
@@ -3980,9 +4055,72 @@ mod tests {
         assert_eq!(u64::from(taxes_due(&mut world, NOW + 4)), cut);
     }
 
+    /// The house data facet of the test player's first house.
+    fn own_house_facet(world: &SimWorld, entity: Entity) -> u64 {
+        world
+            .world
+            .get::<Player>(entity)
+            .expect("player")
+            .travel
+            .homes()[0]
+            .record
+            .house_data_facet
+    }
+
+    /// The test player picks the house of house data facet `facet` in the plot's housing menu
+    /// (58, then 544).
+    fn enter_from_the_menu(world: &mut SimWorld, entity: Entity, facet: u64, now_ms: u64) {
+        assert!(world.travel_interaction(
+            entity,
+            PLAYER,
+            request(kind::HOUSING_ENTER, 0),
+            b"@ui_housing",
+            now_ms
+        ));
+        call(
+            world,
+            TravelClientMsg::EnterPlot {
+                header: header(component::PLAYER_HOUSING, PLAYER),
+                id: [0; RAW_ID_LEN],
+                facet,
+            },
+            now_ms,
+        );
+    }
+
+    fn inside(world: &SimWorld, entity: Entity) -> Option<[u8; RAW_ID_LEN]> {
+        world
+            .world
+            .get::<Player>(entity)
+            .expect("player")
+            .travel
+            .inside()
+    }
+
+    fn near(found: Position, [x, y, z]: [f32; 3]) -> bool {
+        (found.x - x).abs() < 0.01 && (found.y - y).abs() < 0.01 && (found.z - z).abs() < 0.01
+    }
+
     #[test]
-    fn furniture_leaves_the_bag_and_comes_back_and_the_home_cooldown_holds() {
+    fn a_house_is_entered_by_its_owner_from_the_door_or_the_housing_menu() {
+        // Another player's plot: the door's Enter is refused.
+        let (mut world, entity) = at_purchase_screen(TIER_2_COST);
+        travel_answers(&mut world, NOW);
+        assert!(world.travel_interaction(
+            entity,
+            PLAYER,
+            request(kind::HOUSING_QUICK_ENTER, 0),
+            b"@ui_housing",
+            NOW + 1
+        ));
+        assert_eq!(
+            validated(&answers(&mut world, NOW + 1)),
+            [(kind::HOUSING_QUICK_ENTER, INTERACTION_REFUSED)]
+        );
+        assert_eq!(inside(&world, entity), None, "not its own house");
+        // Its own: the door's Enter puts it in at the enter place.
         let (mut world, entity) = home_owner(TIER_2_COST);
+        travel_answers(&mut world, NOW + 1);
         assert!(world.travel_interaction(
             entity,
             PLAYER,
@@ -3990,6 +4128,113 @@ mod tests {
             b"@ui_housing",
             NOW + 2
         ));
+        assert_eq!(
+            validated(&answers(&mut world, NOW + 2)),
+            [(kind::HOUSING_QUICK_ENTER, ACCEPTED)]
+        );
+        assert_eq!(inside(&world, entity), Some(PLOT), "in through the door");
+        assert!(near(body(&mut world), HOUSE_ENTER), "at the enter place");
+        // The housing HUD's Leave key names no plot: it still leaves.
+        call(
+            &mut world,
+            TravelClientMsg::ExitPlot {
+                header: header(component::PLAYER_HOUSING, PLAYER),
+                plot: PlotRef {
+                    id: [0; RAW_ID_LEN],
+                    facet: 0xffff_ffff_0000_0000,
+                    extra: 0,
+                },
+            },
+            NOW + 3,
+        );
+        assert_eq!(inside(&world, entity), None);
+        assert!(near(body(&mut world), HOUSE_EXIT), "at the exit place");
+        // Another player's house (a facet the player has no house of) is refused.
+        enter_from_the_menu(&mut world, entity, 0x1234, NOW + 3);
+        assert_eq!(inside(&world, entity), None);
+        assert!(
+            travel_answers(&mut world, NOW + 3)
+                .iter()
+                .any(|answer| matches!(answer, TravelServerMsg::FastTravelFailed { .. }))
+        );
+        let facet = own_house_facet(&world, entity);
+        enter_from_the_menu(&mut world, entity, facet, NOW + 4);
+        assert_eq!(inside(&world, entity), Some(PLOT));
+        assert!(near(body(&mut world), HOUSE_ENTER), "at the enter place");
+    }
+
+    #[test]
+    fn a_player_in_its_house_is_put_back_when_it_walks_out_and_leaves_by_the_exit() {
+        let (mut world, entity) = home_owner(TIER_2_COST);
+        let facet = own_house_facet(&world, entity);
+        enter_from_the_menu(&mut world, entity, facet, NOW + 2);
+        answers(&mut world, NOW + 2);
+        // Out of the door, once the placement settled: back in.
+        let later = NOW + 10_000;
+        stand_at(
+            &mut world,
+            [HOUSE_EXIT[0] + 1.0, HOUSE_EXIT[1], HOUSE_EXIT[2]],
+            later,
+        );
+        answers(&mut world, later);
+        assert!(near(body(&mut world), HOUSE_ENTER), "put back in");
+        assert_eq!(inside(&world, entity), Some(PLOT));
+        // A save keeps the exit place.
+        let saved = world.departure(entity).expect("departure").position;
+        assert!(near(saved, HOUSE_EXIT), "saved outside");
+        // The house's exit puts it outside.
+        call(
+            &mut world,
+            TravelClientMsg::ExitPlot {
+                header: header(component::PLAYER_HOUSING, PLAYER),
+                plot: plot_ref(),
+            },
+            later + 1,
+        );
+        assert_eq!(inside(&world, entity), None);
+        assert!(near(body(&mut world), HOUSE_EXIT), "at the exit place");
+        // Outside, a walk anywhere stays where it is.
+        let away = [HOUSE_EXIT[0] + 2.0, HOUSE_EXIT[1], HOUSE_EXIT[2]];
+        stand_at(&mut world, away, later + 20_000);
+        answers(&mut world, later + 20_000);
+        assert!(near(body(&mut world), away));
+    }
+
+    #[test]
+    fn a_player_who_walks_into_a_house_from_the_open_world_is_put_out_at_its_exit() {
+        let (mut world, entity) = at_purchase_screen(TIER_2_COST);
+        answers(&mut world, NOW);
+        let walked_in = [START_X + 4.0, 10.0, 50.0];
+        stand_at(&mut world, walked_in, NOW + 10_000);
+        answers(&mut world, NOW + 10_000);
+        assert!(near(body(&mut world), HOUSE_EXIT), "put out at the exit");
+        assert_eq!(inside(&world, entity), None);
+    }
+    #[test]
+    fn a_fast_travel_home_lands_in_the_house() {
+        let (mut world, entity) = home_owner(TIER_2_COST);
+        call(
+            &mut world,
+            TravelClientMsg::FastTravelHome {
+                header: header(component::PLAYER_HOUSING, PLAYER),
+                plot: plot_ref(),
+            },
+            NOW + 2,
+        );
+        answers(&mut world, NOW + 2 + CHANNEL_MS);
+        assert_eq!(inside(&world, entity), Some(PLOT));
+        assert!(near(body(&mut world), HOUSE_ENTER), "at the enter place");
+        // A fast travel elsewhere ends the stay.
+        call(&mut world, landmark(TERRITORY), NOW + 3 + CHANNEL_MS);
+        answers(&mut world, NOW + 3 + 2 * CHANNEL_MS);
+        assert_eq!(inside(&world, entity), None);
+    }
+
+    #[test]
+    fn furniture_leaves_the_bag_and_comes_back_and_the_home_cooldown_holds() {
+        let (mut world, entity) = home_owner(TIER_2_COST);
+        let facet = own_house_facet(&world, entity);
+        enter_from_the_menu(&mut world, entity, facet, NOW + 2);
         let had_bed = bag_count(&world, entity, BED);
         let placement = ItemPlacement {
             position: [-0.256, -1.217, 5.754],

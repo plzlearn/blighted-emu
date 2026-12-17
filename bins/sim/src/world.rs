@@ -3896,6 +3896,10 @@ impl SimWorld {
             if vitals.health.is_dead() && !vitals.downed() {
                 continue;
             }
+            // A player in its house is alone there.
+            if player.travel.inside().is_some() {
+                continue;
+            }
             seen.push(Seen {
                 entity: player.number,
                 position: body.motion.position(),
@@ -6259,6 +6263,13 @@ impl SimWorld {
         }
         let cards_seconds = started.elapsed().as_secs_f64();
         let input_throttled = self.throttle_window.throttled(now_ms);
+        let housed: HashSet<u64> = self
+            .world
+            .query::<&Player>()
+            .iter(&self.world)
+            .filter(|player| player.travel.inside().is_some())
+            .map(|player| player.number)
+            .collect();
         let near = Neighbourhood {
             grid: &grid,
             positions: everyone.iter().copied().collect(),
@@ -6290,6 +6301,7 @@ impl SimWorld {
             wars: &self.wars,
             war_unix_ms: self.unix_ms(),
             replicas,
+            housed,
             world_id: self.settings.world_id,
             now_ms,
             server_time,
@@ -6863,7 +6875,11 @@ fn departure_of(
         connection: player.connection.clone(),
         character: player.character,
         account: player.account,
-        position: body.motion.position(),
+        // A player in its house is saved outside it: the next login is not in the house.
+        position: player
+            .travel
+            .house_exit()
+            .unwrap_or_else(|| body.motion.position()),
         moved_at_ms: body.motion.moved_ms(),
         quests,
         items,
@@ -7032,6 +7048,8 @@ struct Neighbourhood<'a> {
     war_unix_ms: u64,
     /// Every player as the players who see it get it this tick.
     replicas: HashMap<u64, Replica>,
+    /// The players in a house of theirs: each is alone there.
+    housed: HashSet<u64>,
     /// The world this sim serves: every player's home world.
     world_id: Uuid,
     now_ms: u64,
@@ -7060,6 +7078,8 @@ impl Neighbourhood<'_> {
                 .grid
                 .near(own_position)
                 .filter(|(number, _)| *number != own)
+                // A player in its house sees no one and no one sees it ([`travel`]'s house stays).
+                .filter(|(number, _)| !self.housed.contains(&own) && !self.housed.contains(number))
                 .map(|(number, position)| {
                     let pinned = viewer
                         .zip(self.replicas.get(&number))

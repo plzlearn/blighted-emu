@@ -17,7 +17,7 @@ pub const WORLD_MAGIC: [u8; 4] = *b"NWWF";
 pub const WORLD_FORMAT_VERSION: u16 = 1;
 /// Version of the record types. Raise it when any type in `records` changes; the golden test
 /// in this module fails until it is raised.
-pub const WORLD_SCHEMA_VERSION: u32 = 10;
+pub const WORLD_SCHEMA_VERSION: u32 = 12;
 /// Header fields of the world file.
 pub const WORLD_CONTAINER: ContainerSpec = ContainerSpec {
     magic: WORLD_MAGIC,
@@ -78,7 +78,7 @@ mod tests {
     use crate::slice_data::SpawnedSlice;
     use crate::stations::{CraftingStation, StationGridSide, StationSlice};
     use crate::time_of_day::{TimeOfDay, TimeOfDayPoints, TimedPoint, TimedSlicePath};
-    use crate::travel_slices::{HousingPlot, Teleporter};
+    use crate::travel_slices::{HousingPlot, PlotPoint, PlotWalls, Teleporter};
 
     const BUILD: &str = "22469132";
     /// A spawned slice id with every byte set.
@@ -102,7 +102,9 @@ mod tests {
         0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 1, 1, 114, 1, 0, 0, 128, 63, 0, 0, 0, 64, 0, 0, 64, 64,
         1, 5, 1, 1, 1, 14, 80, 79, 73, 95, 71, 114, 97, 122, 101, 95, 76, 79, 79, 80, 0, 0, 112,
         65, 0, 0, 52, 66, 0, 1, 1, 1, 112, 1, 1, 114, 1, 135, 131, 134, 140, 152, 176, 224, 192,
-        129, 1, 1, 120, 0, 0, 128, 63, 0, 0, 0, 64, 0, 0, 64, 64, 1, 104, 1, 1, 99, 0, 0, 128, 63,
+        129, 1, 1, 120, 0, 0, 128, 63, 0, 0, 0, 64, 0, 0, 64, 64, 1, 104, 1, 0, 0, 128, 63, 0, 0,
+        0, 64, 0, 0, 64, 64, 0, 0, 0, 63, 0, 1, 3, 0, 0, 128, 63, 0, 0, 0, 64, 0, 0, 64, 64, 0, 0,
+        128, 64, 0, 0, 160, 64, 0, 0, 192, 64, 0, 0, 128, 63, 0, 0, 0, 64, 1, 1, 99, 0, 0, 128, 63,
         0, 0, 0, 64, 0, 0, 64, 64, 0, 0, 192, 63, 200, 1, 2, 0, 1, 103, 1, 1, 116, 1, 135, 131,
         134, 140, 152, 176, 224, 192, 129, 1, 1, 1, 117, 1, 134, 128, 128, 128, 8, 1, 0, 1, 0, 1,
         1, 135, 128, 128, 128, 8, 1, 0, 1, 0, 1, 1, 1, 113, 1, 0, 1, 0, 1, 2, 0, 1, 103, 128, 1, 1,
@@ -188,6 +190,7 @@ mod tests {
                 slice: "x".to_owned(),
                 variant: "w".to_owned(),
                 position,
+                yaw_rad: 0.0,
             }],
             stations: vec![CraftingStation {
                 id: SPAWNED_ID,
@@ -245,6 +248,16 @@ mod tests {
                 slice: "x".to_owned(),
                 position,
                 house_type: "h".to_owned(),
+                enter: Some(PlotPoint {
+                    position,
+                    yaw_rad: 0.5,
+                }),
+                exit: None,
+                walls: vec![PlotWalls {
+                    corners: vec![[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]],
+                    floor: 1.0,
+                    height: 2.0,
+                }],
             }],
             teleporters: vec![Teleporter {
                 capital: "c".to_owned(),

@@ -25,7 +25,7 @@ use nw_world::WorldFile;
 use nw_world::capitals::capital_id;
 use nw_world::metadata::{OUTPOST_LANDMARK_TYPE, SETTLEMENT_LANDMARK_TYPE, SHRINE_LANDMARK_TYPE};
 use nw_world::records::{Capital, Landmark};
-use nw_world::travel_slices::{HousingPlot, Teleporter, rotate};
+use nw_world::travel_slices::{HousingPlot, PlotPoint, PlotWalls, Teleporter, rotate};
 
 use crate::retail_home_points::{FAST_TRAVEL_POINTS, RetailTownPoint, TOWN_POINTS};
 
@@ -120,6 +120,9 @@ const NO_ROTATION: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 /// How far from a plot's slice origin a player may stand to name it when its id is not a level
 /// plot's (best guess: the plots of a street are 20 to 40 m apart).
 const BEST_GUESS_PLOT_REACH_M: f32 = 30.0;
+/// How far from a plot's slice origin its house's walls may reach (our choice: the largest
+/// house is about 20 m across).
+const WALLED_REACH_M: f32 = 30.0;
 /// A teleporter whose `m_channelDuration` is 0 channels as a fast travel (Observed: 9 retail
 /// events answered 10.0 s later; 1 for the 1 s ones).
 const TELEPORTER_CHANNEL_UNIT_MS: u64 = 1_000;
@@ -150,6 +153,12 @@ pub struct Plot {
     pub position: [f32; 3],
     /// Its house type.
     pub house_type: usize,
+    /// Where a player who enters the house stands, when the level says.
+    pub enter: Option<PlotPoint>,
+    /// Where a player who leaves the house stands, when the level says.
+    pub exit: Option<PlotPoint>,
+    /// The house's walls, as the level gives them.
+    pub walls: Vec<PlotWalls>,
 }
 
 /// Where a teleporter goes.
@@ -548,6 +557,9 @@ impl TravelRules {
                     id: plot.id,
                     position: plot.position,
                     house_type,
+                    enter: plot.enter,
+                    exit: plot.exit,
+                    walls: plot.walls.clone(),
                 })
             })
             .collect();
@@ -598,6 +610,18 @@ impl TravelRules {
                 .filter(|(_, distance)| *distance <= BEST_GUESS_PLOT_REACH_M)
                 .min_by(|(_, a), (_, b)| a.total_cmp(b))
                 .map(|(plot, _)| plot)
+        })
+    }
+
+    /// The plot whose house walls hold `at` (world), widened by `slack_m` below the floor.
+    pub fn walled_plot(&self, at: [f32; 3], slack_m: f32) -> Option<&Plot> {
+        let raised = [at[0], at[1], at[2] + slack_m];
+        self.plots.iter().find(|plot| {
+            let near = (plot.position[0] - at[0]).hypot(plot.position[1] - at[1]) <= WALLED_REACH_M;
+            near && plot
+                .walls
+                .iter()
+                .any(|walls| walls.holds(at) || walls.holds(raised))
         })
     }
 
@@ -1416,6 +1440,7 @@ mod tests {
             slice: "slices/housing/plots/test/cityn_house_address_002".to_owned(),
             position: SHRINE,
             house_type: "housetypetier4".to_owned(),
+            ..HousingPlot::default()
         };
         let rules = rules()
             .with_housing(vec![house_type], &[plot], HashMap::new())

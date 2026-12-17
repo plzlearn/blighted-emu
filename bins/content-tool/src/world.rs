@@ -32,7 +32,7 @@ use nw_world::stations::{CraftingStation, StationSlice};
 use nw_world::time_of_day::{
     TimeOfDayPoints, TimedHolder, TimedSlice, TimedSlicePath, points_under,
 };
-use nw_world::travel_slices::{HousingPlot, TeleporterSlice, plot_house_type};
+use nw_world::travel_slices::{HousingPlot, PlotSlice, TeleporterSlice};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -581,8 +581,8 @@ pub fn run_world(
             if let Some(station) = StationSlice::of(&root) {
                 stations.insert(path.to_owned(), station);
             }
-            if let Some(house_type) = plot_house_type(&root) {
-                plots.insert(path.to_owned(), house_type);
+            if let Some(plot) = PlotSlice::of(&root) {
+                plots.insert(path.to_owned(), plot);
             }
             Ok::<(), ToolError>(())
         },
@@ -882,17 +882,14 @@ fn instanced_gathers(
     capitals.chain(spawned).collect()
 }
 
-/// The spawned slices whose `.dynamicslice` is a house plot of `plots` (house type by pak path).
-fn plots_of(spawned: &[SpawnedSlice], plots: &HashMap<String, String>) -> Vec<HousingPlot> {
+/// The spawned slices whose `.dynamicslice` is a house plot of `plots` (by pak path), with
+/// their places inside and outside the house.
+fn plots_of(spawned: &[SpawnedSlice], plots: &HashMap<String, PlotSlice>) -> Vec<HousingPlot> {
     spawned
         .iter()
         .filter_map(|slice| {
-            Some(HousingPlot {
-                id: slice.id,
-                slice: slice.slice.clone(),
-                position: slice.position,
-                house_type: plots.get(&slice_file(&slice.slice))?.clone(),
-            })
+            let plot = plots.get(&slice_file(&slice.slice))?;
+            Some(plot.at(slice.id, &slice.slice, slice.position, slice.yaw_rad))
         })
         .collect()
 }
@@ -1420,6 +1417,7 @@ mod tests {
             slice: slice.to_owned(),
             variant: String::new(),
             position: [0.0; 3],
+            yaw_rad: 0.0,
         };
         let world = WorldFile {
             capitals: vec![capital("chest", CHEST_ASSET), capital("lock", LOCK_ASSET)],

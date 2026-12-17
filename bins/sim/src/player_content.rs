@@ -2563,6 +2563,7 @@ mod tests {
             slice: slice.to_owned(),
             variant: String::new(),
             position: GONG_AT,
+            yaw_rad: 0.0,
         };
         let objects = QuestObjects::build(
             &[point],
