@@ -705,6 +705,9 @@ pub enum ReplicatedKind {
     PlacementObstruction,
     /// An interact component ([`INTERACT_TYPE`]).
     Interact,
+    /// A variation data component ([`VARIATION_DATA_TYPE`]): its replica is the variant row the
+    /// slice shows (`MB::VariationComponentReplicatedState`).
+    Variation,
 }
 
 /// One replicated component of an entity: its kind and its replica index (its component number
@@ -960,6 +963,18 @@ impl SliceScript {
             .iter()
             .flat_map(|entity| &entity.replicated)
             .find(|component| matches!(component.kind, ReplicatedKind::Interact))
+            .map(|component| u64::from(component.index))
+    }
+
+    /// The component of the slice's first variation state, when it has one: the variant row its
+    /// variation data component shows. Observed: the lost present's root names
+    /// `Gatherable_Holiday` `WinterConv_LostPresent` at replica index 1, and its present mesh is
+    /// the `Visual_Healthy` slice of that variant's row.
+    pub fn variation_component(&self) -> Option<u64> {
+        self.entities
+            .iter()
+            .flat_map(|entity| &entity.replicated)
+            .find(|component| matches!(component.kind, ReplicatedKind::Variation))
             .map(|component| u64::from(component.index))
     }
 
@@ -1719,6 +1734,7 @@ fn replicated(
         },
         PLACEMENT_OBSTRUCTION_TYPE => ReplicatedKind::PlacementObstruction,
         INTERACT_TYPE => ReplicatedKind::Interact,
+        VARIATION_DATA_TYPE => ReplicatedKind::Variation,
         _ => return Ok(None),
     };
     let index = find(component, REPLICA_INDEX_NAME, FIELD_DEPTH).map_or(Ok(0), Element::as_u32)?;

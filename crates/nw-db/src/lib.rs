@@ -222,10 +222,10 @@ pub use territory::{
     territory_owners,
 };
 pub use town_projects::{
-    LifestyleBuff, PROJECT_ACTIVE, PROJECT_BLOCKING, PROJECT_CANCELLED, PROJECT_COMPLETED,
-    PROJECT_EXPIRED, ProjectBuff, ProjectProgress, ProjectRefusal, ProjectStart, ProjectStarted,
-    TownProject, add_project_points, advance_town_projects, cancel_town_project, lifestyle_buffs,
-    start_town_project, town_projects,
+    EventProject, LifestyleBuff, PROJECT_ACTIVE, PROJECT_BLOCKING, PROJECT_CANCELLED,
+    PROJECT_COMPLETED, PROJECT_EXPIRED, ProjectBuff, ProjectProgress, ProjectRefusal, ProjectStart,
+    ProjectStarted, TownProject, add_project_points, advance_town_projects, cancel_town_project,
+    lifestyle_buffs, run_event_projects, start_town_project, sync_project_needs, town_projects,
 };
 pub use trading_post::AUDIT_TRADE as ECONOMY_KIND_PLAYER_TRADE;
 pub use trading_post::{

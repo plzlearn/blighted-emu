@@ -4,7 +4,8 @@
 //! it. The seed (`FUN_143a37340` -> `FUN_1439d3b90`) is the low 32 bits of the FNV-1a 64 hash of
 //! the player's `characterId` text, plus the territory id, plus the start of the period in
 //! minutes since 2000-01-01: `t + c/2` rounded down to a whole `c`, `c` the period
-//! ([`MISSION_PERIOD_MINUTES`]). Retail proof: the seeds of two characters
+//! (`javelin.territory-progression-mission-cooldown-min`, retail 30: the client reads the same
+//! remote config key, [`nw_content::gameplay_config::GameplayConfig::mission_period_minutes`]). Retail proof: the seeds of two characters
 //! (`Hivetownboardmissions` territory 6, 237811823 for the takes at 24.0 s and 237811853 for the
 //! takes at 585.5 s of the next period; `Playthrough_Part_04` territory 2, 2261767683 at
 //! 932.7 s) are exactly this for their `characterId`.
@@ -28,10 +29,6 @@ use uuid::Uuid;
 
 use super::{Player, SimWorld};
 
-/// The refresh period of the town board missions, in minutes: retail
-/// `javelin.territory-progression-mission-cooldown-min` (Observed: retail seeds of one character
-/// step by 30 from one period to the next; the client default is 1).
-const MISSION_PERIOD_MINUTES: u64 = 30;
 const MS_PER_MINUTE: u64 = 60_000;
 /// FNV-1a 64 offset basis and prime (`FUN_1439d3b90`: the low 32 bits `0x84222325` and `0x1b3`).
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -47,10 +44,10 @@ fn fnv1a_low32(text: &[u8]) -> u32 {
 }
 
 /// The town board seed of territory `territory` for character `character` at server time
-/// `server_ms` (ms since 2000-01-01).
-fn mission_seed(character: Uuid, territory: u16, server_ms: u64) -> u32 {
-    let minutes = server_ms / MS_PER_MINUTE + MISSION_PERIOD_MINUTES / 2;
-    let period_start = minutes - minutes % MISSION_PERIOD_MINUTES;
+/// `server_ms` (ms since 2000-01-01), with a refresh period of `period` minutes.
+fn mission_seed(character: Uuid, territory: u16, server_ms: u64, period: u64) -> u32 {
+    let minutes = server_ms / MS_PER_MINUTE + period / 2;
+    let period_start = minutes - minutes % period;
     // The client adds in 32 bits.
     fnv1a_low32(character.hyphenated().to_string().as_bytes())
         .wrapping_add(u32::from(territory))
@@ -91,13 +88,14 @@ impl SimWorld {
     /// gets the whole map.
     pub(super) fn note_community_goal(&mut self, number: u64, territory: u16, mission: u32) {
         let server_ms = self.server_ms;
+        let period = self.content.gameplay.mission_period_minutes();
         let Some(mut player) = self
             .player_by_number(number)
             .and_then(|entity| self.world.get_mut::<Player>(entity))
         else {
             return;
         };
-        let seed = mission_seed(player.character, territory, server_ms);
+        let seed = mission_seed(player.character, territory, server_ms, period);
         let goals = &mut player.community_goals;
         match goals.iter_mut().find(|goal| goal.territory == territory) {
             Some(goal) if goal.mission_seed == seed => goal.unavailable_missions.push(mission),
@@ -159,6 +157,8 @@ mod tests {
     /// A territory with no take yet.
     const OTHER_TERRITORY: u16 = 12;
     const PLAYER: u64 = 1;
+    /// Retail's refresh period, minutes.
+    const RETAIL_PERIOD: u64 = 30;
 
     fn character(text: &str) -> Uuid {
         Uuid::parse_str(text).expect("character id")
@@ -168,11 +168,16 @@ mod tests {
     fn the_seed_is_the_retail_one_of_each_character_territory_and_period() {
         let hive = character(HIVE_CHARACTER);
         assert_eq!(
-            mission_seed(hive, HIVE_TERRITORY, HIVE_FIRST_TAKE_MS),
+            mission_seed(hive, HIVE_TERRITORY, HIVE_FIRST_TAKE_MS, RETAIL_PERIOD),
             HIVE_FIRST_SEED
         );
         assert_eq!(
-            mission_seed(hive, HIVE_TERRITORY, HIVE_NEXT_PERIOD_TAKE_MS),
+            mission_seed(
+                hive,
+                HIVE_TERRITORY,
+                HIVE_NEXT_PERIOD_TAKE_MS,
+                RETAIL_PERIOD
+            ),
             HIVE_NEXT_SEED,
             "the next period's seed is 30 above"
         );
@@ -180,7 +185,8 @@ mod tests {
             mission_seed(
                 character(PLAYTHROUGH_CHARACTER),
                 PLAYTHROUGH_TERRITORY,
-                PLAYTHROUGH_MS
+                PLAYTHROUGH_MS,
+                RETAIL_PERIOD
             ),
             PLAYTHROUGH_SEED
         );
@@ -236,6 +242,7 @@ mod tests {
             character(HIVE_CHARACTER),
             OTHER_TERRITORY,
             HIVE_FIRST_TAKE_MS,
+            RETAIL_PERIOD,
         );
         world.note_community_goal(PLAYER, OTHER_TERRITORY, FIRST_MISSION);
         let first_period = vec![

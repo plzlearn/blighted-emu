@@ -53,11 +53,15 @@ impl GameSource {
 
     /// Calls `visit` for every datasheet, in sorted pak order and sorted entry path order.
     /// Returns the number of datasheets.
+    ///
+    /// A path that several paks hold is read from the first of them only, as the client reads
+    /// it: an override pak (the ProjectNP client patch, whose name sorts first) replaces the
+    /// game's table instead of adding a second copy of its rows.
     pub fn for_each_datasheet<E: From<SourceError>>(
         &self,
         mut visit: impl FnMut(&str, Datasheet) -> Result<(), E>,
     ) -> Result<usize, E> {
-        self.for_each_entry(
+        self.for_each_first_copy(
             |path| path.ends_with(DATASHEET_EXTENSION),
             |path, bytes| {
                 let sheet = Datasheet::parse(&bytes).map_err(|source| SourceError::Datasheet {
@@ -69,13 +73,13 @@ impl GameSource {
         )
     }
 
-    /// Calls `visit` for every `localization/en-us/*.loc.xml` file, in the same order rules as
-    /// [`GameSource::for_each_datasheet`]. Returns the number of files.
+    /// Calls `visit` for every `localization/en-us/*.loc.xml` file, in the same order and
+    /// first copy rules as [`GameSource::for_each_datasheet`]. Returns the number of files.
     pub fn for_each_en_us_text<E: From<SourceError>>(
         &self,
         mut visit: impl FnMut(&str, LocFile) -> Result<(), E>,
     ) -> Result<usize, E> {
-        self.for_each_entry(
+        self.for_each_first_copy(
             |path| path.starts_with(EN_US_TEXT_PREFIX) && path.ends_with(LOC_EXTENSION),
             |path, bytes| {
                 let file = parse_loc_xml(&bytes).map_err(|source| SourceError::Loc {
@@ -85,6 +89,23 @@ impl GameSource {
                 visit(path, file)
             },
         )
+    }
+
+    /// As [`GameSource::for_each_entry`], but a path that an earlier pak held already is
+    /// skipped. Returns the number of entries visited.
+    fn for_each_first_copy<E: From<SourceError>>(
+        &self,
+        select: impl Fn(&str) -> bool,
+        mut visit: impl FnMut(&str, Vec<u8>) -> Result<(), E>,
+    ) -> Result<usize, E> {
+        let mut seen = std::collections::HashSet::new();
+        self.for_each_entry::<E>(select, |path, bytes| {
+            if seen.insert(path.to_owned()) {
+                visit(path, bytes)?;
+            }
+            Ok(())
+        })?;
+        Ok(seen.len())
     }
 
     /// Calls `visit` for every entry whose path passes `select`, in sorted pak order and sorted

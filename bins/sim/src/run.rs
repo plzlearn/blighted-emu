@@ -213,6 +213,7 @@ pub fn load_level(config: &SimConfig, content_dir: &Path) -> Result<LoadedLevel,
     let world_file = Arc::new(world_file);
     let level_collision =
         LevelCollision::load(&layout, &config.level).map_err(RunError::Collision)?;
+    let level_bodies = level_collision.bodies.len();
     log_memory("world file and level collision");
     let deferred = level_collision.deferred.clone();
     // The mobs' solids are the level's but the bodies that block only players, plus the bodies
@@ -458,6 +459,31 @@ pub fn load_level(config: &SimConfig, content_dir: &Path) -> Result<LoadedLevel,
         AssetSolids::of(&deferred_level, &collision, &content.tutorial_level.assets);
     content.slice_solids = SliceSolids::of(&deferred_level, &collision);
     content.level_solids = crate::player_content::LevelSolids(Some(Arc::clone(&collision)));
+    match nw_world::seasonal_solids::SeasonalSolids::load(&layout, &config.level) {
+        Ok(Some(solids)) if solids.bodies != level_bodies => {
+            tracing::warn!(
+                listed_for = solids.bodies,
+                level_bodies,
+                "no seasonal solids: the file lists the bodies of another collision file; run \
+                 content-tool seasonal-solids again after a collision build"
+            );
+        }
+        Ok(Some(solids)) => {
+            for event in &solids.events {
+                tracing::info!(
+                    schedule = %event.schedule,
+                    open_only = event.open_only.len(),
+                    closed_only = event.closed_only.len(),
+                    "seasonal solids"
+                );
+            }
+            content.seasonal_solids = solids;
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(%error, "no seasonal solids: every body of the level collision stands");
+        }
+    }
     content.trading_post = config.trading_post.clone();
     content.store = store_table(&bundle.tables, &bundle.text);
     // ProjectNP: `!find` looks items up by their English names.

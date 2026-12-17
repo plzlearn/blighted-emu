@@ -3791,7 +3791,13 @@ impl SimWorld {
                 "open world encounter roots"
             );
             self.encounter_objects = self.open_world_objects();
-            let made = self.encounter_objects.add_pak_objects(&script.pak_objects);
+            let rows = &self.content.variation_rows;
+            let made = self
+                .encounter_objects
+                .add_pak_objects(&script.pak_objects, |variant| {
+                    rows.row(&variant.table, &variant.id)
+                })
+                + self.encounter_objects.add_pak_visuals(&script.pak_visuals);
             self.gatherable_spawners =
                 super::gatherable_spawners::GatherableSpawners::new(&script.gatherable_spawners);
             tracing::info!(
@@ -3842,6 +3848,8 @@ impl SimWorld {
         self.show_encounters(&mut run, &owned, now_ms);
         self.world_events = Some(run);
         self.tick_gatherable_spawners(now_ms);
+        self.tick_town_trees();
+        self.tick_seasonal_solids();
     }
 
     /// The start objects of the open world's encounters table, each with the variation row of

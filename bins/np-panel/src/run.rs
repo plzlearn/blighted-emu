@@ -121,11 +121,14 @@ pub fn serve(config_path: &Path) -> Result<(), RunError> {
         let mut state = AppState::new(store.clone(), hasher, config.hosts())
             .with_secure_cookie(config.secure_cookie);
         if let Some(console) = &config.console {
-            state = state.with_console(Console::start(
-                console.logs_dir.clone(),
-                Duration::from_millis(console.sample_interval_ms),
-                closing.clone(),
-            ));
+            state = state.with_console(
+                Console::start(
+                    console.logs_dir.clone(),
+                    Duration::from_millis(console.sample_interval_ms),
+                    closing.clone(),
+                )
+                .with_edge_config(console.edge_config.clone()),
+            );
         }
         if let Some(performance) = &config.performance {
             let perf = Perf::start(performance, state.console.clone(), closing.clone());

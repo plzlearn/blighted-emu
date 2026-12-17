@@ -1215,6 +1215,9 @@ pub struct PlayerContent {
     /// The players' index of the level collision, to turn off the solids of a gathered node
     /// (`world::gathering`); none until the sim sets it.
     pub level_solids: LevelSolids,
+    /// The bodies of the level collision that stand only while a seasonal event is open or
+    /// closed (`world::seasonal_solids`); none until the sim loads their file.
+    pub seasonal_solids: nw_world::seasonal_solids::SeasonalSolids,
     /// The root groups of the open world's encounter slices, in the town props table form;
     /// empty until the sim loads their file.
     pub encounter_roots: nw_content::town_props::TownProps,
@@ -2131,6 +2134,7 @@ impl PlayerContent {
             station_buildings: nw_content::station_buildings::StationBuildings::default(),
             slice_solids: SliceSolids::default(),
             level_solids: LevelSolids::default(),
+            seasonal_solids: nw_world::seasonal_solids::SeasonalSolids::default(),
             encounter_roots: nw_content::town_props::TownProps::default(),
             encounter_objects: nw_content::town_props::TownProps::default(),
             entrance_entities: Vec::new(),

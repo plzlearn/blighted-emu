@@ -947,6 +947,7 @@ pub(super) fn open_run(
             trigger_areas: Vec::new(),
             gatherable_spawners: Vec::new(),
             pak_objects: Vec::new(),
+            pak_visuals: Vec::new(),
         },
         placed: Vec::new(),
         gameplay: spawns.gameplay,

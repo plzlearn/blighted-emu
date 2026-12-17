@@ -197,6 +197,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth_routes())
         .merge(console_routes())
         .merge(planned_routes())
+        .merge(crate::console::seasonal::seasonal_routes())
         .merge(perf_routes())
         .merge(players_routes())
         .merge(map_routes())

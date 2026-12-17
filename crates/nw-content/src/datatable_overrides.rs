@@ -17,12 +17,18 @@
 //! row's key cell (`LootLimitID`, `Rank`, `AfkModeId`). The client skips a line it cannot
 //! parse; this server refuses to start instead, so no override is lost without notice. The
 //! table types of the retail lines are supported: [`LootLimitData`],
-//! [`CategoricalProgressionRankData`] and [`AfkModeData`]; a line for another type is refused.
+//! [`CategoricalProgressionRankData`] and [`AfkModeData`], and the number columns of the town
+//! projects, [`TerritoryProgressionData`] (row name `ProjectId`), and the points of their
+//! missions, [`MissionData`] `CommunityGoalAmount` (row name `MissionID`): ProjectNP test
+//! settings, no retail line; a line for another type is refused.
 
 use std::path::Path;
 
 use crate::Tables;
-use crate::generated::{AfkModeData, CategoricalProgressionRankData, LootLimitData};
+use crate::generated::{
+    AfkModeData, CategoricalProgressionRankData, LootLimitData, MissionData,
+    TerritoryProgressionData,
+};
 use crate::table::{FromDatasheet, Table};
 
 /// Separates the entries of a line.
@@ -168,6 +174,10 @@ pub fn apply(
                 apply_to(&mut tables.categorical_progression_rank_data, line)
             }
             AfkModeData::TYPE_NAME => apply_to(&mut tables.afk_mode_data, line),
+            TerritoryProgressionData::TYPE_NAME => {
+                apply_to(&mut tables.territory_progression_data, line)
+            }
+            MissionData::TYPE_NAME => apply_to(&mut tables.mission_data, line),
             other => Err(DatatableOverrideError::UnsupportedType(other.to_owned())),
         }?;
     }
@@ -343,6 +353,42 @@ impl OverrideRow for AfkModeData {
                 self.update_player_population_check_delay_seconds = whole(value)?;
             }
             "WarnSeconds" => self.warn_seconds = whole(value)?,
+            _ => return Err(NOT_A_COLUMN),
+        }
+        Ok(())
+    }
+}
+
+/// Only the points a town board mission gives its project.
+impl OverrideRow for MissionData {
+    fn key(&self) -> String {
+        self.mission_id.clone()
+    }
+
+    fn set(&mut self, column: &str, value: &str) -> Result<(), &'static str> {
+        match column {
+            "CommunityGoalAmount" => self.community_goal_amount = optional_whole(value)?,
+            _ => return Err(NOT_A_COLUMN),
+        }
+        Ok(())
+    }
+}
+
+/// Only the number columns: the points a project needs, how long it runs, its cost and its
+/// buff's duration.
+impl OverrideRow for TerritoryProgressionData {
+    fn key(&self) -> String {
+        self.project_id.clone()
+    }
+
+    fn set(&mut self, column: &str, value: &str) -> Result<(), &'static str> {
+        match column {
+            "TerritoryProgressionNeeded" => self.territory_progression_needed = whole(value)?,
+            "CompletionTimeMinutes" => self.completion_time_minutes = whole(value)?,
+            "Cost" => self.cost = whole(value)?,
+            "LifestyleBuffEffectDuration" => {
+                self.lifestyle_buff_effect_duration = optional_whole(value)?;
+            }
             _ => return Err(NOT_A_COLUMN),
         }
         Ok(())
@@ -538,6 +584,64 @@ mod tests {
         assert!(matches!(
             refused("JavelinData_LootLimits,LootLimitData,GypsumGreen,IsReplicated:maybe"),
             DatatableOverrideError::Cell { .. }
+        ));
+    }
+
+    #[test]
+    fn a_town_project_takes_its_number_columns_only() {
+        // `BlacksmithProjectId` of the retail table (content bundle 25810808).
+        let blacksmith = TerritoryProgressionData {
+            button_label: "@ui_upgrade_button_BlacksmithProjectId".to_owned(),
+            chat_notification_title: "@ui_upgrade_titleNoMarkup_BlacksmithProjectId".to_owned(),
+            completion_time_minutes: 1440,
+            cost: 10_000,
+            crafting_azoth_discount: Some(0.2),
+            current_tier: 2,
+            description: "@ui_upgrade_desc_BlacksmithProjectId".to_owned(),
+            display_column: "Settlement".to_owned(),
+            icon: String::new(),
+            image: String::new(),
+            level: 1,
+            lifestyle_buff_effect_duration: None,
+            lifestyle_buff_effect_id: None,
+            next_level_project_id: Some("BlacksmithProjectId2".to_owned()),
+            prev_level_project_id: None,
+            progression_category: "Blacksmithing".to_owned(),
+            progression_category_name: "@blacksmith_station".to_owned(),
+            progression_level: 1,
+            project_id: "BlacksmithProjectId".to_owned(),
+            project_type: "Settlement".to_owned(),
+            territory_progression_needed: 900,
+            title: "@ui_upgrade_title_BlacksmithProjectId".to_owned(),
+        };
+        let mut tables = Tables {
+            territory_progression_data: vec![table(
+                "datatables/javelindata_territoryprogression.datasheet",
+                vec![blacksmith],
+            )],
+            ..Tables::default()
+        };
+        let lines = parsed(&[
+            "JavelinData_TerritoryProgression, TerritoryProgressionData, BlacksmithProjectId, TerritoryProgressionNeeded:90, CompletionTimeMinutes:60",
+        ]);
+        apply(&mut tables, &lines).expect("applied");
+        let row = &tables.territory_progression_data[0].rows[0];
+        assert_eq!(
+            (
+                row.territory_progression_needed,
+                row.completion_time_minutes
+            ),
+            (90, 60)
+        );
+        let title = parsed(&[
+            "JavelinData_TerritoryProgression, TerritoryProgressionData, BlacksmithProjectId, Title:x",
+        ]);
+        assert!(matches!(
+            apply(&mut tables, &title),
+            Err(DatatableOverrideError::Cell {
+                reason: NOT_A_COLUMN,
+                ..
+            })
         ));
     }
 }

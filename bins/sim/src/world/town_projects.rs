@@ -143,6 +143,41 @@ pub(crate) struct ProjectPoints {
     pub(crate) at_ms: u64,
 }
 
+/// The Event projects the next territory read runs ([`nw_db::run_event_projects`],
+/// [`super::town_trees`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct EventRun {
+    /// The territories with a town tree.
+    pub(crate) territories: Vec<u16>,
+    /// Each tier's project, by tier from 1.
+    pub(crate) projects: Vec<nw_db::EventProject>,
+    /// When, Unix ms.
+    pub(crate) now_ms: u64,
+    /// When a running project ends unless a later read runs it on, Unix ms.
+    pub(crate) ends_ms: u64,
+}
+
+impl EventRun {
+    /// Runs the Event projects against the world database (logged when it fails).
+    pub(crate) async fn run(&self, world: &PgPool) {
+        match nw_db::run_event_projects(
+            world,
+            &self.territories,
+            EVENT,
+            super::town_trees::EVENT_UPGRADE,
+            &self.projects,
+            self.now_ms,
+            self.ends_ms,
+        )
+        .await
+        {
+            Ok(0) => {}
+            Ok(started) => tracing::info!(started, "town Event projects started"),
+            Err(error) => tracing::error!(%error, "town Event projects not run"),
+        }
+    }
+}
+
 /// The town projects and the running lifestyle buffs of every territory, as last read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ProjectSlots {

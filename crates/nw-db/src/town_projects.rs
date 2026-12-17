@@ -64,7 +64,8 @@ pub struct TownProject {
     pub points: u32,
     /// The points it needs.
     pub needed: u32,
-    /// The company that started it.
+    /// The company that started it; the nil id for an Event project, which no company starts
+    /// ([`run_event_projects`]).
     pub company: Uuid,
     /// When it started and when it ends, Unix ms.
     pub started_ms: u64,
@@ -231,7 +232,9 @@ fn project_of(columns: ProjectColumns) -> Result<TownProject, DbError> {
 pub async fn town_projects(world: &PgPool) -> Result<Vec<TownProject>, DbError> {
     let rows: Vec<ProjectColumns> = sqlx::query_as(
         "SELECT territory_id, progression_type, project_crc, upgrade_id, level, buff_crc, \
-         buff_ms, state, points, needed, company_id, started_ms, ends_ms FROM territory_project \
+         buff_ms, state, points, needed, \
+         COALESCE(company_id, '00000000-0000-0000-0000-000000000000'::UUID), started_ms, ends_ms \
+         FROM territory_project \
          ORDER BY territory_id, progression_type",
     )
     .fetch_all(world)
@@ -488,6 +491,155 @@ pub async fn add_project_points(
     }
     transaction.commit().await?;
     Ok(ProjectProgress::Completed)
+}
+
+/// Gives each Active project of the world the points its content row needs now, `needs` being
+/// `(project CRC-32, TerritoryProgressionNeeded)`: a row keeps the needed points of its start,
+/// so a content change (a datasheet override) reaches the running projects only here. A
+/// project that then has its needed points completes at Unix ms `at_ms`
+/// ([`add_project_points`] with no points). The count of projects changed.
+///
+/// # Errors
+///
+/// Returns [`DbError::Database`] when a query fails and [`DbError::OutOfRange`] for a value the
+/// columns cannot hold.
+pub async fn sync_project_needs(
+    world: &PgPool,
+    needs: &[(u32, u32)],
+    at_ms: u64,
+) -> Result<u64, DbError> {
+    let crcs: Vec<i64> = needs.iter().map(|(crc, _)| i64::from(*crc)).collect();
+    let needed = needs
+        .iter()
+        .map(|(_, needed)| narrow::<i32>(i64::from(*needed), NUMBER_FIELD))
+        .collect::<Result<Vec<_>, _>>()?;
+    let changed: Vec<(i16, i16, Option<i16>, i32, i32)> = sqlx::query_as(
+        "UPDATE territory_project AS project SET needed = need.needed \
+         FROM UNNEST($1::BIGINT[], $2::INTEGER[]) AS need(crc, needed) \
+         WHERE project.project_crc = need.crc AND project.state = $3 \
+         AND project.needed <> need.needed \
+         RETURNING project.territory_id, project.progression_type, project.upgrade_id, \
+         project.points, project.needed",
+    )
+    .bind(&crcs)
+    .bind(&needed)
+    .bind(i16::from(PROJECT_ACTIVE))
+    .fetch_all(world)
+    .await?;
+    for (territory, kind, upgrade, points, needed) in &changed {
+        if points < needed {
+            continue;
+        }
+        add_project_points(
+            world,
+            narrow(i64::from(*territory), TERRITORY_FIELD)?,
+            narrow(i64::from(*kind), NUMBER_FIELD)?,
+            upgrade
+                .map(|upgrade| narrow(i64::from(upgrade), NUMBER_FIELD))
+                .transpose()?,
+            0,
+            at_ms,
+        )
+        .await?;
+    }
+    Ok(u64::try_from(changed.len()).unwrap_or(u64::MAX))
+}
+
+/// One tier's Event project ([`run_event_projects`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventProject {
+    /// The CRC-32 of its lowercase `ProjectId`.
+    pub project: u32,
+    /// `TerritoryProgressionNeeded`: the points it needs.
+    pub needed: u32,
+}
+
+/// Runs the Event project of each territory of `territories` at Unix ms `now_ms` (world
+/// migration 5006): the project of the territory's tier of `upgrade` (`projects[tier - 1]`; a
+/// territory without that upgrade has tier 1), Active of progression type `kind` until
+/// `ends_ms`, its points kept while the same project runs; its completion
+/// ([`add_project_points`]) raises the tier to the next one. A territory past the last project
+/// runs none. No company starts it, so the row names none. The count of projects started.
+///
+/// Every sim runs this at its territory read: a start that another sim made already (the same
+/// project Active) changes nothing but the end.
+///
+/// # Errors
+///
+/// Returns [`DbError::Database`] when a query fails and [`DbError::OutOfRange`] for a value the
+/// columns cannot hold.
+pub async fn run_event_projects(
+    world: &PgPool,
+    territories: &[u16],
+    kind: u8,
+    upgrade: u8,
+    projects: &[EventProject],
+    now_ms: u64,
+    ends_ms: u64,
+) -> Result<u64, DbError> {
+    let now = to_column(now_ms, TIME_FIELD)?;
+    let ends = to_column(ends_ms, TIME_FIELD)?;
+    let crcs: Vec<i64> = projects
+        .iter()
+        .map(|project| i64::from(project.project))
+        .collect();
+    let needed = projects
+        .iter()
+        .map(|project| narrow::<i32>(i64::from(project.needed), NUMBER_FIELD))
+        .collect::<Result<Vec<_>, _>>()?;
+    let territories = territories
+        .iter()
+        .map(|territory| narrow::<i16>(i64::from(*territory), TERRITORY_FIELD))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut transaction = world.begin().await?;
+    let mut started = 0;
+    for territory in &territories {
+        let done = sqlx::query(
+            "INSERT INTO territory_project (territory_id, progression_type, project_crc, \
+             upgrade_id, level, state, points, needed, company_id, character_id, started_ms, \
+             ends_ms, start_id) \
+             SELECT $1, $2, ($3::BIGINT[])[t], $4, t + 1, $5, 0, ($6::INTEGER[])[t], NULL, NULL, \
+             $7, $8, $9 \
+             FROM (SELECT GREATEST(COALESCE((SELECT tier FROM territory_upgrade \
+             WHERE territory_id = $1 AND upgrade_id = $4), 1), 1) AS t) AS tier \
+             WHERE t <= cardinality($3::BIGINT[]) \
+             ON CONFLICT (territory_id, progression_type) DO UPDATE SET \
+             project_crc = excluded.project_crc, upgrade_id = excluded.upgrade_id, \
+             level = excluded.level, state = excluded.state, points = 0, \
+             needed = excluded.needed, company_id = NULL, character_id = NULL, \
+             started_ms = excluded.started_ms, ends_ms = excluded.ends_ms, \
+             start_id = excluded.start_id, buff_crc = NULL, buff_ms = NULL \
+             WHERE NOT (territory_project.state = $5 \
+             AND territory_project.project_crc = excluded.project_crc \
+             AND territory_project.ends_ms > $7)",
+        )
+        .bind(territory)
+        .bind(i16::from(kind))
+        .bind(&crcs)
+        .bind(i16::from(upgrade))
+        .bind(i16::from(PROJECT_ACTIVE))
+        .bind(&needed)
+        .bind(now)
+        .bind(ends)
+        .bind(Uuid::new_v4())
+        .execute(&mut *transaction)
+        .await?;
+        started += done.rows_affected();
+    }
+    sqlx::query(
+        "UPDATE territory_project SET ends_ms = $4 \
+         WHERE territory_id = ANY($1) AND progression_type = $2 AND state = $3 \
+         AND ends_ms > $5 AND ends_ms < $4",
+    )
+    .bind(&territories)
+    .bind(i16::from(kind))
+    .bind(i16::from(PROJECT_ACTIVE))
+    .bind(ends)
+    .bind(now)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(started)
 }
 
 /// Ends the projects whose end is at or before Unix ms `now_ms`: an Active one is Expired, a
@@ -810,6 +962,176 @@ mod infra_tests {
                 1
             );
             assert!(lifestyle_buffs(pool).await.expect("buffs").is_empty());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_running_project_takes_today_s_needs_and_completes_at_them() {
+        /// Lower than the 1500 of the start, and below the points it has.
+        const LOWER: u32 = 150;
+        const POINTS: u32 = 200;
+        with_test_schema(async |pool| {
+            WORLD_MIGRATOR.run(pool).await.expect("migrate");
+            let owner = company(pool, OWNER, 1).await;
+            let member = Uuid::new_v4();
+            change_treasury(pool, owner, member, TREASURY, TreasuryReason::Deposit)
+                .await
+                .expect("deposit");
+            set_territory_owner(pool, TERRITORY, OWNER)
+                .await
+                .expect("owner");
+            crate::set_territory_upgrade(
+                pool,
+                &crate::TerritoryUpgrade {
+                    territory: TERRITORY,
+                    upgrade: COOKING,
+                    tier: LEVEL - 1,
+                },
+            )
+            .await
+            .expect("tier");
+            start_town_project(pool, &start(owner, member, true))
+                .await
+                .expect("start");
+            let at = START_MS + 1;
+            add_project_points(pool, TERRITORY, SETTLEMENT, Some(COOKING), POINTS, at)
+                .await
+                .expect("points");
+            assert_eq!(
+                sync_project_needs(pool, &[(PROJECT, NEEDED)], at)
+                    .await
+                    .expect("sync"),
+                0,
+                "the same needs change nothing"
+            );
+            assert_eq!(cooking_tier(pool).await, LEVEL - 1);
+            assert_eq!(
+                sync_project_needs(pool, &[(PROJECT + 1, LOWER), (PROJECT, LOWER)], at)
+                    .await
+                    .expect("sync"),
+                1
+            );
+            assert_eq!(
+                cooking_tier(pool).await,
+                LEVEL,
+                "past its new needs it completed"
+            );
+            let project = town_projects(pool).await.expect("projects");
+            assert_eq!(
+                (project[0].state, project[0].needed),
+                (PROJECT_BLOCKING, LOWER)
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn an_event_project_runs_by_itself_keeps_its_points_and_raises_its_tier() {
+        // The old build's Event projects: `EventProjectId` 3000 points, `EventProjectId2` 5000.
+        const EVENT: u8 = 7;
+        const EVENT_UPGRADE: u8 = 20;
+        const FIRST: u32 = 0x0e0e_0001;
+        const SECOND: u32 = 0x0e0e_0002;
+        let projects = [
+            EventProject {
+                project: FIRST,
+                needed: 3000,
+            },
+            EventProject {
+                project: SECOND,
+                needed: 5000,
+            },
+        ];
+        let tier = |upgrades: Vec<crate::TerritoryUpgrade>| {
+            upgrades
+                .iter()
+                .find(|row| row.territory == TERRITORY && row.upgrade == EVENT_UPGRADE)
+                .map(|row| row.tier)
+        };
+        with_test_schema(async |pool| {
+            WORLD_MIGRATOR.run(pool).await.expect("migrate");
+            let run = |now_ms: u64| {
+                run_event_projects(
+                    pool,
+                    &[TERRITORY],
+                    EVENT,
+                    EVENT_UPGRADE,
+                    &projects,
+                    now_ms,
+                    now_ms + DAY_MS,
+                )
+            };
+            assert_eq!(run(START_MS).await.expect("run"), 1, "no company needed");
+            let running = town_projects(pool).await.expect("read");
+            assert_eq!(running.len(), 1);
+            assert_eq!(running[0].project, FIRST);
+            assert_eq!(running[0].level, 2, "tier 1 runs the project to tier 2");
+            assert_eq!(running[0].company, Uuid::nil());
+            add_project_points(
+                pool,
+                TERRITORY,
+                EVENT,
+                Some(EVENT_UPGRADE),
+                1000,
+                START_MS + 1,
+            )
+            .await
+            .expect("points");
+            assert_eq!(
+                run(START_MS + 2).await.expect("run again"),
+                0,
+                "another sim's read changes nothing"
+            );
+            let running = town_projects(pool).await.expect("read");
+            assert_eq!(running[0].points, 1000, "the points stay");
+            assert_eq!(running[0].ends_ms, START_MS + 2 + DAY_MS, "it runs on");
+            assert_eq!(
+                add_project_points(
+                    pool,
+                    TERRITORY,
+                    EVENT,
+                    Some(EVENT_UPGRADE),
+                    2000,
+                    START_MS + 3
+                )
+                .await
+                .expect("points"),
+                ProjectProgress::Completed
+            );
+            assert_eq!(
+                tier(crate::territory_upgrades(pool).await.expect("tiers")),
+                Some(2)
+            );
+            assert_eq!(run(START_MS + 4).await.expect("next tier"), 1);
+            let running = town_projects(pool).await.expect("read");
+            assert_eq!(
+                (running[0].project, running[0].state, running[0].points),
+                (SECOND, PROJECT_ACTIVE, 0)
+            );
+            add_project_points(
+                pool,
+                TERRITORY,
+                EVENT,
+                Some(EVENT_UPGRADE),
+                5000,
+                START_MS + 5,
+            )
+            .await
+            .expect("points");
+            assert_eq!(
+                tier(crate::territory_upgrades(pool).await.expect("tiers")),
+                Some(3)
+            );
+            assert_eq!(
+                run(START_MS + 6).await.expect("last tier"),
+                0,
+                "the last tier runs none"
+            );
+            assert_eq!(
+                town_projects(pool).await.expect("read")[0].state,
+                PROJECT_BLOCKING
+            );
         })
         .await;
     }

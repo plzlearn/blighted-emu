@@ -34,6 +34,10 @@ global_database_password_env = "NW_SECRET_GLOBAL_DATABASE_PASSWORD"
 logs_dir = "local-data/logs/live"
 # How often, in milliseconds, the panel reads the state of the servers (250 or more).
 sample_interval_ms = 1000
+# The edge config of the stack: its [seasonal_events] are switched on the console's Seasonal
+# events card (Winter Convergence on or off; a restart of edge and the world applies it). Leave it
+# out and the card is off.
+edge_config = "local-data/edge-http/edge.toml"
 
 # The performance dashboard: tick times, players, bandwidth, CPU and memory, per server. The panel
 # reads every metrics page below each scrape_interval_ms and keeps history_minutes of samples

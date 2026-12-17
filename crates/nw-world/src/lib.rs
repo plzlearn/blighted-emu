@@ -33,6 +33,7 @@ pub mod random_encounters;
 pub mod records;
 pub mod roads;
 pub mod script;
+pub mod seasonal_solids;
 pub mod seasonal_spawns;
 pub mod settlements;
 pub mod sign_boards;
