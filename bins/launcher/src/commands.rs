@@ -17,6 +17,7 @@ use crate::game::open_outside;
 use crate::news::{NewsCache, NewsState, NewsView};
 use crate::news_html::safe_link;
 use crate::options::LaunchOptions;
+use crate::seasonal::{self, SeasonalView};
 use crate::session::{Job, Session, View, run_guarded};
 use crate::settings::ThemeChoice;
 use crate::updates::{self, UpdateState, UpdateView};
@@ -25,6 +26,8 @@ use crate::updates::{self, UpdateState, UpdateView};
 pub const VIEW_EVENT: &str = "view";
 /// Event with the [`NewsView`], sent when the news or a picture arrives.
 pub const NEWS_EVENT: &str = "news";
+/// Event with the [`SeasonalView`], sent when a seasonal event's state changes.
+pub const SEASONAL_EVENT: &str = "seasonal";
 /// Time between two looks at a running news refresh.
 const NEWS_POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Start of a picture address the page shows.
@@ -149,6 +152,94 @@ fn picture_data_url(cache: &NewsCache, id: i64) -> Option<String> {
 #[tauri::command]
 pub fn view(state: State<'_, AppState>) -> View {
     lock(&state.session).view()
+}
+
+/// Sends the [`SeasonalView`] to the page.
+fn send_seasonal(app: &AppHandle) {
+    let _ = app.emit(SEASONAL_EVENT, seasonal::view());
+}
+
+/// The seasonal events as the page shows them.
+#[tauri::command]
+pub fn seasonal_view() -> SeasonalView {
+    seasonal::view()
+}
+
+/// Asks the server which seasonal events run and puts their paks in place or aside, off the
+/// window thread. Nothing while the game runs or no one is logged in.
+#[tauri::command]
+pub fn seasonal_check(app: AppHandle, state: State<'_, AppState>) {
+    let inputs = {
+        let session = lock(&state.session);
+        (!session.game_running())
+            .then(|| session.seasonal_inputs())
+            .flatten()
+    };
+    let Some(inputs) = inputs else {
+        return;
+    };
+    std::thread::spawn(move || {
+        seasonal::check(&inputs.api, &inputs.game_exe, &inputs.settings_dir);
+        send_seasonal(&app);
+    });
+}
+
+/// Gets event `schedule`'s files by `method` (the Steam helper's parts, or Steam's whole
+/// download), then builds the event's pak.
+///
+/// # Errors
+/// The text to show when it cannot start.
+#[tauri::command]
+pub fn seasonal_get_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    schedule: String,
+    method: seasonal::Method,
+) -> Result<(), String> {
+    let inputs = lock(&state.session)
+        .seasonal_inputs()
+        .ok_or("log in and set the game path first")?;
+    let notify_app = app.clone();
+    seasonal::get_files(inputs, schedule, method, move || send_seasonal(&notify_app))?;
+    send_seasonal(&app);
+    Ok(())
+}
+
+/// Forgets the Steam login the launcher saved for downloads.
+#[tauri::command]
+pub fn seasonal_forget_steam() {
+    seasonal::forget_steam_login();
+}
+
+/// Stops a download.
+#[tauri::command]
+pub fn seasonal_stop() {
+    seasonal::stop();
+}
+
+/// Plays without the events' files this launch (or not).
+#[tauri::command]
+pub fn seasonal_skip(app: AppHandle, skipped: bool) {
+    seasonal::set_skipped(skipped);
+    send_seasonal(&app);
+}
+
+/// Removes the older build's download of event `schedule` once the launcher no longer needs it.
+///
+/// # Errors
+/// The text to show when it cannot.
+#[tauri::command]
+pub fn seasonal_remove_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    schedule: String,
+) -> Result<(), String> {
+    let inputs = lock(&state.session)
+        .seasonal_inputs()
+        .ok_or("log in and set the game path first")?;
+    seasonal::remove_download(&inputs.game_exe, &schedule)?;
+    send_seasonal(&app);
+    Ok(())
 }
 
 /// Connects to the server typed as `server`.

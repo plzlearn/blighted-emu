@@ -15,12 +15,16 @@ use nw_db::{Account, BanKey};
 use nw_protocol::aws_mirror::AwsMirror;
 use nw_protocol::launcher_api::{
     AuthMode, CLIENT_PATCH_PATH, DISCORD_CODE_PATH, DISCORD_POLL_PATH, DISCORD_START_PATH,
-    DiscordCode, DiscordPoll, DiscordPollReply, DiscordStart, INFO_PATH, LOGIN_PATH, LOGOUT_PATH,
-    LAUNCHER_UPDATE_MANIFEST, LAUNCHER_UPDATE_PATH, LauncherInfo, LauncherSession,
-    MAX_CLIENT_PATCH_BYTES, MAX_LAUNCHER_UPDATE_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH,
-    PasswordCredentials, PlayReply, REGISTER_PATH, RecoveryCodes, TOTP_BEGIN_PATH,
-    TOTP_CONFIRM_PATH, TOTP_OFF_PATH, TOTP_PATH, TotpCode, TotpSetup, TotpStatus,
+    DiscordCode, DiscordPoll, DiscordPollReply, DiscordStart, INFO_PATH, LAUNCHER_UPDATE_MANIFEST,
+    LAUNCHER_UPDATE_PATH, LOGIN_PATH, LOGOUT_PATH, LauncherInfo, LauncherSession,
+    MAX_CLIENT_PATCH_BYTES, MAX_LAUNCHER_UPDATE_BYTES, MAX_SEASONAL_RECIPE_BYTES,
+    MAX_STEAM_CHUNK_BYTES, MAX_STEAM_MANIFEST_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH,
+    PasswordCredentials, PlayReply, REGISTER_PATH, RecoveryCodes, SEASONAL_PATH,
+    SEASONAL_RECIPE_PATH, SEASONAL_STEAM_PATH, SeasonalEventState, SeasonalRecipeInfo,
+    SeasonalState, TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH, TOTP_OFF_PATH, TOTP_PATH, TotpCode,
+    TotpSetup, TotpStatus,
 };
+
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -46,6 +50,12 @@ pub const GAME_SESSION_CLAIM_SECONDS: u64 = 600;
 /// Lifetime of a Discord login attempt.
 pub const DISCORD_LOGIN_SECONDS: u64 = 300;
 
+/// The archived Steam manifest in an event's `steam_archive` folder.
+const STEAM_MANIFEST_FILE: &str = "manifest";
+/// The archived Steam chunks there, by id.
+const STEAM_CHUNKS_DIR: &str = "chunks";
+/// A Steam chunk id: its SHA-1 in hex.
+const STEAM_CHUNK_ID_LEN: usize = 40;
 const BEARER_PREFIX: &str = "Bearer ";
 const LOGIN_IP_LIMIT_PREFIX: &str = "login-ip:";
 const LOGIN_USER_LIMIT_PREFIX: &str = "login-user:";
@@ -102,6 +112,19 @@ where
         .route(
             &format!("{LAUNCHER_UPDATE_PATH}/{{file}}"),
             get(launcher_update::<A, G, R, D, X>),
+        )
+        .route(SEASONAL_PATH, get(seasonal::<A, G, R, D, X>))
+        .route(
+            &format!("{SEASONAL_RECIPE_PATH}/{{schedule}}"),
+            get(seasonal_recipe::<A, G, R, D, X>),
+        )
+        .route(
+            &format!("{SEASONAL_STEAM_PATH}/{{schedule}}/manifest"),
+            get(seasonal_steam_manifest::<A, G, R, D, X>),
+        )
+        .route(
+            &format!("{SEASONAL_STEAM_PATH}/{{schedule}}/chunk/{{chunk}}"),
+            get(seasonal_steam_chunk::<A, G, R, D, X>),
         )
         .route(REGISTER_PATH, post(register::<A, G, R, D, X>))
         .route(LOGIN_PATH, post(login::<A, G, R, D, X>))
@@ -386,19 +409,28 @@ async fn launcher_update<A, G, R, D, X>(
     if !is_update_file_name(&file) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let path = dir.join(&file);
-    let servable = tokio::fs::metadata(&path)
-        .await
-        .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_LAUNCHER_UPDATE_BYTES);
-    if !servable {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     let content_type = if file == LAUNCHER_UPDATE_MANIFEST {
         "application/json"
     } else {
         "application/octet-stream"
     };
-    match tokio::fs::read(&path).await {
+    serve_file(&dir.join(&file), content_type, MAX_LAUNCHER_UPDATE_BYTES).await
+}
+
+/// The file at `path` as it is, with `content_type` and no caching; a missing file, a folder or
+/// a file over `max_bytes`: `404`.
+async fn serve_file(
+    path: &std::path::Path,
+    content_type: &'static str,
+    max_bytes: u64,
+) -> axum::response::Response {
+    let servable = tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|meta| meta.is_file() && meta.len() <= max_bytes);
+    if !servable {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match tokio::fs::read(path).await {
         Ok(bytes) => (
             [
                 (header::CONTENT_TYPE, content_type),
@@ -408,10 +440,144 @@ async fn launcher_update<A, G, R, D, X>(
         )
             .into_response(),
         Err(error) => {
-            tracing::warn!(error = %error, file, "launcher update file not readable; not served");
+            tracing::warn!(error = %error, path = %path.display(), "file not readable; not served");
             StatusCode::NOT_FOUND.into_response()
         }
     }
+}
+
+/// `GET /launcher/seasonal`: every event of `[seasonal_events]`, whether it runs now, and the
+/// SHA-256 of its client recipe when it has one that can be read. The recipes are read on each
+/// request, so a new one needs no restart; turning an event on or off does (as for the sims).
+async fn seasonal<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+) -> Json<SeasonalState> {
+    use sha2::{Digest, Sha256};
+    let now = unix_seconds();
+    let mut events = Vec::new();
+    for (schedule, event) in &state.config.seasonal_events.events {
+        let recipe = match &event.client_recipe {
+            Some(path) => tokio::fs::read(path)
+                .await
+                .ok()
+                .filter(|bytes| bytes.len() <= MAX_SEASONAL_RECIPE_BYTES)
+                .map(|bytes| SeasonalRecipeInfo {
+                    sha256: hex::encode(Sha256::digest(&bytes)),
+                    bytes: bytes.len() as u64,
+                }),
+            None => None,
+        };
+        events.push(SeasonalEventState {
+            schedule: schedule.clone(),
+            open: event.is_open(now),
+            enabled: event.enabled,
+            start: event.start.clone(),
+            end: event.end.clone(),
+            recipe,
+            steam_archive: event
+                .steam_archive
+                .as_ref()
+                .is_some_and(|dir| dir.join(STEAM_MANIFEST_FILE).is_file()),
+        });
+    }
+    Json(SeasonalState { events })
+}
+
+/// `GET /launcher/seasonal/recipe/<ScheduleId>`: the event's signed client recipe, as it is (the
+/// launcher checks the signature). No such event, no recipe, a missing file or one over
+/// [`MAX_SEASONAL_RECIPE_BYTES`]: `404`.
+async fn seasonal_recipe<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+    Path(schedule): Path<String>,
+) -> axum::response::Response {
+    let Some(path) = state
+        .config
+        .seasonal_events
+        .events
+        .get(&schedule)
+        .and_then(|event| event.client_recipe.as_ref())
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    serve_file(path, "application/json", MAX_SEASONAL_RECIPE_BYTES as u64).await
+}
+
+/// `GET /launcher/seasonal/steam/<ScheduleId>/manifest`: our copy of the older build's Steam
+/// manifest, for a logged-in player. No session: `401`; no such event or archive: `404`.
+async fn seasonal_steam_manifest<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(schedule): Path<String>,
+) -> Result<axum::response::Response, ApiError>
+where
+    A: AccountStore,
+{
+    let archive = steam_archive(&state, &headers, peer.ip(), &schedule).await?;
+    Ok(match archive {
+        Some(dir) => {
+            serve_file(
+                &dir.join(STEAM_MANIFEST_FILE),
+                "application/octet-stream",
+                MAX_STEAM_MANIFEST_BYTES,
+            )
+            .await
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
+}
+
+/// `GET /launcher/seasonal/steam/<ScheduleId>/chunk/<id>`: one content chunk of our copy, as
+/// Steam's servers send it (encrypted), for a logged-in player. The id is the chunk's SHA-1 in
+/// 40 lower-case hex digits. No session: `401`; anything else missing: `404`.
+async fn seasonal_steam_chunk<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path((schedule, chunk)): Path<(String, String)>,
+) -> Result<axum::response::Response, ApiError>
+where
+    A: AccountStore,
+{
+    let archive = steam_archive(&state, &headers, peer.ip(), &schedule).await?;
+    let chunk_id = chunk.len() == STEAM_CHUNK_ID_LEN
+        && chunk
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    Ok(match archive {
+        Some(dir) if chunk_id => {
+            serve_file(
+                &dir.join(STEAM_CHUNKS_DIR).join(&chunk),
+                "application/octet-stream",
+                MAX_STEAM_CHUNK_BYTES,
+            )
+            .await
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    })
+}
+
+/// The Steam archive folder of event `schedule`, once the request's session is checked.
+async fn steam_archive<A: AccountStore, G, R, D, X>(
+    state: &LauncherState<A, G, R, D, X>,
+    headers: &HeaderMap,
+    ip: IpAddr,
+    schedule: &str,
+) -> Result<Option<std::path::PathBuf>, ApiError> {
+    session_account(
+        &state.accounts,
+        &state.config,
+        &state.contact_keys,
+        headers,
+        ip,
+    )
+    .await?;
+    Ok(state
+        .config
+        .seasonal_events
+        .events
+        .get(schedule)
+        .and_then(|event| event.steam_archive.clone()))
 }
 
 async fn register<A, G, R, D, X>(
@@ -1130,6 +1296,173 @@ pub(crate) mod tests {
         std::fs::write(&file, vec![b' '; MAX_CLIENT_PATCH_BYTES + 1]).expect("write");
         let (status, _) = send(&with_patch(file), "GET", CLIENT_PATCH_PATH, None, "").await;
         assert_eq!(status, StatusCode::NOT_FOUND, "too large");
+    }
+
+    #[tokio::test]
+    async fn seasonal_events_and_their_recipes_are_served() {
+        use crate::seasonal_events::SeasonalEvent;
+        let dir = tempfile::tempdir().expect("dir");
+        let recipe = dir.path().join("EventWinter-recipe.json");
+        std::fs::write(&recipe, b"{\"format\":\"recipe\"}").expect("write");
+        let event = |enabled: bool, window: Option<(&str, &str)>, client_recipe| SeasonalEvent {
+            enabled,
+            start: window.map(|(start, _)| start.to_owned()),
+            end: window.map(|(_, end)| end.to_owned()),
+            world_layer: None,
+            client_recipe,
+            steam_archive: None,
+        };
+        let mut with_events = state(AuthMode::Password);
+        let mut config = (*with_events.config).clone();
+        let events = &mut config.seasonal_events.events;
+        events.insert(
+            "EventWinter".into(),
+            event(true, None, Some(recipe.clone())),
+        );
+        events.insert(
+            "EventSpring".into(),
+            event(
+                true,
+                Some(("2000-01-01T00:00:00", "2000-02-01T00:00:00")),
+                Some(dir.path().join("missing.json")),
+            ),
+        );
+        events.insert("TurkeyTerror".into(), event(false, None, None));
+        with_events.config = Arc::new(config);
+        let app = app(with_events);
+
+        let (status, body) = send(&app, "GET", SEASONAL_PATH, None, "").await;
+        assert_eq!(status, StatusCode::OK);
+        let reply: SeasonalState = serde_json::from_slice(&body).expect("json");
+        let seen: Vec<(&str, bool, bool)> = reply
+            .events
+            .iter()
+            .map(|event| (event.schedule.as_str(), event.open, event.recipe.is_some()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("EventSpring", false, false),
+                ("EventWinter", true, true),
+                ("TurkeyTerror", false, false),
+            ],
+            "a window that ended is closed; a missing recipe is left out"
+        );
+        let winter = &reply.events[1];
+        assert_eq!(
+            winter.recipe.as_ref().map(|info| info.bytes),
+            Some(19),
+            "{winter:?}"
+        );
+
+        let (status, body) = send(
+            &app,
+            "GET",
+            &format!("{SEASONAL_RECIPE_PATH}/EventWinter"),
+            None,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_ref(), b"{\"format\":\"recipe\"}");
+        for missing in ["EventSpring", "TurkeyTerror", "Nothing", "..%2Fsecret"] {
+            let (status, _) = send(
+                &app,
+                "GET",
+                &format!("{SEASONAL_RECIPE_PATH}/{missing}"),
+                None,
+                "",
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_steam_archive_is_served_to_players_only() {
+        use crate::seasonal_events::SeasonalEvent;
+        let dir = tempfile::tempdir().expect("dir");
+        let archive = dir.path().join("EventWinter-steam");
+        let chunk = "0123456789abcdef0123456789abcdef01234567";
+        std::fs::create_dir_all(archive.join(STEAM_CHUNKS_DIR)).expect("dir");
+        std::fs::write(archive.join(STEAM_MANIFEST_FILE), b"manifest").expect("write");
+        std::fs::write(archive.join(STEAM_CHUNKS_DIR).join(chunk), b"chunk").expect("write");
+        let mut with_archive = state(AuthMode::Password);
+        let mut config = (*with_archive.config).clone();
+        config.seasonal_events.events.insert(
+            "EventWinter".into(),
+            SeasonalEvent {
+                enabled: true,
+                start: None,
+                end: None,
+                world_layer: None,
+                client_recipe: None,
+                steam_archive: Some(archive.clone()),
+            },
+        );
+        with_archive.config = Arc::new(config);
+        let app = app(with_archive);
+
+        let (_, body) = send(&app, "GET", SEASONAL_PATH, None, "").await;
+        let reply: SeasonalState = serde_json::from_slice(&body).expect("json");
+        assert!(reply.events[0].steam_archive);
+
+        let manifest = format!("{SEASONAL_STEAM_PATH}/EventWinter/manifest");
+        let chunk_path = format!("{SEASONAL_STEAM_PATH}/EventWinter/chunk/{chunk}");
+        let (status, _) = send(&app, "GET", &chunk_path, None, "").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "no session");
+
+        let session = register_ok(&app).await;
+        let token = Some(session.launcher_token.as_str());
+        let (status, body) = send(&app, "GET", &manifest, token, "").await;
+        assert_eq!(
+            (status, body.as_ref()),
+            (StatusCode::OK, b"manifest".as_ref())
+        );
+        let (status, body) = send(&app, "GET", &chunk_path, token, "").await;
+        assert_eq!((status, body.as_ref()), (StatusCode::OK, b"chunk".as_ref()));
+        for bad in [
+            format!("{SEASONAL_STEAM_PATH}/EventWinter/chunk/{}", &chunk[1..]),
+            format!("{SEASONAL_STEAM_PATH}/EventWinter/chunk/..%2Fmanifest"),
+            format!(
+                "{SEASONAL_STEAM_PATH}/EventWinter/chunk/{}",
+                chunk.to_uppercase()
+            ),
+            format!("{SEASONAL_STEAM_PATH}/EventSpring/manifest"),
+            format!("{SEASONAL_STEAM_PATH}/EventWinter/chunk/{}", "f".repeat(40)),
+        ] {
+            let (status, _) = send(&app, "GET", &bad, token, "").await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_event_is_open_inside_its_window() {
+        use crate::seasonal_events::SeasonalEvent;
+        let event = SeasonalEvent {
+            enabled: true,
+            start: Some("2026-12-13T00:00:00".into()),
+            end: Some("2027-01-06T17:00:00".into()),
+            world_layer: None,
+            client_recipe: None,
+            steam_archive: None,
+        };
+        let at = |text: &str| nw_common::time::unix_seconds_of_date_time(text).expect("date");
+        assert!(!event.is_open(at("2026-12-12T23:59:59")));
+        assert!(event.is_open(at("2026-12-13T00:00:00")));
+        assert!(event.is_open(at("2027-01-06T16:59:59")));
+        assert!(!event.is_open(at("2027-01-06T17:00:00")));
+        let off = SeasonalEvent {
+            enabled: false,
+            ..event.clone()
+        };
+        assert!(!off.is_open(at("2026-12-20T00:00:00")));
+        let always = SeasonalEvent {
+            start: None,
+            end: None,
+            ..event
+        };
+        assert!(always.is_open(0));
     }
 
     #[tokio::test]

@@ -31,6 +31,24 @@ pub const LAUNCHER_UPDATE_PATH: &str = "/launcher/update";
 pub const LAUNCHER_UPDATE_MANIFEST: &str = "latest.json";
 /// Largest launcher update file served.
 pub const MAX_LAUNCHER_UPDATE_BYTES: u64 = 256 << 20;
+/// `GET` the seasonal events and whether each is on ([`SeasonalState`]), so the launcher can
+/// build or put aside each event's client pak before the game starts.
+pub const SEASONAL_PATH: &str = "/launcher/seasonal";
+/// `GET` `<this>/<ScheduleId>`: the event's signed recipe (`nw_client_patch::seasonal`). No
+/// recipe: `404`.
+pub const SEASONAL_RECIPE_PATH: &str = "/launcher/seasonal/recipe";
+/// Largest seasonal recipe served and read; the same as `nw_client_patch::seasonal`'s
+/// `MAX_RECIPE_BYTES`.
+pub const MAX_SEASONAL_RECIPE_BYTES: usize = 32 << 20;
+/// `GET <this>/<ScheduleId>/manifest` and `GET <this>/<ScheduleId>/chunk/<id>`: our copy of the
+/// older build's Steam manifest and of the content chunks the event's recipe reads, as Steam's
+/// servers send them (encrypted with the depot's key, which only Steam gives, to accounts that
+/// own the game). For logged-in players, once Steam no longer serves that build.
+pub const SEASONAL_STEAM_PATH: &str = "/launcher/seasonal/steam";
+/// Largest archived manifest served.
+pub const MAX_STEAM_MANIFEST_BYTES: u64 = 64 << 20;
+/// Largest archived chunk served.
+pub const MAX_STEAM_CHUNK_BYTES: u64 = 8 << 20;
 /// `POST` start a Discord login.
 pub const DISCORD_START_PATH: &str = "/launcher/discord/start";
 /// `POST` ask whether a Discord login finished.
@@ -137,6 +155,45 @@ pub struct LauncherSession {
 pub struct PlayReply {
     /// One game session key for one client start.
     pub game_session_key: String,
+}
+
+/// Reply of `GET /launcher/seasonal`: the events the server sets, in id order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeasonalState {
+    /// One entry per event of `[seasonal_events]`.
+    pub events: Vec<SeasonalEventState>,
+}
+
+/// One seasonal event as the launcher sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeasonalEventState {
+    /// The schedule id (`EventWinter`).
+    pub schedule: String,
+    /// Whether the event runs now: the client needs its pak.
+    pub open: bool,
+    /// Whether it is turned on (it may start later).
+    pub enabled: bool,
+    /// Its window, UTC `YYYY-MM-DDTHH:MM:SS`, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    /// The end of its window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
+    /// Its recipe ([`SEASONAL_RECIPE_PATH`]), when the event has a client pak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<SeasonalRecipeInfo>,
+    /// Whether the server keeps a copy of the older build's chunks ([`SEASONAL_STEAM_PATH`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steam_archive: bool,
+}
+
+/// Which recipe the server has for an event, so the launcher fetches it only when it changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeasonalRecipeInfo {
+    /// SHA-256 of the recipe file, lower-case hex.
+    pub sha256: String,
+    /// Its size in bytes.
+    pub bytes: u64,
 }
 
 /// Reply of `POST /launcher/discord/start`.

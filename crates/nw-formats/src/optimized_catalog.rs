@@ -364,12 +364,140 @@ pub fn resize_optimized_assets(
     Ok((out, changed))
 }
 
-/// A new asset's row: its path, type index, sub id and size.
+/// A new asset's row: its path, asset GUID, type index, sub id and size.
 struct Row<'p> {
     path: &'p str,
+    guid: [u8; GUID_LEN],
     type_index: usize,
     sub_id: u32,
     size: u64,
+}
+
+/// One asset as a catalog lists it, with its own ids: what [`listed_assets`] reads from one
+/// catalog and [`add_listed_assets`] adds to another (the assets of an older build, whose files
+/// refer to each other by these ids, not by their paths' name GUIDs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedAsset {
+    /// Its path, lower case.
+    pub path: String,
+    /// The asset's GUID.
+    pub guid: [u8; GUID_LEN],
+    /// Its sub id (0 for most).
+    pub sub_id: u32,
+    /// Its type's GUID.
+    pub type_guid: [u8; GUID_LEN],
+    /// Its type's name (the extension of its files).
+    pub type_name: String,
+    /// Its size in bytes.
+    pub size: u64,
+}
+
+/// Every path the catalog `bytes` lists (lower case).
+///
+/// # Errors
+///
+/// Returns [`AssetCatalogError`] when the bytes are not an optimized catalog laid out as known.
+pub fn listed_paths(bytes: &[u8]) -> Result<HashSet<String>, AssetCatalogError> {
+    let layout = Layout::open(bytes)?;
+    let mut paths = HashSet::with_capacity(layout.assets.count + layout.plain.count);
+    for asset in layout.each_asset() {
+        let (_, packed, _) = asset?;
+        paths.insert(layout.place(packed)?.1.to_ascii_lowercase());
+    }
+    Ok(paths)
+}
+
+/// The assets the catalog `bytes` lists at `paths`, with their ids, types and sizes; a path it
+/// does not list is left out.
+///
+/// # Errors
+///
+/// Returns [`AssetCatalogError`] when the bytes are not an optimized catalog laid out as known.
+pub fn listed_assets(bytes: &[u8], paths: &[&str]) -> Result<Vec<ListedAsset>, AssetCatalogError> {
+    let layout = Layout::open(bytes)?;
+    let wanted: HashSet<[u8; GUID_LEN]> = paths.iter().map(|path| path_guid(path)).collect();
+    let named = layout.named(&wanted)?;
+    let mut by_key: HashMap<AssetKey, Vec<String>> = HashMap::new();
+    for path in paths {
+        if let Some(key) = named.get(&path_guid(path)) {
+            by_key
+                .entry(*key)
+                .or_default()
+                .push(path.to_ascii_lowercase());
+        }
+    }
+    let mut found = Vec::new();
+    for asset in layout.each_asset() {
+        let (key, packed, size) = asset?;
+        let Some(at_paths) = by_key.remove(&key) else {
+            continue;
+        };
+        let (type_index, _) = layout.place(packed)?;
+        let type_guid = guid_at(layout.bytes, layout.types.at + type_index * TYPE_LEN)?;
+        let type_name = layout.type_name(type_index)?.to_owned();
+        for path in at_paths {
+            found.push(ListedAsset {
+                path,
+                guid: key.0,
+                sub_id: key.1,
+                type_guid,
+                type_name: type_name.clone(),
+                size,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Adds `assets` to the optimized catalog `bytes` with their own ids, at the ends of the tables
+/// as [`add_optimized_assets`] does. Each takes the type of the same GUID and name, else the
+/// first of the same name. A path the catalog already lists is left as it is.
+///
+/// # Errors
+///
+/// Returns [`AssetCatalogError`] when the bytes are not an optimized catalog laid out as known,
+/// or it has no type of an asset's name.
+pub fn add_listed_assets(
+    bytes: &[u8],
+    assets: &[ListedAsset],
+) -> Result<ExtendedCatalog, AssetCatalogError> {
+    let layout = Layout::open(bytes)?;
+    let wanted: HashSet<[u8; GUID_LEN]> =
+        assets.iter().map(|asset| path_guid(&asset.path)).collect();
+    let named = layout.named(&wanted)?;
+    let mut types: Vec<([u8; GUID_LEN], &str)> = Vec::with_capacity(layout.types.count);
+    for index in 0..layout.types.count {
+        types.push((
+            guid_at(layout.bytes, layout.types.at + index * TYPE_LEN)?,
+            layout.type_name(index)?,
+        ));
+    }
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    for asset in assets {
+        let guid = path_guid(&asset.path);
+        if named.contains_key(&guid) || !seen.insert(guid) {
+            continue;
+        }
+        let type_index = types
+            .iter()
+            .position(|(type_guid, name)| *type_guid == asset.type_guid && *name == asset.type_name)
+            .or_else(|| types.iter().position(|(_, name)| *name == asset.type_name))
+            .ok_or_else(|| AssetCatalogError::NoTemplate {
+                path: asset.path.clone(),
+            })?;
+        rows.push(Row {
+            path: &asset.path,
+            guid: asset.guid,
+            type_index,
+            sub_id: asset.sub_id,
+            size: asset.size,
+        });
+    }
+    Ok(ExtendedCatalog {
+        bytes: append(&layout, &rows)?,
+        added: rows.iter().map(|row| row.path.to_owned()).collect(),
+    })
 }
 
 /// Adds `assets` to the optimized catalog `bytes`: for each, an asset (its path's name GUID as
@@ -413,6 +541,7 @@ pub fn add_optimized_assets(
         .zip(kinds)
         .map(|(asset, (type_index, sub_id))| Row {
             path: &asset.path,
+            guid: path_guid(&asset.path),
             type_index,
             sub_id,
             size: asset.size,
@@ -538,12 +667,13 @@ fn append(layout: &Layout<'_>, rows: &[Row<'_>]) -> Result<Vec<u8>, AssetCatalog
         let packed = u64::from(type_index)
             | (file_offset << TYPE_BITS)
             | (directory_offset << (TYPE_BITS + OFFSET_BITS));
-        let guid = path_guid(row.path);
+        let name_guid = path_guid(row.path);
+        let guid = row.guid;
         if row.sub_id == 0 {
             plain.extend_from_slice(&guid);
             plain.extend_from_slice(&packed.to_le_bytes());
             plain.extend_from_slice(&row.size.to_le_bytes());
-            plain_paths.extend_from_slice(&guid);
+            plain_paths.extend_from_slice(&name_guid);
             plain_paths.extend_from_slice(&guid);
         } else {
             assets.extend_from_slice(&guid);
@@ -551,7 +681,7 @@ fn append(layout: &Layout<'_>, rows: &[Row<'_>]) -> Result<Vec<u8>, AssetCatalog
             assets.extend_from_slice(&[0; ASSET_WHERE - ASSET_SUB_ID - U32_LEN]);
             assets.extend_from_slice(&packed.to_le_bytes());
             assets.extend_from_slice(&row.size.to_le_bytes());
-            paths.extend_from_slice(&guid);
+            paths.extend_from_slice(&name_guid);
             paths.extend_from_slice(&guid);
             paths.extend_from_slice(&row.sub_id.to_le_bytes());
             paths.extend_from_slice(&[0; PATH_LEN - PATH_SUB_ID - U32_LEN]);
@@ -631,6 +761,7 @@ pub fn optimized_catalog_of(
         .iter()
         .map(|(path, type_index, sub_id, size)| Row {
             path,
+            guid: path_guid(path),
             type_index: *type_index,
             sub_id: *sub_id,
             size: *size,
@@ -852,5 +983,62 @@ mod tests {
             add_optimized_assets(b"RASC\x01\0\0\0", &[]),
             Err(AssetCatalogError::NotACatalog)
         );
+    }
+
+    #[test]
+    fn listed_assets_move_to_another_catalog_with_their_own_ids() {
+        const OLD_SCRIPT: &str = "lyshineui/eventshop/eventshop.luac";
+        const OLD_CANVAS: &str = "lyshineui/winter/tree.dynamicuicanvas";
+        let older = optimized_catalog_of(
+            &[
+                (OLD_SCRIPT, 0, 0, 900),
+                (OLD_CANVAS, 1, 7, 1234),
+                (SCRIPT, 0, 1, 10),
+            ],
+            &["luac", "dynamicuicanvas"],
+        )
+        .expect("catalog");
+        let mut listed =
+            listed_assets(&older, &[OLD_CANVAS, OLD_SCRIPT, SCRIPT, "none.luac"]).expect("listed");
+        listed.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(
+            listed
+                .iter()
+                .map(|asset| asset.path.as_str())
+                .collect::<Vec<_>>(),
+            [SCRIPT, OLD_SCRIPT, OLD_CANVAS]
+        );
+        // Give the canvas an id of its own, as the old build's assets have.
+        listed[2].guid = [9; GUID_LEN];
+        let current = catalog();
+        let extended = add_listed_assets(&current, &listed).expect("added");
+        assert_eq!(
+            extended.added,
+            [OLD_SCRIPT, OLD_CANVAS],
+            "a listed path stays as it is"
+        );
+        assert_eq!(found(&extended.bytes, SCRIPT), found(&current, SCRIPT));
+        assert_eq!(
+            found(&extended.bytes, OLD_SCRIPT),
+            Some((3, 0, 900, OLD_SCRIPT.to_owned()))
+        );
+        let canvas = find_optimized_asset(&extended.bytes, OLD_CANVAS)
+            .expect("catalog")
+            .expect("found");
+        assert_eq!(
+            (canvas.key, canvas.type_index, canvas.size),
+            (([9; GUID_LEN], 7), 2, 1234)
+        );
+        let paths = listed_paths(&extended.bytes).expect("paths");
+        assert_eq!(paths.len(), 5);
+        assert!(paths.contains(OLD_CANVAS) && paths.contains(TEXTURE));
+        let unknown = ListedAsset {
+            type_name: "slicedata".into(),
+            ..listed[2].clone()
+        };
+        assert!(matches!(
+            add_listed_assets(&current, &[unknown]),
+            Err(AssetCatalogError::NoTemplate { .. })
+        ));
     }
 }

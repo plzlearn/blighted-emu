@@ -83,6 +83,13 @@ fn main() -> ExitCode {
             commands::news_picture,
             commands::update_view,
             commands::install_update,
+            commands::seasonal_view,
+            commands::seasonal_check,
+            commands::seasonal_get_files,
+            commands::seasonal_stop,
+            commands::seasonal_skip,
+            commands::seasonal_remove_download,
+            commands::seasonal_forget_steam,
         ])
         .setup(|app| {
             commands::start(app.handle());

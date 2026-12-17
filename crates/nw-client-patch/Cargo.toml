@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 crc32fast.workspace = true
+# Seasonal recipes: patches are deflated (src/delta.rs).
+flate2.workspace = true
 hex.workspace = true
 nw-formats.workspace = true
 nw-oodle.workspace = true

@@ -55,6 +55,24 @@
       <dt id="fact-sign-up-label">Sign-up</dt><dd id="fact-sign-up"></dd>
     </dl>
 
+    <!-- A seasonal event whose files the game needs (seasonal.js). -->
+    <section class="seasonal" id="seasonal" hidden>
+      <div class="label" id="seasonal-title"></div>
+      <p class="hint" id="seasonal-detail"></p>
+      <canvas class="seasonal-qr" id="seasonal-qr" hidden></canvas>
+      <div id="seasonal-progress" hidden>
+        <div class="row spread"><span class="label" id="seasonal-step"></span><span class="meta" id="seasonal-percent"></span></div>
+        <div class="track" id="seasonal-track"><div class="fill" id="seasonal-fill"></div></div>
+      </div>
+      <div class="row seasonal-buttons">
+        <button type="button" class="button primary" id="seasonal-get" hidden></button>
+        <button type="button" class="button" id="seasonal-whole" hidden></button>
+        <button type="button" class="button" id="seasonal-stop" hidden>Stop</button>
+        <button type="button" class="button" id="seasonal-skip" hidden></button>
+        <button type="button" class="button" id="seasonal-remove" hidden></button>
+      </div>
+    </section>
+
     <section class="account" id="account">
       <p class="hint" id="no-server">Connect to a server first.</p>
       <form id="password-login" hidden>

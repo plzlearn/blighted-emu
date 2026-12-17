@@ -9,9 +9,9 @@ use nw_protocol::launcher_api::{
     CLIENT_PATCH_PATH, DISCORD_AUTHORIZE_URL, DISCORD_CODE_PATH, DISCORD_POLL_PATH,
     DISCORD_START_PATH, DiscordCode, DiscordPoll, DiscordPollReply, DiscordStart, ErrorBody,
     INFO_PATH, LOGIN_PATH, LOGOUT_PATH, LauncherInfo, LauncherSession, MAX_CLIENT_PATCH_BYTES,
-    NEWS_SOURCE_PATH, NewsSource, PLAY_PATH, PasswordCredentials, PlayReply, REGISTER_PATH,
-    RecoveryCodes, TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH, TOTP_OFF_PATH, TOTP_PATH, TotpCode,
-    TotpSetup, TotpStatus,
+    MAX_SEASONAL_RECIPE_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH, PasswordCredentials,
+    PlayReply, REGISTER_PATH, RecoveryCodes, SEASONAL_PATH, SEASONAL_RECIPE_PATH, SEASONAL_STEAM_PATH, SeasonalState,
+    TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH, TOTP_OFF_PATH, TOTP_PATH, TotpCode, TotpSetup, TotpStatus,
 };
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::{StatusCode, Url};
@@ -149,6 +149,58 @@ impl LauncherApi {
             .read_to_end(&mut bytes)
             .map_err(|_| ApiError::TooLarge)?;
         if bytes.len() > MAX_CLIENT_PATCH_BYTES {
+            return Err(ApiError::TooLarge);
+        }
+        Ok(Some(bytes))
+    }
+
+    /// The server's seasonal events, asked within `time_limit`. `None` from an older server
+    /// without the path (`404`).
+    pub fn seasonal(&self, time_limit: Duration) -> Result<Option<SeasonalState>, ApiError> {
+        let response = self
+            .client
+            .get(self.url(SEASONAL_PATH))
+            .timeout(time_limit)
+            .send()
+            .map_err(ApiError::Unreachable)?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        check_status(response)?
+            .json()
+            .map(Some)
+            .map_err(ApiError::BadReply)
+    }
+
+    /// The address of the server's copy of the Steam chunks of event `schedule` (the Steam
+    /// helper asks it with the player's token).
+    pub fn seasonal_steam_url(&self, schedule: &str) -> String {
+        self.url(&format!("{SEASONAL_STEAM_PATH}/{schedule}"))
+    }
+
+    /// The signed client recipe of the seasonal event `schedule`, asked within `time_limit`.
+    /// `None` when the server has none (`404`). A recipe above [`MAX_SEASONAL_RECIPE_BYTES`] is
+    /// refused.
+    pub fn seasonal_recipe(
+        &self,
+        schedule: &str,
+        time_limit: Duration,
+    ) -> Result<Option<Vec<u8>>, ApiError> {
+        let response = self
+            .client
+            .get(self.url(&format!("{SEASONAL_RECIPE_PATH}/{schedule}")))
+            .timeout(time_limit)
+            .send()
+            .map_err(ApiError::Unreachable)?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        check_status(response)?
+            .take(MAX_SEASONAL_RECIPE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ApiError::TooLarge)?;
+        if bytes.len() > MAX_SEASONAL_RECIPE_BYTES {
             return Err(ApiError::TooLarge);
         }
         Ok(Some(bytes))

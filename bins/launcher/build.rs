@@ -3,7 +3,7 @@
 //! makes the permission of each command that `capabilities/default.json` grants the page.
 
 /// The commands of `src/commands.rs`, in the order `main.rs` registers them.
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 23] = [
     "view",
     "connect",
     "rename_server",
@@ -20,6 +20,13 @@ const COMMANDS: [&str; 16] = [
     "news_picture",
     "update_view",
     "install_update",
+    "seasonal_view",
+    "seasonal_check",
+    "seasonal_get_files",
+    "seasonal_stop",
+    "seasonal_skip",
+    "seasonal_remove_download",
+    "seasonal_forget_steam",
 ];
 
 fn main() {

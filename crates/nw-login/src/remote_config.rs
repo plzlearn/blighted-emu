@@ -245,6 +245,7 @@ impl RemoteConfigSets {
             CLUSTER_ID,
             VERSIONLESS,
         );
+        let event_layers = seasonal_world_layers(config)?;
         let mut objects = HashMap::new();
         let mut layer_files = HashSet::new();
         for application in APPLICATIONS {
@@ -277,6 +278,14 @@ impl RemoteConfigSets {
                 }
                 let body = if key == endpoints_key {
                     with_game_host_endpoints(object, &config.game_authority(), &key)?
+                } else if application == SERVER_KEYS_APPLICATION
+                    && dimension == Dimension::WorldId
+                    && !event_layers.is_empty()
+                {
+                    for layer in &event_layers {
+                        merge_layer(&mut object, layer.clone());
+                    }
+                    with_seasonal_events(object, config, &key)?
                 } else if key == server_keys_key {
                     with_server_keys(object, config, &key)?
                 } else if application == SERVER_KEYS_APPLICATION
@@ -440,6 +449,50 @@ fn merge_seasonal_events(object: &mut Map<String, Value>, config: &EdgeConfig) {
     }
     if let Some(entries) = schedule_overrides_of(object) {
         *entries = config.seasonal_events.merged_into(entries);
+    }
+}
+
+/// The world layer files of the seasonal events that are on
+/// ([`crate::seasonal_events::SeasonalEvent::world_layer`]), each a JSON object that sets no key
+/// the server fills.
+fn seasonal_world_layers(
+    config: &EdgeConfig,
+) -> Result<Vec<Map<String, Value>>, RemoteConfigError> {
+    config
+        .seasonal_events
+        .world_layers()
+        .map(|path| {
+            let key = path.display().to_string();
+            let bytes = std::fs::read(path).map_err(|source| RemoteConfigError::Io {
+                path: path.to_owned(),
+                source,
+            })?;
+            let Ok(Value::Object(object)) = serde_json::from_slice::<Value>(&bytes) else {
+                return Err(RemoteConfigError::NotObject { key });
+            };
+            if let Some(name) = server_key_set(&object) {
+                return Err(RemoteConfigError::ServerKey {
+                    key,
+                    reason: format!(
+                        "sets {JAVELIN}{KEY_PATH_SEPARATOR}{name}, which the server fills from config/edge.toml"
+                    ),
+                });
+            }
+            Ok(object)
+        })
+        .collect()
+}
+
+/// `layer`'s keys put into `object`: an object into an object key by key, anything else in the
+/// place of the key's value.
+fn merge_layer(object: &mut Map<String, Value>, layer: Map<String, Value>) {
+    for (key, value) in layer {
+        match (object.get_mut(&key), value) {
+            (Some(Value::Object(own)), Value::Object(added)) => merge_layer(own, added),
+            (_, value) => {
+                object.insert(key, value);
+            }
+        }
     }
 }
 
@@ -991,6 +1044,9 @@ pub(crate) mod tests {
                 enabled: false,
                 start: None,
                 end: None,
+                world_layer: None,
+                client_recipe: None,
+                steam_archive: None,
             },
         );
         config.seasonal_events.events.insert(
@@ -999,6 +1055,9 @@ pub(crate) mod tests {
                 enabled: true,
                 start: Some("2027-06-01T17:00:00".to_owned()),
                 end: Some("2027-06-29T17:00:00".to_owned()),
+                world_layer: None,
+                client_recipe: None,
+                steam_archive: None,
             },
         );
         let served = served_schedule_overrides(&RemoteConfigSets::load(&config).expect("sets"));
@@ -1021,6 +1080,78 @@ pub(crate) mod tests {
                     .contains(&"SummerMedley;2027-06-01T17:00:00;2027-06-29T17:00:00".to_owned())
             );
         }
+    }
+
+    /// An event's world layer reaches the world's `publicGameplay` layer while the event is on,
+    /// key by key; off, the layer is the file's own. A world layer may not set a server key.
+    #[test]
+    fn an_events_world_layer_follows_the_event() {
+        use crate::seasonal_events::SeasonalEvent;
+
+        let key = object_key(
+            SERVER_KEYS_APPLICATION,
+            Dimension::WorldId,
+            WORLD_ID,
+            VERSIONLESS,
+        );
+        let extra = tempfile::tempdir().expect("temp dir");
+        let layer = extra.path().join("winter-test.json");
+        let lines = ["JavelinData_Test,TestData,Row,Value:1"];
+        std::fs::write(
+            &layer,
+            serde_json::json!({"javelin": {"dynamic-datatable-config": lines}}).to_string(),
+        )
+        .expect("write");
+        let with = |enabled: bool| {
+            let (dir, mut config) = copied_sets();
+            config.seasonal_events.events.insert(
+                "EventWinter".to_owned(),
+                SeasonalEvent {
+                    enabled,
+                    start: None,
+                    end: None,
+                    world_layer: Some(layer.clone()),
+                    client_recipe: None,
+                    steam_archive: None,
+                },
+            );
+            let served = served_json(&RemoteConfigSets::load(&config).expect("sets"), &key);
+            drop(dir);
+            served
+        };
+        let on = with(true);
+        assert_eq!(
+            on[JAVELIN]["dynamic-datatable-config"],
+            serde_json::json!(lines)
+        );
+        assert_eq!(
+            on["services"],
+            served_json(&sets(), &key)["services"],
+            "the file's own keys stay"
+        );
+        assert!(with(false).get(JAVELIN).is_none());
+        std::fs::write(
+            &layer,
+            serde_json::json!({"javelin": {"playtest-disable-fast-travel-costs": true}})
+                .to_string(),
+        )
+        .expect("write");
+        let (_dir, mut config) = copied_sets();
+        config.seasonal_events.events.insert(
+            "EventWinter".to_owned(),
+            SeasonalEvent {
+                enabled: true,
+                start: None,
+                end: None,
+                world_layer: Some(layer.clone()),
+                client_recipe: None,
+                steam_archive: None,
+            },
+        );
+        assert!(matches!(
+            RemoteConfigSets::load(&config),
+            Err(RemoteConfigError::ServerKey { .. })
+        ));
     }
 
     #[test]
