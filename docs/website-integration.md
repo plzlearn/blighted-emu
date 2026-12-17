@@ -24,6 +24,43 @@ player sees.
 
 The site never reads a game database, a metrics page or a file on the game machine.
 
+### Without a website: the server panel's News page
+
+A server with no community site can keep its news itself. The server panel's **Launcher news**
+page (np-panel, moderators and up) writes the posts, their pictures and the message of the day
+into a news folder, and edge-http serves that folder under `https://login.<domain>/news/` in
+exactly the shapes this page describes:
+
+- `/news/api/news`: the launcher feed (published posts only, newest first);
+- `/news/api/game/cms/motd`: the message of the day;
+- `/news/media/<hash>.jpg`: the post pictures.
+
+Nothing else of the folder is served (the panel's own `panel-posts.json`, with the drafts, stays
+private). Set it up with the same folder on both sides:
+
+```toml
+# edge config
+[launcher]
+news_dir = "local-data/news"
+
+[website]
+site_url = "https://login.example.org:8443/news"
+```
+
+```toml
+# config/np-panel.toml
+[news]
+dir = "local-data/news"
+public_url = "https://login.example.org:8443/news"
+```
+
+edge-http reads `news_dir` and `site_url` at start (`restart edge`); after that, every save in
+the panel reaches the launcher at its next start and the game's message of the day within a
+minute. The message of the day file must exist in the folder before the panel can change it:
+copy one of the shape in [Message of the day](#message-of-the-day) there once. A post body is
+written in a small Markdown (paragraphs, `- ` and `1. ` lists, `**bold**`, `*italic*`,
+`` `code` ``, `[text](https://...)`) that the panel turns into the launcher's HTML.
+
 ## Setup on the game side
 
 There are two parts to set up: `status-reporter` for the status and the leaderboards, and the

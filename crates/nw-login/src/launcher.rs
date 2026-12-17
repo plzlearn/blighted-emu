@@ -15,14 +15,15 @@ use nw_db::{Account, BanKey};
 use nw_protocol::aws_mirror::AwsMirror;
 use nw_protocol::launcher_api::{
     AuthMode, CLIENT_PATCH_PATH, DISCORD_CODE_PATH, DISCORD_POLL_PATH, DISCORD_START_PATH,
-    DiscordCode, DiscordPoll, DiscordPollReply, DiscordStart, INFO_PATH, LAUNCHER_UPDATE_MANIFEST,
-    LAUNCHER_UPDATE_PATH, LOGIN_PATH, LOGOUT_PATH, LauncherInfo, LauncherSession,
-    MAX_CLIENT_PATCH_BYTES, MAX_LAUNCHER_UPDATE_BYTES, MAX_SEASONAL_RECIPE_BYTES,
-    MAX_STEAM_CHUNK_BYTES, MAX_STEAM_MANIFEST_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH,
-    PasswordCredentials, PlayReply, REGISTER_PATH, RecoveryCodes, SEASONAL_PATH,
-    SEASONAL_RECIPE_PATH, SEASONAL_STEAM_PATH, SeasonalEventState, SeasonalRecipeInfo,
-    SeasonalState, TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH, TOTP_OFF_PATH, TOTP_PATH, TotpCode,
-    TotpSetup, TotpStatus,
+    DiscordCode, DiscordPoll, DiscordPollReply, DiscordStart, INFO_PATH, LAUNCHER_DOWNLOAD_PATH,
+    LAUNCHER_UPDATE_MANIFEST, LAUNCHER_UPDATE_PATH, LAUNCHER_WINDOWS_PLATFORM, LOGIN_PATH,
+    LOGOUT_PATH, LauncherInfo, LauncherSession, MAX_CLIENT_PATCH_BYTES, MAX_LAUNCHER_UPDATE_BYTES,
+    MAX_NEWS_FEED_BYTES, MAX_NEWS_PICTURE_BYTES, MAX_SEASONAL_RECIPE_BYTES, MAX_STEAM_CHUNK_BYTES,
+    MAX_STEAM_MANIFEST_BYTES, NEWS_FEED_FILE, NEWS_MEDIA_DIR, NEWS_MOTD_FILE, NEWS_SITE_PATH,
+    NEWS_SOURCE_PATH, NewsSource, PLAY_PATH, PasswordCredentials, PlayReply, REGISTER_PATH,
+    RecoveryCodes, SEASONAL_PATH, SEASONAL_RECIPE_PATH, SEASONAL_STEAM_PATH, SeasonalEventState,
+    SeasonalRecipeInfo, SeasonalState, TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH, TOTP_OFF_PATH,
+    TOTP_PATH, TotpCode, TotpSetup, TotpStatus,
 };
 
 use serde::Deserialize;
@@ -112,6 +113,22 @@ where
         .route(
             &format!("{LAUNCHER_UPDATE_PATH}/{{file}}"),
             get(launcher_update::<A, G, R, D, X>),
+        )
+        .route(
+            LAUNCHER_DOWNLOAD_PATH,
+            get(launcher_download::<A, G, R, D, X>),
+        )
+        .route(
+            &format!("{NEWS_SITE_PATH}/{NEWS_FEED_FILE}"),
+            get(news_feed::<A, G, R, D, X>),
+        )
+        .route(
+            &format!("{NEWS_SITE_PATH}/{NEWS_MOTD_FILE}"),
+            get(news_motd::<A, G, R, D, X>),
+        )
+        .route(
+            &format!("{NEWS_SITE_PATH}/{NEWS_MEDIA_DIR}/{{file}}"),
+            get(news_media::<A, G, R, D, X>),
         )
         .route(SEASONAL_PATH, get(seasonal::<A, G, R, D, X>))
         .route(
@@ -417,6 +434,58 @@ async fn launcher_update<A, G, R, D, X>(
     serve_file(&dir.join(&file), content_type, MAX_LAUNCHER_UPDATE_BYTES).await
 }
 
+/// `GET /news/api/news`: the launcher news feed of `[launcher] news_dir` (the server panel
+/// writes it). The launcher asks with `?target=launcher`; the query changes nothing.
+async fn news_feed<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+) -> axum::response::Response {
+    let Some(dir) = state.config.launcher.news_dir.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    serve_file(
+        &dir.join(NEWS_FEED_FILE),
+        "application/json",
+        MAX_NEWS_FEED_BYTES,
+    )
+    .await
+}
+
+/// `GET /news/api/game/cms/motd`: the message of the day of `[launcher] news_dir`, which
+/// edge-http itself pulls once a minute when `[website] site_url` names this folder.
+async fn news_motd<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+) -> axum::response::Response {
+    let Some(dir) = state.config.launcher.news_dir.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    serve_file(
+        &dir.join(NEWS_MOTD_FILE),
+        "application/json",
+        MAX_NEWS_FEED_BYTES,
+    )
+    .await
+}
+
+/// `GET /news/media/<file>`: a post picture (a JPEG) of `[launcher] news_dir`; only plain
+/// `.jpg` file names of the media folder itself.
+async fn news_media<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+    Path(file): Path<String>,
+) -> axum::response::Response {
+    let Some(dir) = state.config.launcher.news_dir.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !is_update_file_name(&file) || !file.ends_with(".jpg") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    serve_file(
+        &dir.join(NEWS_MEDIA_DIR).join(&file),
+        "image/jpeg",
+        MAX_NEWS_PICTURE_BYTES,
+    )
+    .await
+}
+
 /// The file at `path` as it is, with `content_type` and no caching; a missing file, a folder or
 /// a file over `max_bytes`: `404`.
 async fn serve_file(
@@ -444,6 +513,19 @@ async fn serve_file(
             StatusCode::NOT_FOUND.into_response()
         }
     }
+}
+
+/// The file name of the Windows installer that the updater manifest `manifest` names: the last
+/// part of its `platforms.windows-x86_64.url`, when that is a plain file name.
+fn manifest_installer(manifest: &[u8]) -> Option<String> {
+    let manifest: serde_json::Value = serde_json::from_slice(manifest).ok()?;
+    let url = manifest
+        .get("platforms")?
+        .get(LAUNCHER_WINDOWS_PLATFORM)?
+        .get("url")?
+        .as_str()?;
+    let name = url.rsplit('/').next()?;
+    is_update_file_name(name).then(|| name.to_owned())
 }
 
 /// `GET /launcher/seasonal`: every event of `[seasonal_events]`, whether it runs now, and the
@@ -578,6 +660,40 @@ async fn steam_archive<A: AccountStore, G, R, D, X>(
         .events
         .get(schedule)
         .and_then(|event| event.steam_archive.clone()))
+}
+
+/// `GET /launcher/download`: the newest Windows installer, the one the `latest.json` of
+/// `[launcher] update_dir` names, as a download under its own file name. A link for new players
+/// that follows each release with no change. No folder, no manifest, a manifest that names no
+/// plain file name, or a missing installer: `404`.
+async fn launcher_download<A, G, R, D, X>(
+    State(state): State<LauncherState<A, G, R, D, X>>,
+) -> axum::response::Response {
+    let Some(dir) = state.config.launcher.update_dir.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(manifest) = tokio::fs::read(dir.join(LAUNCHER_UPDATE_MANIFEST)).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(installer) = manifest_installer(&manifest) else {
+        tracing::warn!("latest.json names no installer; no download");
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = serve_file(
+        &dir.join(&installer),
+        "application/octet-stream",
+        MAX_LAUNCHER_UPDATE_BYTES,
+    )
+    .await;
+    if response.status().is_success()
+        && let Ok(disposition) =
+            header::HeaderValue::from_str(&format!("attachment; filename=\"{installer}\""))
+    {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_DISPOSITION, disposition);
+    }
+    response
 }
 
 async fn register<A, G, R, D, X>(
@@ -1473,10 +1589,12 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let updates = dir.path().join("updates");
         std::fs::create_dir(&updates).expect("mkdir");
-        std::fs::write(updates.join(LAUNCHER_UPDATE_MANIFEST), b"{\"version\":\"0.2.0\"}")
-            .expect("write");
-        std::fs::write(updates.join("ProjectNP_0.2.0_x64-setup.exe"), b"installer")
-            .expect("write");
+        std::fs::write(
+            updates.join(LAUNCHER_UPDATE_MANIFEST),
+            b"{\"version\":\"0.2.0\"}",
+        )
+        .expect("write");
+        std::fs::write(updates.join("ProjectNP_0.2.0_x64-setup.exe"), b"installer").expect("write");
         std::fs::write(updates.join(".hidden"), b"no").expect("write");
         std::fs::write(dir.path().join("secret.txt"), b"no").expect("write");
         let with_updates = || {
@@ -1504,6 +1622,105 @@ pub(crate) mod tests {
             .await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_download_is_the_installer_latest_json_names() {
+        let (status, _) = send(
+            &app(state(AuthMode::Password)),
+            "GET",
+            LAUNCHER_DOWNLOAD_PATH,
+            None,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "no folder configured");
+        let dir = tempfile::tempdir().expect("dir");
+        let with_updates = || {
+            let mut updated = state(AuthMode::Password);
+            let mut config = (*updated.config).clone();
+            config.launcher.update_dir = Some(dir.path().to_path_buf());
+            updated.config = Arc::new(config);
+            app(updated)
+        };
+        let (status, _) = send(&with_updates(), "GET", LAUNCHER_DOWNLOAD_PATH, None, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "no manifest");
+        let manifest = r#"{"version":"0.2.3","platforms":{"windows-x86_64":{"signature":"s","url":"https://login.example.org/launcher/update/ProjectNP_0.2.3_x64-setup.exe"}}}"#;
+        std::fs::write(dir.path().join(LAUNCHER_UPDATE_MANIFEST), manifest).expect("write");
+        let (status, _) = send(&with_updates(), "GET", LAUNCHER_DOWNLOAD_PATH, None, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "installer missing");
+        std::fs::write(dir.path().join("ProjectNP_0.2.3_x64-setup.exe"), b"new").expect("write");
+        std::fs::write(dir.path().join("ProjectNP_0.2.2_x64-setup.exe"), b"old").expect("write");
+        let (status, body) = send(&with_updates(), "GET", LAUNCHER_DOWNLOAD_PATH, None, "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_ref(), b"new");
+    }
+
+    #[tokio::test]
+    async fn the_news_folder_serves_the_feed_the_motd_and_pictures_only() {
+        let feed_path = format!("{NEWS_SITE_PATH}/{NEWS_FEED_FILE}");
+        let motd_path = format!("{NEWS_SITE_PATH}/{NEWS_MOTD_FILE}");
+        let (status, _) = send(&app(state(AuthMode::Password)), "GET", &feed_path, None, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "no folder configured");
+        let dir = tempfile::tempdir().expect("dir");
+        let news = dir.path().join("news");
+        std::fs::create_dir_all(news.join("api/game/cms")).expect("mkdir");
+        std::fs::create_dir_all(news.join(NEWS_MEDIA_DIR)).expect("mkdir");
+        std::fs::write(news.join(NEWS_FEED_FILE), b"{\"posts\":[]}").expect("write");
+        std::fs::write(news.join(NEWS_MOTD_FILE), b"{\"worlds\":{}}").expect("write");
+        std::fs::write(news.join(NEWS_MEDIA_DIR).join("a1.jpg"), b"jpeg").expect("write");
+        std::fs::write(news.join(NEWS_MEDIA_DIR).join("notes.txt"), b"no").expect("write");
+        std::fs::write(news.join("panel-posts.json"), b"no").expect("write");
+        let with_news = || {
+            let mut configured = state(AuthMode::Password);
+            let mut config = (*configured.config).clone();
+            config.launcher.news_dir = Some(news.clone());
+            configured.config = Arc::new(config);
+            app(configured)
+        };
+        let (status, body) = send(
+            &with_news(),
+            "GET",
+            &format!("{feed_path}?target=launcher"),
+            None,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_ref(), b"{\"posts\":[]}");
+        let (status, body) = send(&with_news(), "GET", &motd_path, None, "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_ref(), b"{\"worlds\":{}}");
+        let picture = format!("{NEWS_SITE_PATH}/{NEWS_MEDIA_DIR}/a1.jpg");
+        let (status, body) = send(&with_news(), "GET", &picture, None, "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_ref(), b"jpeg");
+        for refused in [
+            format!("{NEWS_SITE_PATH}/{NEWS_MEDIA_DIR}/notes.txt"),
+            format!("{NEWS_SITE_PATH}/{NEWS_MEDIA_DIR}/..%2Fpanel-posts.json"),
+            format!("{NEWS_SITE_PATH}/panel-posts.json"),
+            format!("{NEWS_SITE_PATH}/{NEWS_MEDIA_DIR}/missing.jpg"),
+        ] {
+            let (status, _) = send(&with_news(), "GET", &refused, None, "").await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_manifest_names_only_plain_installer_names() {
+        let named = |url: &str| {
+            manifest_installer(
+                format!(r#"{{"platforms":{{"windows-x86_64":{{"url":"{url}"}}}}}}"#).as_bytes(),
+            )
+        };
+        assert_eq!(
+            named("https://x.org/launcher/update/ProjectNP_1.0.0_x64-setup.exe").as_deref(),
+            Some("ProjectNP_1.0.0_x64-setup.exe")
+        );
+        assert_eq!(named("https://x.org/launcher/update/.hidden"), None);
+        assert_eq!(named("https://x.org/launcher/update/"), None);
+        assert_eq!(manifest_installer(b"{\"platforms\":{}}"), None);
+        assert_eq!(manifest_installer(b"not json"), None);
     }
 
     #[test]

@@ -187,7 +187,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\launcher-release.ps1
 signed with the update key, and writes `local-data/launcher-release/<version>/`:
 `ProjectNP_<version>_x64-setup.exe`, its `.sig` and `latest.json`. It prints the `scp` commands
 that copy them to the server's `update_dir` (`local-data/launcher-update`); copy the installer
-first and `latest.json` last. The same installer is the file to give new players.
+first and `latest.json` last. New players download the newest installer from `https://login.jebs.world:8443/launcher/download`
+(`GET /launcher/download`): edge-http serves the installer that `latest.json` names, under its own
+file name, so the link never goes stale.
 
 The upstream release workflow (`.github/workflows/launcher-release.yml`) and
 `scripts/launcher-release-manifest.py` publish the upstream launcher to GitHub with the upstream
