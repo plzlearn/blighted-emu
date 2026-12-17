@@ -389,6 +389,8 @@ content_files! {
     TOWN_PROPS: BuildFile = "town-props", OpenWorld, "town-props.json", Scope::Build, Pack;
     /// The crafting and refining stations of the towns.
     TOWN_STATIONS: BuildFile = "town-stations", OpenWorld, "town-stations.json", Scope::Build, Pack;
+    /// The building of each settlement station slice.
+    STATION_BUILDINGS: BuildFile = "station-buildings", OpenWorld, "station-buildings.json", Scope::Build, Install;
     /// The encounter states of the world events.
     ENCOUNTER_ROOTS: BuildFile = "encounter-roots", OpenWorld, "encounter-roots.json", Scope::Build, Pack;
     /// The start objects of the world events.
@@ -468,6 +470,8 @@ pub enum Step {
     Design,
     /// `water`.
     Water,
+    /// `station-buildings`.
+    StationBuildings,
     /// `collision`.
     Collision,
     /// `roads`.
@@ -618,7 +622,7 @@ const fn install_step(
 }
 
 /// Every step, in build order: each step's inputs come from steps before it or the pack.
-pub const STEPS: [StepSpec; 35] = [
+pub const STEPS: [StepSpec; 36] = [
     install_step(
         Step::RetailBundle,
         "build",
@@ -657,6 +661,13 @@ pub const STEPS: [StepSpec; 35] = [
         &[],
     ),
     install_step(
+        Step::StationBuildings,
+        "station-buildings",
+        StepLevels::None,
+        &[StepFile::Build(STATION_BUILDINGS)],
+        &[],
+    ),
+    install_step(
         Step::Collision,
         "collision",
         StepLevels::Named(&COLLISION_LEVELS),
@@ -666,6 +677,7 @@ pub const STEPS: [StepSpec; 35] = [
             StepFile::Level(WATER),
             StepFile::Build(TOWN_PROPS),
             StepFile::Build(TOWN_STATIONS),
+            StepFile::Build(STATION_BUILDINGS),
         ],
     ),
     install_step(
@@ -1562,7 +1574,8 @@ mod tests {
                 "world/ftue_v2",
                 "water/ftue_v2",
                 "town-props",
-                "town-stations"
+                "town-stations",
+                "station-buildings"
             ]
         );
         let catacombs = FileRef::level(COLLISION, CATACOMB_LEVEL);

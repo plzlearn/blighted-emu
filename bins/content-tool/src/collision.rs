@@ -61,6 +61,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use nw_content::layout::{COLLISION, ContentLayout, OPEN_WORLD_LEVEL, TOWN_PROPS, TOWN_STATIONS};
+use nw_content::station_buildings::{StationBuildings, StationBuildingsError};
 use nw_content::town_props::{TownProps, TownPropsError};
 use nw_content::town_stations::{TownStations, TownStationsError};
 use nw_formats::asset_catalog::{
@@ -326,6 +327,9 @@ pub enum CollisionError {
     /// The town stations table cannot be read.
     #[error(transparent)]
     TownStations(#[from] TownStationsError),
+    /// The station buildings table cannot be read.
+    #[error(transparent)]
+    StationBuildings(#[from] StationBuildingsError),
 }
 
 /// Every pak entry by path.
@@ -1850,20 +1854,26 @@ fn server_placed_slices(
     } else {
         TownStations::default()
     };
-    Ok(open_world_card_slices(&props, &stations))
+    let buildings = StationBuildings::load(layout)?;
+    Ok(open_world_card_slices(&props, &stations, &buildings))
 }
 
 /// The slices of the open world's cards whose solids the sim places at the card's place: the
 /// trading post building ([`TRADING_POST_BUILDING`]), every town prop of `props` (station
 /// buildings, lights, fireplaces, armories, house plots) and every settlement station slice of
-/// `stations` (each tier), once each, in order.
+/// `stations` (each tier), then every station building of `buildings` (the sim shows a slot's
+/// building by its station's tier), once each, in order.
 ///
 /// Observed (live 2026-12-09, Monarch's Bluffs, patched client trace): the client stood on the
 /// trading post building's floors at the place and turn its card sent, not on the level's
 /// `settlement_trading_post_master` slice on that point. A town prop and a station slot come
 /// to the client the same way, as a card of their slice with a place state (retail cards of the
 /// town props and town stations tables); the level places neither slice at their places.
-fn open_world_card_slices(props: &TownProps, stations: &TownStations) -> Vec<AssetKey> {
+fn open_world_card_slices(
+    props: &TownProps,
+    stations: &TownStations,
+    buildings: &StationBuildings,
+) -> Vec<AssetKey> {
     let cards = std::iter::once(TRADING_POST_BUILDING.id)
         .chain(props.iter().map(|prop| prop.asset))
         .chain(
@@ -1872,7 +1882,8 @@ fn open_world_card_slices(props: &TownProps, stations: &TownStations) -> Vec<Ass
                 .iter()
                 .flat_map(|slot| stations.slices_of(slot.upgrade))
                 .map(|slice| slice.asset),
-        );
+        )
+        .chain(buildings.iter().map(|building| building.building));
     let mut seen = HashSet::new();
     cards
         .filter(|asset| seen.insert(*asset))
@@ -3164,7 +3175,13 @@ mod tests {
         ]}"#;
         let props = TownProps::parse(PROPS).expect("props");
         let stations = TownStations::parse(STATIONS).expect("stations");
-        let slices = open_world_card_slices(&props, &stations);
+        let buildings = StationBuildings::of(vec![nw_content::station_buildings::StationBuilding {
+            station: [0x33; GUID_LEN],
+            station_slice: "settlement_station_smelting_t2.dynamicslice".to_owned(),
+            building: [0x55; GUID_LEN],
+            building_slice: "craftingstation_t2_smelting_complete.dynamicslice".to_owned(),
+        }]);
+        let slices = open_world_card_slices(&props, &stations, &buildings);
         let building = (TRADING_POST_BUILDING.id, TRADING_POST_BUILDING.sub_id);
         assert_eq!(
             slices,
@@ -3174,6 +3191,7 @@ mod tests {
                 ([0x22; GUID_LEN], SLICE_SUB_ID),
                 ([0x33; GUID_LEN], SLICE_SUB_ID),
                 ([0x44; GUID_LEN], SLICE_SUB_ID),
+                ([0x55; GUID_LEN], SLICE_SUB_ID),
             ]
         );
         let pending: Vec<Pending> = at_own_origins(&slices).collect();

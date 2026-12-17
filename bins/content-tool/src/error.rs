@@ -135,6 +135,9 @@ pub enum ToolError {
     /// The claim plot file cannot be written.
     #[error(transparent)]
     ClaimPlots(#[from] nw_world::claim_plots::ClaimPlotsError),
+    /// The station buildings file cannot be read or written.
+    #[error(transparent)]
+    StationBuildings(#[from] nw_content::station_buildings::StationBuildingsError),
     /// The quick course path file cannot be written.
     #[error(transparent)]
     QuickCourses(#[from] nw_world::quick_courses::QuickCoursesError),

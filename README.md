@@ -200,6 +200,7 @@ A sim needs only the bundle, the world file and the collision file of its level.
 | `instances/catacomb-tiles.json` | derived | `content-tool catacomb-tiles` (reads the mob prefab table; also writes the catacombs collision file) | A catacombs run has no tile entities |
 | `open-world/town-props.json` | pack | The realm data pack (`just realm-data`), or: No tool here. It is mined from the retail captures (`cardsurvey` and `townprops.py` of the capture tools) | Station buildings, lights and house plots do not show |
 | `open-world/town-stations.json` | pack | The realm data pack (`just realm-data`), or: No tool here. It is mined from the retail captures (`townstations`, `stationslices`, `claimtiers` and `townstations.py` of the capture tools) | The settlements have no crafting or refining station |
+| `open-world/station-buildings.json` | install | `content-tool station-buildings` | Each station's building stays at the tier the captures saw |
 | `open-world/encounter-roots.json` | pack | The realm data pack (`just realm-data`), or: Mined with `town-props` | The world events show no encounter states |
 | `open-world/encounter-objects.json` | pack | The realm data pack (`just realm-data`), or: Mined with `town-props` | World events that wait for a start object do not go on |
 | `open-world/claim-plots.json` | install | `content-tool claim-plots` | No land claim entity is shown |

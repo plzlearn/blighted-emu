@@ -1060,6 +1060,29 @@ impl LoreNotes {
     }
 }
 
+/// The players' index of the level collision ([`PlayerContent::level_solids`]): two are equal
+/// when they are the same index.
+#[derive(Clone, Default)]
+pub struct LevelSolids(pub Option<Arc<nw_world::collision_index::CollisionIndex>>);
+
+impl PartialEq for LevelSolids {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            (left, right) => left.is_none() && right.is_none(),
+        }
+    }
+}
+
+/// The body count only: the index is large.
+impl std::fmt::Debug for LevelSolids {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("LevelSolids")
+            .field(&self.0.as_ref().map(|index| index.body_count()))
+            .finish()
+    }
+}
+
 /// The player content of one content bundle and mob prefab table.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayerContent {
@@ -1180,9 +1203,18 @@ pub struct PlayerContent {
     /// The settlements' crafting and refining station slots and slices; empty until the sim
     /// loads their file.
     pub town_stations: nw_content::town_stations::TownStations,
+    /// The building of each settlement station slot, taken out of the town props as the sim
+    /// loads them (`world::town_stations::take_slot_buildings`), by slot index; empty until then.
+    pub town_station_buildings: Vec<Option<nw_content::town_props::TownProp>>,
+    /// The building slice each settlement station slice names; empty until the sim loads its
+    /// file.
+    pub station_buildings: nw_content::station_buildings::StationBuildings,
     /// The solids of the level's deferred slices, the settlement stations' among them; empty
     /// until the sim sets them from the level collision.
     pub slice_solids: SliceSolids,
+    /// The players' index of the level collision, to turn off the solids of a gathered node
+    /// (`world::gathering`); none until the sim sets it.
+    pub level_solids: LevelSolids,
     /// The root groups of the open world's encounter slices, in the town props table form;
     /// empty until the sim loads their file.
     pub encounter_roots: nw_content::town_props::TownProps,
@@ -2095,7 +2127,10 @@ impl PlayerContent {
             quick_course_paths: QuickCoursePaths::default(),
             town_props: nw_content::town_props::TownProps::default(),
             town_stations: nw_content::town_stations::TownStations::default(),
+            town_station_buildings: Vec::new(),
+            station_buildings: nw_content::station_buildings::StationBuildings::default(),
             slice_solids: SliceSolids::default(),
+            level_solids: LevelSolids::default(),
             encounter_roots: nw_content::town_props::TownProps::default(),
             encounter_objects: nw_content::town_props::TownProps::default(),
             entrance_entities: Vec::new(),

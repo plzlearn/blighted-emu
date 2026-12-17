@@ -457,6 +457,7 @@ pub fn load_level(config: &SimConfig, content_dir: &Path) -> Result<LoadedLevel,
     content.asset_solids =
         AssetSolids::of(&deferred_level, &collision, &content.tutorial_level.assets);
     content.slice_solids = SliceSolids::of(&deferred_level, &collision);
+    content.level_solids = crate::player_content::LevelSolids(Some(Arc::clone(&collision)));
     content.trading_post = config.trading_post.clone();
     content.store = store_table(&bundle.tables, &bundle.text);
     // ProjectNP: `!find` looks items up by their English names.
@@ -638,6 +639,32 @@ pub fn load_level(config: &SimConfig, content_dir: &Path) -> Result<LoadedLevel,
             nw_content::town_stations::TownStations::default()
         }
     };
+    content.station_buildings =
+        match nw_content::station_buildings::StationBuildings::load(&layout) {
+            Ok(buildings) => {
+                tracing::info!(stations = buildings.len(), "station buildings");
+                buildings
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "no station buildings: each station's building stays at its captured tier"
+                );
+                nw_content::station_buildings::StationBuildings::default()
+            }
+        };
+    content.town_station_buildings = crate::world::town_stations::take_slot_buildings(
+        &mut content.town_props,
+        &content.town_stations,
+    );
+    tracing::info!(
+        slots = content
+            .town_station_buildings
+            .iter()
+            .filter(|building| building.is_some())
+            .count(),
+        "station slots with a building"
+    );
     content.encounter_roots =
         match nw_content::town_props::TownProps::load(&layout, nw_content::layout::ENCOUNTER_ROOTS)
         {

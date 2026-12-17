@@ -212,7 +212,7 @@ mod territory_purchase;
 mod title_choice;
 mod town_projects;
 mod town_props;
-mod town_stations;
+pub(crate) mod town_stations;
 mod trade_plan;
 mod tradeskill;
 mod trading_post_cards;

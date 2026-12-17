@@ -1262,6 +1262,8 @@ impl SimWorld {
     /// ([`super::encounter_roots::EncounterObjects::tick`]).
     pub(super) fn gathers_due(&mut self, now_ms: u64) {
         self.nodes.tick(now_ms);
+        self.nodes
+            .sync_solids(self.content.level_solids.0.as_deref());
         self.encounter_objects.tick(now_ms, self.server_ms);
         self.use_owed_objects(now_ms);
         let (mobs, objects) = (&self.mobs, &self.encounter_objects);
@@ -2448,9 +2450,61 @@ pub(super) struct Nodes {
     by_point: HashMap<usize, usize>,
     /// The instance whose nodes these are, on an instance sim ([`SimWorld::fresh_instance_nodes`]).
     instance: Option<uuid::Uuid>,
+    /// Per depleted node (by index), the level bodies it turned off ([`Nodes::sync_solids`]).
+    solids_off: HashMap<usize, Vec<u32>>,
+    /// A node was depleted or grew back since the last [`Nodes::sync_solids`].
+    solids_due: bool,
 }
 
+/// How far across from a node's gatherable point a level body's own origin may stand to be the
+/// node's, m. Observed (the open world's collision and world file of build 25810808): of the
+/// gatherables that have a body at their point, nearly every point has its body there within
+/// 0.05 m (163,268 of 163,292 points of the most common such gatherable, 137,329 of 137,424 of
+/// the next), and the 2,599,072 points have no other body within 0.05 m but for 130 bodies that
+/// two points share.
+const NODE_BODY_ACROSS_M: f32 = 0.05;
+/// How far up or down from the point the body's origin may stand, m (our choice).
+const NODE_BODY_RISE_M: f32 = 0.5;
+
 impl Nodes {
+    /// Turns off the bodies of `level` that each depleted node stands on (a gathered tree's
+    /// trunk, a mined ore's boulder: [`NODE_BODY_ACROSS_M`]) and on again those of each node that
+    /// grew back, when a node changed since the last call. A body that another depleted node
+    /// also stands on stays off.
+    ///
+    /// Live 2026-12-17: gathered trees and ore still blocked the player, as the level collision
+    /// kept every node's solids. A depleted node's own solids (a stump) are not put in: the
+    /// level collision does not hold them (content-tool `collision`).
+    fn sync_solids(&mut self, level: Option<&nw_world::collision_index::CollisionIndex>) {
+        if !std::mem::take(&mut self.solids_due) {
+            return;
+        }
+        let Some(level) = level else {
+            return;
+        };
+        for (index, node) in self.nodes.iter().enumerate() {
+            let off = self.solids_off.contains_key(&index);
+            if node.depleted() && !off {
+                let at = [node.position.x, node.position.y, node.position.z];
+                let bodies = level.bodies_placed_at(at, NODE_BODY_ACROSS_M, NODE_BODY_RISE_M);
+                for body in &bodies {
+                    level.set_off(*body, true);
+                }
+                self.solids_off.insert(index, bodies);
+            } else if !node.depleted()
+                && off
+                && let Some(bodies) = self.solids_off.remove(&index)
+            {
+                for body in bodies {
+                    let held = self.solids_off.values().any(|other| other.contains(&body));
+                    if !held {
+                        level.set_off(body, false);
+                    }
+                }
+            }
+        }
+    }
+
     /// Player `player` starts to gather node `gde_ref`, the level's gatherable point `point` at
     /// `position`; refused while another player gathers it, while it is depleted, and when the
     /// point and the node id do not name the same node they named first (a new id cannot skip a
@@ -2583,6 +2637,7 @@ impl Nodes {
             node.version += 1;
             node.last_change = NodeChange::Harvest;
             node.unsaved = true;
+            self.solids_due = true;
             if node.layout == Some(NodeLayout::BreakingWallsCannon) {
                 node.timeline_ends_at_ms = Some(now_ms.saturating_add(CANNON_TIMELINE_MS));
                 node.timeline_version = node.version;
@@ -2638,6 +2693,7 @@ impl Nodes {
         let index = self.nodes.len() - 1;
         self.by_ref.insert(saved.gde_ref, index);
         self.by_point.insert(saved.point, index);
+        self.solids_due = true;
     }
 
     /// Every depleted node grows back now, its work and gatherers cleared; its grown state goes
@@ -2652,6 +2708,7 @@ impl Nodes {
             if node.respawn_at_ms.take().is_some() {
                 node.version += 1;
                 node.last_change = NodeChange::States;
+                self.solids_due = true;
             }
         }
     }
@@ -2670,6 +2727,7 @@ impl Nodes {
                 node.respawn_at_ms = None;
                 node.version += 1;
                 node.last_change = NodeChange::States;
+                self.solids_due = true;
             }
         }
     }
@@ -2886,6 +2944,45 @@ pub(crate) mod tests {
             MemberState::GatherableController(state) => state.gatherable_state,
             _ => None,
         })
+    }
+
+    #[test]
+    fn a_depleted_node_s_trunk_meets_no_one_until_it_grows_back() {
+        use nw_world::collision::{Body, Geometry, LevelCollision};
+        use nw_world::collision_index::CollisionIndex;
+        let placed = |x: f32| {
+            let mut place = [[0.0; 4]; 3];
+            for (axis, row) in place.iter_mut().enumerate() {
+                row[axis] = 1.0;
+            }
+            place[0][3] = x;
+            place[1][3] = AT.y;
+            place[2][3] = AT.z;
+            Body { geometry: 0, place }
+        };
+        let level = CollisionIndex::new(LevelCollision {
+            geometries: vec![Geometry::Box {
+                half_extents: [0.5, 0.5, 2.0],
+            }],
+            bodies: vec![placed(AT.x), placed(AT.x + 3.0)],
+            ..LevelCollision::default()
+        });
+        let trunk = [AT.x, AT.y, AT.z + 1.0];
+        let neighbor = [AT.x + 3.0, AT.y, AT.z + 1.0];
+        let mut nodes = Nodes::default();
+        assert_eq!(
+            nodes.join(FLINT, FLINT_POINT, AT, PLAYER, SENT, None),
+            Ok(1)
+        );
+        nodes.sync_solids(Some(&level));
+        assert!(level.contains(trunk), "a node nobody harvested stays solid");
+        nodes.deplete(&FLINT, HARVESTED_AT_MS, RESPAWN_AT_MS);
+        nodes.sync_solids(Some(&level));
+        assert!(!level.contains(trunk), "the harvested node's trunk is gone");
+        assert!(level.contains(neighbor), "the next tree stays");
+        nodes.tick(RESPAWN_AT_MS);
+        nodes.sync_solids(Some(&level));
+        assert!(level.contains(trunk), "it grew back");
     }
 
     #[test]

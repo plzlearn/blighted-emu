@@ -66,6 +66,7 @@ use content_tool::roads::{RoadsReport, build_level_roads};
 use content_tool::seasonal_spawns::build_seasonal_spawns;
 use content_tool::slayer_recipes::{SlayerRecipesReport, build_recipes, recipes_text};
 use content_tool::source::GameSource;
+use content_tool::station_buildings::build_station_buildings;
 use content_tool::store::write_store_table;
 use content_tool::structure_boxes::build_structure_boxes;
 use content_tool::table_check::{Severity, check_tables};
@@ -88,7 +89,8 @@ use nw_content::layout::{
     LevelFile, MOB_PREFABS, MUSIC_CHARTS, OPEN_WORLD_LEVEL, PLAYER_ABILITIES, PLAYER_ATTACKS,
     PLAYER_BUILDS, PLAYER_CAGE, PLAYER_SLAYER, QUEST_GUIDE, QUEST_VOLUMES, QUEST_VOLUMES_LEVELS,
     QUICK_COURSES, RANDOM_ENCOUNTERS, RETAIL_BUNDLE, RETAIL_WORLD, ROADS, ROADS_LEVELS,
-    SEASONAL_SPAWNS, SLAYER_RECIPES, STEPS, STORE, STRUCTURE_BOXES, Step, StepLevels, StepSpec,
+    SEASONAL_SPAWNS, SLAYER_RECIPES, STATION_BUILDINGS, STEPS, STORE, STRUCTURE_BOXES, Step,
+    StepLevels, StepSpec,
     TERRITORY_AREAS, TERRITORY_NAMES, WATER, WATER_LEVELS, write_atomic,
 };
 use nw_content::manifest::{record, record_made_from};
@@ -179,6 +181,9 @@ enum Command {
     /// Writes one retail world file per level (`retail/levels/<level>/world.bin`) and checks each
     /// by reloading it.
     World,
+    /// Writes the station buildings file: the building slice each settlement station slice
+    /// names, from the game paks.
+    StationBuildings,
     /// Writes the collision file of each level (its solid shapes from the game paks) and checks
     /// it by reloading it.
     Collision {
@@ -710,6 +715,16 @@ fn run_step(
             }
             at_levels(WATER)
         }
+        Step::StationBuildings => {
+            let report = build_station_buildings(&source()?, layout)?;
+            println!(
+                "{}: {} station slices with a building of {} station folder slices",
+                report.path.display(),
+                report.buildings,
+                report.slices
+            );
+            vec![FileRef::build(STATION_BUILDINGS)]
+        }
         Step::Collision => {
             let index = paks()?;
             for level in levels {
@@ -1094,6 +1109,7 @@ fn run(cli: Cli) -> Result<(), ToolError> {
         Command::Content { action } => run_content(action, &context)?,
         Command::Build => with_build_levels(Step::RetailBundle)?,
         Command::World => with_build_levels(Step::RetailWorld)?,
+        Command::StationBuildings => with_build_levels(Step::StationBuildings)?,
         Command::Collision { levels } => at_levels(Step::Collision, &levels)?,
         Command::Roads { levels } => at_levels(Step::Roads, &levels)?,
         Command::Water { levels } => at_levels(Step::Water, &levels)?,

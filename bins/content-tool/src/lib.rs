@@ -58,6 +58,7 @@ pub mod slayer_recipes;
 pub mod slice_meta;
 pub mod source;
 pub mod stand_in_trees;
+pub mod station_buildings;
 pub mod store;
 pub mod structure_boxes;
 pub mod table_check;

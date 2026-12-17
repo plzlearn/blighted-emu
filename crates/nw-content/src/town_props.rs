@@ -154,6 +154,14 @@ impl TownProps {
     }
 }
 
+impl FromIterator<TownProp> for TownProps {
+    fn from_iter<I: IntoIterator<Item = TownProp>>(props: I) -> Self {
+        Self {
+            props: props.into_iter().collect(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -470,7 +470,8 @@ mod tests {
                 "world/ftue_v2",
                 "water/ftue_v2",
                 "town-props",
-                "town-stations"
+                "town-stations",
+                "station-buildings"
             ]
         );
         assert!(collision.made_at.ends_with('Z'), "{}", collision.made_at);

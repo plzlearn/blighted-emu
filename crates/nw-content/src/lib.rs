@@ -99,6 +99,7 @@ pub mod soul_trials;
 pub mod spell_slices;
 pub mod starter;
 pub mod starting_ranks;
+pub mod station_buildings;
 pub mod status_effects;
 pub mod store;
 pub mod table;

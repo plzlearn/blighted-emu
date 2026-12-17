@@ -14,6 +14,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nw_formats::rigid::{Vec3, add, cross, dot, length, scale, sub};
 
@@ -394,6 +395,9 @@ pub struct CollisionIndex {
     shapes: Arc<Shapes>,
     bodies: Vec<PlacedBody>,
     grid: BoxGrid,
+    /// Per body, whether it is off ([`Self::set_off`]): no query meets it. Shared by the
+    /// clones of the index.
+    off: Arc<[AtomicBool]>,
 }
 
 impl CollisionIndex {
@@ -427,7 +431,7 @@ impl CollisionIndex {
         let Some((column, row)) = self.grid.cell_of(point[0], point[1]) else {
             return false;
         };
-        self.grid.bodies_in(column, row).iter().any(|&index| {
+        self.live_in(column, row).any(|index| {
             let placed = &self.bodies[index as usize];
             let bounds = &placed.bounds;
             (0..AXES).all(|axis| (bounds.min[axis]..=bounds.max[axis]).contains(&point[axis]))
@@ -500,11 +504,73 @@ impl CollisionIndex {
             })
             .collect();
         let grid = BoxGrid::of(&bodies, |placed| &placed.bounds);
+        let off = bodies.iter().map(|_| AtomicBool::new(false)).collect();
         Self {
             shapes,
             bodies,
             grid,
+            off,
         }
+    }
+
+    /// The bodies that reach the cell (`column`, `row`), by index, but those that are off.
+    fn live_in(&self, column: usize, row: usize) -> impl Iterator<Item = u32> + '_ {
+        self.grid
+            .bodies_in(column, row)
+            .iter()
+            .copied()
+            .filter(|index| !self.is_off(*index))
+    }
+
+    /// Whether body `index` is off ([`Self::set_off`]).
+    fn is_off(&self, index: u32) -> bool {
+        self.off
+            .get(index as usize)
+            .is_some_and(|off| off.load(Ordering::Relaxed))
+    }
+
+    /// Turns body `index` (an index of [`Self::bodies_placed_at`]) off or on again: while it is
+    /// off, no query of this index or of its clones meets it (a gathered tree's trunk).
+    pub fn set_off(&self, index: u32, off: bool) {
+        if let Some(flag) = self.off.get(index as usize) {
+            flag.store(off, Ordering::Relaxed);
+        }
+    }
+
+    /// The bodies, by index, whose own origin stands at most `across_m` across and `rise_m`
+    /// up or down from `at`: those that a level entity placed there (a tree's trunk, an ore's
+    /// boulder, placed at its gatherable point).
+    pub fn bodies_placed_at(&self, at: Vec3, across_m: f32, rise_m: f32) -> Vec<u32> {
+        if self.grid.columns == 0 || self.grid.rows == 0 {
+            return Vec::new();
+        }
+        let (first_column, last_column) = self.grid.cell_range(
+            at[0] - across_m,
+            at[0] + across_m,
+            self.grid.origin[0],
+            self.grid.columns,
+        );
+        let (first_row, last_row) = self.grid.cell_range(
+            at[1] - across_m,
+            at[1] + across_m,
+            self.grid.origin[1],
+            self.grid.rows,
+        );
+        let mut found: Vec<u32> = (first_row..=last_row)
+            .flat_map(|row| {
+                (first_column..=last_column)
+                    .flat_map(move |column| self.grid.bodies_in(column, row).iter().copied())
+            })
+            .filter(|index| {
+                let place = &self.bodies[*index as usize].body.place;
+                let origin = [place[0][3], place[1][3], place[2][3]];
+                (origin[0] - at[0]).hypot(origin[1] - at[1]) <= across_m
+                    && (origin[2] - at[2]).abs() <= rise_m
+            })
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     /// The number of placed bodies.
@@ -576,7 +642,7 @@ impl CollisionIndex {
         let mut found: Vec<&PlacedBody> = Vec::new();
         for row in first_row..=last_row {
             for column in first_column..=last_column {
-                for &index in self.grid.bodies_in(column, row) {
+                for index in self.live_in(column, row) {
                     let placed = &self.bodies[index as usize];
                     let meets = (0..2).all(|axis| {
                         placed.bounds.min[axis] <= max[axis] && placed.bounds.max[axis] >= min[axis]
@@ -637,7 +703,7 @@ impl CollisionIndex {
         let top = z + FLOOR_SEARCH_ABOVE_M;
         let min_up = MAX_WALKABLE_SLOPE_DEG.to_radians().cos();
         let mut best: Option<(f32, u32)> = None;
-        for &index in self.grid.bodies_in(column, row) {
+        for index in self.live_in(column, row) {
             let placed = &self.bodies[index as usize];
             let bounds = &placed.bounds;
             if x < bounds.min[0]
@@ -722,7 +788,7 @@ impl CollisionIndex {
         let mut candidates: Vec<u32> = (first_row..=last_row)
             .flat_map(|row| {
                 (first_column..=last_column)
-                    .flat_map(move |column| self.grid.bodies_in(column, row).iter().copied())
+                    .flat_map(move |column| self.live_in(column, row))
             })
             .collect();
         candidates.sort_unstable();
@@ -868,7 +934,7 @@ impl CollisionIndex {
         let one_cell = first_column == last_column && first_row == last_row;
         for row in first_row..=last_row {
             for column in first_column..=last_column {
-                for &index in self.grid.bodies_in(column, row) {
+                for index in self.live_in(column, row) {
                     let placed = &self.bodies[index as usize];
                     if !placed.bounds.meets(&around) {
                         continue;
@@ -978,7 +1044,7 @@ impl CollisionIndex {
         let mut best: Option<(f32, Vec3, Option<u64>)> = None;
         for row in first_row..=last_row {
             for column in first_column..=last_column {
-                for &index in self.grid.bodies_in(column, row) {
+                for index in self.live_in(column, row) {
                     let placed = &self.bodies[index as usize];
                     let reach = best.map_or(length, |(t, _, _)| t);
                     if placed.bounds.clip(from, unit, reach).is_none() {
@@ -2227,6 +2293,35 @@ mod tests {
         );
         let all = index.triangles_in([0.0, 0.0], [1_000.0, 1_000.0], usize::MAX);
         assert_eq!(all.triangles.len(), 24, "two boxes, each once");
+    }
+
+    #[test]
+    fn a_body_that_is_off_meets_no_query_until_it_is_on_again() {
+        let trunk = Body {
+            geometry: 0,
+            place: moved(100.0, 100.0, 5.0),
+        };
+        let index = index(
+            vec![Geometry::Box {
+                half_extents: [1.0, 1.0, 1.0],
+            }],
+            vec![trunk, Body {
+                geometry: 0,
+                place: moved(100.0, 103.0, 5.0),
+            }],
+        );
+        let placed = index.bodies_placed_at([100.0, 100.0, 5.2], 0.05, 0.5);
+        assert_eq!(placed, [0], "only the body placed there");
+        assert!(index.bodies_placed_at([100.1, 100.0, 5.0], 0.05, 0.5).is_empty());
+        let shared = index.clone();
+        assert!(shared.contains([100.0, 100.0, 5.5]));
+        index.set_off(0, true);
+        assert!(!shared.contains([100.0, 100.0, 5.5]), "its clones share the switch");
+        assert!(shared.floor_at(100.0, 100.0, 6.5).is_none());
+        assert!(shared.contains([100.0, 103.0, 5.5]), "the other body stays");
+        assert_eq!(index.bodies_placed_at([100.0, 100.0, 5.0], 0.05, 0.5), [0]);
+        index.set_off(0, false);
+        assert!(shared.contains([100.0, 100.0, 5.5]));
     }
 
     #[test]
