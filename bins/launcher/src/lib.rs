@@ -3,7 +3,8 @@
 //! and starts New World directly under Proton with the server's launch arguments, in a private
 //! network view that leads the server's Amazon names to the server ([`mirror`]). Its window is a
 //! web page (`ui/`) in a Tauri shell; [`commands`] is the bridge between the two. Before each
-//! game start it applies the server's signed client interface update ([`client_patch`]).
+//! game start it applies the server's signed client interface update ([`client_patch`]) and builds or
+//! puts aside the seasonal events' paks ([`seasonal`]).
 
 pub mod api;
 /// The loopback proxy (`docs/re/2026-09-20-windows-launcher-network.md`) for a client patched
@@ -21,6 +22,8 @@ pub mod options;
 pub mod patch_client;
 /// The Lua pop-up patch of the client pak, made before each play.
 pub mod patch_lua;
+pub mod seasonal;
+pub mod steam_pieces;
 pub mod server;
 pub mod session;
 pub mod settings;

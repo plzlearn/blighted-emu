@@ -15,9 +15,13 @@
 
 mod apply;
 mod bundle;
+pub mod delta;
 pub mod canvas;
 pub mod loc;
 pub mod lua;
+pub mod seasonal;
+#[cfg(feature = "builder")]
+pub mod seasonal_make;
 mod zip_writer;
 
 #[cfg(feature = "builder")]
@@ -32,7 +36,7 @@ pub use bundle::{
     BUNDLE_FORMAT, BundleError, Edit, ElementRef, Envelope, FilePatch, MAX_BUNDLE_BYTES, Manifest,
     NewFile, PUBLIC_KEY_LEN, open_bundle, parse_public_key, seal, sha256_hex,
 };
-pub use zip_writer::{StoredEntry, write_stored_zip};
+pub use zip_writer::{StoredEntry, StoredZipWriter, write_stored_zip};
 
 /// The override pak the launcher writes next to the game's paks.
 pub const PATCH_PAK_NAME: &str = "undying-patch.pak";

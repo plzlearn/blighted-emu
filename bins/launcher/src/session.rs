@@ -29,6 +29,7 @@ use crate::mirror::{NETWORK_DIR, write_network_files};
 use crate::options::{DEFAULT_PREFIX_DIR, LaunchOptions, ProtonSwitch};
 use crate::patch_client::ensure_patched;
 use crate::patch_lua::ensure_lua_patched;
+use crate::seasonal;
 use crate::server::api_base_url;
 use crate::settings::{Settings, ThemeChoice, TokenVault, platform_vault, same_server};
 use crate::steam::{self, Found};
@@ -211,6 +212,12 @@ fn windows_play_job(
         // The interface update must be in place before the game opens its paks; its failure
         // never stops the start.
         let patch_line = client_patch::before_start(&api, &launch.exe, &settings_dir).line();
+        // The seasonal events' paks too; a running event whose files are missing stops the start.
+        let seasonal = seasonal::before_start(&api, &launch.exe, &settings_dir);
+        if let Some(refusal) = seasonal.refusal() {
+            return Event::Failed(refusal);
+        }
+        let patch_line = joined_lines(patch_line, seasonal.line());
         let environment = match options.environment(false) {
             Ok(environment) => environment,
             Err(error) => return Event::Failed(error.to_string()),
@@ -255,6 +262,12 @@ fn linux_play_job(
         // The interface update must be in place before the game opens its paks; its failure
         // never stops the start.
         let patch_line = client_patch::before_start(&api, &launch.exe, &settings_dir).line();
+        // The seasonal events' paks too; a running event whose files are missing stops the start.
+        let seasonal = seasonal::before_start(&api, &launch.exe, &settings_dir);
+        if let Some(refusal) = seasonal.refusal() {
+            return Event::Failed(refusal);
+        }
+        let patch_line = joined_lines(patch_line, seasonal.line());
         let environment = match options.environment(true) {
             Ok(environment) => environment,
             Err(error) => return Event::Failed(error.to_string()),
@@ -278,6 +291,14 @@ fn linux_play_job(
             Ok(child) => Event::GameStarted(child, patch_line),
             Err(error) => Event::Failed(error.to_string()),
         }
+    }
+}
+
+/// Two optional lines as one.
+fn joined_lines(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first} {second}")),
+        (first, second) => first.or(second),
     }
 }
 
@@ -533,6 +554,31 @@ impl Session {
         self.status = status;
         self.busy = true;
         Box::new(job)
+    }
+
+    /// What the seasonal content needs (`crate::seasonal`): the connected server's API, the
+    /// game executable, the Steam folder, the settings folder and the player's token. `None`
+    /// while not logged in or with no game path set.
+    pub fn seasonal_inputs(&self) -> Option<seasonal::Inputs> {
+        let (api, _, token) = self.logged_in_connection()?;
+        let options = &self.settings.options;
+        let game_exe = Some(options.game_exe.trim()).filter(|path| !path.is_empty())?;
+        let steam_install = Some(options.steam_install.trim())
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| self.found.steam_install.clone());
+        Some(seasonal::Inputs {
+            api,
+            game_exe: PathBuf::from(game_exe),
+            steam_install,
+            settings_dir: self.settings_dir(),
+            token,
+        })
+    }
+
+    /// Whether the game the launcher started runs.
+    pub fn game_running(&self) -> bool {
+        self.game_running
     }
 
     /// The connection and the token of the selected server, when both are there.

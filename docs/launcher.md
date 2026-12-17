@@ -57,6 +57,78 @@ needs no restart. With no `client_patch`, or a missing file or one over 8 MiB
 (`MAX_CLIENT_PATCH_BYTES`), the answer is `404` and the launcher applies nothing. How mods are
 made, merged and sealed is in [client-patch.md](client-patch.md#client-mods).
 
+## Seasonal content (Winter Convergence)
+
+A seasonal event such as Winter Convergence needs a client pak of its own: files of the last
+client build that shipped the event, today's files and our edits. We never send game files, so
+the launcher builds that pak on the player's PC from the player's own files, with a signed
+recipe from the server (`crates/nw-client-patch/src/seasonal.rs`, `bins/launcher/src/seasonal.rs`).
+
+- Before each game start the launcher asks `GET /launcher/seasonal` which events of
+  `[seasonal_events]` run. For a running event with a `client_recipe` it builds the event's pak
+  (`zz-projectnp-eventwinter.pak`) if it is missing or out of date, and puts it in place; for an
+  event that does not run it renames the pak to `<pak>.off`, so the game is stock again. An older
+  server without the path, or one that cannot be reached, changes nothing.
+- The pak is rebuilt (a few seconds) when the recipe changes or when the interface update changes
+  the catalog, since the event pak's catalog is the one in force with the event's rows added.
+- The pak needs files of the older build. When they are missing, Play stops with a line that says
+  so, and the side panel shows a box with two ways to get them:
+  - **Get the files from Steam (about 350 MB)**: the Steam helper `np-steam-pieces`
+    (`tools/np-steam-pieces`, a SteamKit2 program next to the launcher) downloads only the
+    content chunks that cover the recipe's byte ranges of the older paks (`SourcePak::ranges`:
+    each needed entry, the catalog entry, and each pak's central directory). The player logs in
+    to Steam by scanning a QR code with the Steam mobile app; the launcher never sees a password
+    and keeps the refresh token in the Windows Credential Manager (`steam-depot-login`), so the
+    next download needs no scan. The parts land in the launcher's data folder (below), in
+    `<event>\pieces\`, as `<pak>.pieces` files (only those byte ranges; a stopped download
+    resumes); the launcher copies the event's files from them into its cache and deletes them.
+  - **Use Steam's own download (82 GB, no login)**: the player's own Steam downloads the whole
+    build (`steam.exe +download_depot <app> <depot> <manifest>`; Steam must run, logged in with
+    an account that owns the game). When Steam's content folder does not exist and the game is
+    on another drive, the launcher first links that folder to
+    `<library>/steamapps/projectnp-old-build` so the download lands next to the game. Afterwards
+    the box offers **Remove the download**.
+
+  Either way the launcher keeps what the recipe needs (about 300 MB) in its own data folder,
+  `%LOCALAPPDATA%\projectnp-launcher\seasonal\<event>\cache\` (elsewhere
+  `$XDG_DATA_HOME/projectnp-launcher/seasonal`), so it outlives a reinstall of the game and the
+  end of Steam serving the older build; a cache an earlier launcher kept in the game folder
+  moves there. Then it builds the pak. **Play without them** starts
+  the game without the event's pak for this launch (the player then meets the event's
+  buildings as invisible walls).
+- Our copy of the chunks, for when Steam stops serving the older build: `[seasonal_events.X]
+  steam_archive = "folder"` holds the build's Steam manifest (`folder/manifest`) and the chunks
+  the recipe reads (`folder/chunks/<sha1>`), as Steam's servers send them: encrypted with the
+  depot key, which only Steam gives to accounts that own the game, and which we never keep.
+  `GET /launcher/seasonal/steam/<event>/manifest` and `.../chunk/<id>` serve them to logged-in
+  launchers (`/launcher/seasonal` says `steam_archive: true`); the helper falls back to them when
+  Steam does not grant the manifest or its servers fail a chunk, and still logs the player in to
+  Steam for the key. To make the copy, run the launcher with `PROJECTNP_STEAM_ARCHIVE=<folder>`
+  and press **Get the files from Steam**: the helper downloads every chunk the recipe reads
+  again and also writes the manifest and the chunks as sent into that folder. Copy the folder
+  to the server and name it in edge.toml (`restart edge`). Make it again after a recipe change
+  that reads other parts of the older build.
+- The helper is built with `dotnet publish tools/np-steam-pieces -c Release -r win-x64
+  --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true` (about
+  40 MB) and must ship next to `ProjectNPLauncher.exe`; without it the box offers only Steam's own
+  download.
+- A pak put in by hand (`zz-projectnp-wintertest.pak`) stands in while the launcher has built
+  none, and is put aside when the event stops or the launcher's own pak is in place.
+
+The owner makes the recipe from a built event pak, the older build and today's game, signed with
+the interface update's key, and names it in edge.toml:
+
+```bash
+target/release/projectnp-client-patch seasonal recipe <event.pak> ~/nw-old/convergence-7466883100325656157 \
+  "/home/ubuntu/nw-game/New World" EventWinter zz-projectnp-eventwinter.pak 1063730 1063731 \
+  7466883100325656157 local-data/client-patch/test.key local-data/seasonal-events/EventWinter-recipe.json
+# [seasonal_events.EventWinter] client_recipe = "local-data/seasonal-events/EventWinter-recipe.json"
+```
+
+`seasonal build <recipe> <key> <old build> <game> <cache> <out.pak>` does what the launcher does,
+to check a recipe: it must rebuild every file of the event pak byte for byte. Make a new recipe
+after every change to the event pak; it is read at each request, so it needs no restart.
+
 ## A local test world (debug builds)
 
 A debug build of the launcher takes two developer settings that a release build ignores, so

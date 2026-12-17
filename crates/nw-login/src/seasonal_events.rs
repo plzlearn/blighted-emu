@@ -47,6 +47,40 @@ pub struct SeasonalEvent {
     /// When it ends, UTC; with `start`, or neither.
     #[serde(default)]
     pub end: Option<String>,
+    /// A JSON object put into the world's `publicGameplay` layers while the event is on: each of
+    /// its keys takes the place of the layer's own (objects merged key by key), as a world layer
+    /// of the remote config folder would set it. For values that belong with the event, such as
+    /// test values of the event's town projects. A path from the working folder.
+    #[serde(default)]
+    pub world_layer: Option<std::path::PathBuf>,
+    /// The signed recipe of the event's client pak (`projectnp-client-patch seasonal recipe`),
+    /// served to launchers, which build the pak from the player's own files while the event is
+    /// open and put it aside while it is not. A path from the working folder.
+    #[serde(default)]
+    pub client_recipe: Option<std::path::PathBuf>,
+    /// A folder with our copy of the older build's Steam manifest (`manifest`) and of the
+    /// content chunks the recipe reads (`chunks/<id>`), as Steam's servers send them: encrypted
+    /// with the depot's key, which only Steam gives to accounts that own the game. The launcher's
+    /// Steam helper falls back to it once Steam no longer serves that build. Made with
+    /// `np-steam-pieces` in archive mode (docs/launcher.md). A path from the working folder.
+    #[serde(default)]
+    pub steam_archive: Option<std::path::PathBuf>,
+}
+
+impl SeasonalEvent {
+    /// Whether the event runs at `now` (Unix seconds): on, and inside its window when it has
+    /// one.
+    pub fn is_open(&self, now: i64) -> bool {
+        let at = |text: &Option<String>| {
+            text.as_deref()
+                .and_then(nw_common::time::unix_seconds_of_date_time)
+        };
+        self.enabled
+            && match (at(&self.start), at(&self.end)) {
+                (Some(start), Some(end)) => start <= now && now < end,
+                _ => true,
+            }
+    }
 }
 
 /// `[seasonal_events]`: the events by schedule id; none when left out.
@@ -61,6 +95,15 @@ impl SeasonalEventsConfig {
     /// Whether any event is set.
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
+    }
+
+    /// The world layer files of the events that are on ([`SeasonalEvent::world_layer`]), in id
+    /// order: an event that is on outside its dates keeps its file.
+    pub fn world_layers(&self) -> impl Iterator<Item = &std::path::Path> {
+        self.events
+            .values()
+            .filter(|event| event.enabled)
+            .filter_map(|event| event.world_layer.as_deref())
     }
 
     /// What is wrong with the events: an id that cannot stand in an override, a start without

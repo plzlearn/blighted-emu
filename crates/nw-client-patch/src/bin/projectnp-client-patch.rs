@@ -11,6 +11,8 @@
 //! projectnp-client-patch mods list <mods-dir> <mods-config>
 //! projectnp-client-patch mods enable|disable <mods-dir> <mods-config> <mod-id>
 //! projectnp-client-patch mods build <mods-dir> <mods-config> <assets-dir> <key-file> <bundle-out>
+//! projectnp-client-patch seasonal recipe <event-pak> <source-root> <game-root> <schedule> <pak-name> <app> <depot> <manifest> <key-file> <recipe-out>
+//! projectnp-client-patch seasonal build <recipe> <key-file> <source-root> <install-root> <cache-dir> <pak-out>
 //! ```
 //!
 //! `seal` reads the description, checks every edit against the real files in `<assets-dir>` (the
@@ -42,6 +44,8 @@ const USAGE: &str = "usage:
   projectnp-client-patch mods list <mods-dir> <mods-config>
   projectnp-client-patch mods enable|disable <mods-dir> <mods-config> <mod-id>
   projectnp-client-patch mods build <mods-dir> <mods-config> <assets-dir> <key-file> <bundle-out>
+  projectnp-client-patch seasonal recipe <event-pak> <source-root> <game-root> <schedule> <pak-name> <app> <depot> <manifest> <key-file> <recipe-out>
+  projectnp-client-patch seasonal build <recipe> <key-file> <source-root> <install-root> <cache-dir> <pak-out>
 
 catalog: looks paths up as the game does (path map, then record); +<new-path> first adds that
 path to a copy of the catalog (as the launcher does for a bundle's new files) and checks that
@@ -49,7 +53,11 @@ every listed asset is still found.
 
 mods build: runs each enabled mod's generator against <assets-dir>, refuses mods that change the
 same thing, merges them into <mods-config folder>/bundle.toml and seals one bundle whose serial
-is above the one in <bundle-out>.";
+is above the one in <bundle-out>.
+
+seasonal recipe: makes the signed recipe that rebuilds <event-pak> on a player's PC from the older
+build Steam downloads (<source-root>, app/depot/manifest) and today's game (<game-root>), with a
+serial above the one in <recipe-out>. seasonal build: does what the launcher does with it.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -116,6 +124,35 @@ fn main() -> ExitCode {
             Path::new(key),
             Path::new(out),
         ),
+        [
+            "seasonal",
+            "recipe",
+            event,
+            source,
+            game,
+            schedule,
+            pak,
+            app,
+            depot,
+            manifest,
+            key,
+            out,
+        ] => seasonal_recipe(
+            [event, source, game, out, key].map(Path::new),
+            schedule,
+            pak,
+            [app, depot, manifest],
+        ),
+        [
+            "seasonal",
+            "build",
+            recipe,
+            key,
+            source,
+            install,
+            cache,
+            out,
+        ] => seasonal_build([recipe, key, source, install, cache, out].map(Path::new)),
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -368,5 +405,92 @@ fn diff(assets: &Path, pak: &str, entry: &str) -> Result<(), String> {
     for line in diff_entry(entry, &before, &after) {
         println!("{line}");
     }
+    Ok(())
+}
+
+/// `seasonal recipe`: paths are the event pak, older build, game, recipe out and key.
+fn seasonal_recipe(
+    [event, source, game, out, key]: [&Path; 5],
+    schedule: &str,
+    pak: &str,
+    [app, depot, manifest]: [&str; 3],
+) -> Result<(), String> {
+    use nw_client_patch::seasonal::{open_recipe, seal_recipe};
+    use nw_client_patch::seasonal_make::{MakeInput, make_recipe};
+    let pkcs8 = read_key(key).map_err(|e| e.to_string())?;
+    let public = public_key_of(&pkcs8)?;
+    let previous = std::fs::read(out)
+        .ok()
+        .and_then(|bytes| open_recipe(&bytes, &public).ok())
+        .map_or(0, |recipe| recipe.serial);
+    let number = |text: &str| {
+        text.parse::<u32>()
+            .map_err(|_| format!("`{text}` is not a number"))
+    };
+    let input = MakeInput {
+        event_pak: event.to_path_buf(),
+        source_root: source.to_path_buf(),
+        game_root: game.to_path_buf(),
+        schedule: schedule.to_owned(),
+        serial: previous + 1,
+        title: format!("{schedule} content"),
+        pak: pak.to_owned(),
+        steam: (number(app)?, number(depot)?, manifest.to_owned()),
+    };
+    let (recipe, report) = make_recipe(&input).map_err(|e| e.to_string())?;
+    let sealed = seal_recipe(&recipe, &pkcs8).map_err(|e| e.to_string())?;
+    std::fs::write(out, &sealed).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!(
+        "recipe serial {} for {}: {} files ({} from the older build as is, {} patched; {} from the game as is, {} patched; {} our own), patches {} bytes, {} catalog rows; {} bytes written to {}",
+        recipe.serial,
+        recipe.pak,
+        recipe.files.len(),
+        report.source_as_is,
+        report.source_patched,
+        report.game_as_is,
+        report.game_patched,
+        report.ours,
+        report.patch_bytes,
+        report.catalog_rows,
+        sealed.len(),
+        out.display()
+    );
+    println!(
+        "older build: {} paks read, download {} bytes",
+        recipe.source.paks.len(),
+        recipe.source.bytes
+    );
+    if !report.catalog_unknown.is_empty() {
+        println!(
+            "catalog paths in neither build (the interface update lists them): {:?}",
+            report.catalog_unknown
+        );
+    }
+    Ok(())
+}
+
+/// `seasonal build`: paths are the recipe, key, older build, install root, cache and pak out.
+fn seasonal_build([recipe, key, source, install, cache, out]: [&Path; 6]) -> Result<(), String> {
+    use nw_client_patch::seasonal::{build, cache_ready, fill_cache, open_recipe};
+    let pkcs8 = read_key(key).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(recipe).map_err(|e| format!("{}: {e}", recipe.display()))?;
+    let recipe = open_recipe(&bytes, &public_key_of(&pkcs8)?).map_err(|e| e.to_string())?;
+    let started = std::time::Instant::now();
+    if !cache_ready(&recipe, cache) {
+        let copied =
+            fill_cache(&recipe, source, cache, &mut |_, _| ()).map_err(|e| e.to_string())?;
+        println!("cache: {copied} files copied in {:.1?}", started.elapsed());
+    }
+    let started = std::time::Instant::now();
+    let built = build(&recipe, install, cache, out, &mut |_, _| ()).map_err(|e| e.to_string())?;
+    println!(
+        "built {}: {} files, {} catalog rows added, {} bytes, base catalog {}, in {:.1?}",
+        out.display(),
+        built.files,
+        built.catalog_rows,
+        built.bytes,
+        built.base_catalog_sha256,
+        started.elapsed()
+    );
     Ok(())
 }

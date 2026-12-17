@@ -2,6 +2,8 @@
 //! A plain ZIP writer for the override pak: stored entries (method 0, as hundreds of entries of
 //! the game's own paks are), no extra fields, no data descriptors, no ZIP64.
 
+use std::io::Write;
+
 const LOCAL_HEADER_SIG: u32 = 0x0403_4b50;
 const CENTRAL_HEADER_SIG: u32 = 0x0201_4b50;
 const END_SIG: u32 = 0x0605_4b50;
@@ -25,60 +27,122 @@ pub struct StoredEntry {
 
 /// Writes `entries` as a ZIP archive of stored entries. `None` when it would need ZIP64.
 pub fn write_stored_zip(entries: &[StoredEntry]) -> Option<Vec<u8>> {
-    let count = u16::try_from(entries.len()).ok()?;
-    let mut out = Vec::new();
-    let mut central = Vec::new();
+    let mut writer = StoredZipWriter::new(Vec::new());
     for entry in entries {
-        let name = entry.path.as_bytes();
-        let name_len = u16::try_from(name.len()).ok()?;
-        let size = u32::try_from(entry.data.len()).ok()?;
-        let offset = u32::try_from(out.len()).ok()?;
-        let crc = crc32(&entry.data);
-        put32(&mut out, LOCAL_HEADER_SIG);
-        put16(&mut out, ZIP_VERSION);
-        put16(&mut out, 0);
-        put16(&mut out, METHOD_STORE);
-        put16(&mut out, DOS_TIME);
-        put16(&mut out, DOS_DATE);
-        put32(&mut out, crc);
-        put32(&mut out, size);
-        put32(&mut out, size);
-        put16(&mut out, name_len);
-        put16(&mut out, 0);
-        out.extend_from_slice(name);
-        out.extend_from_slice(&entry.data);
-
-        put32(&mut central, CENTRAL_HEADER_SIG);
-        put16(&mut central, ZIP_VERSION);
-        put16(&mut central, ZIP_VERSION);
-        put16(&mut central, 0);
-        put16(&mut central, METHOD_STORE);
-        put16(&mut central, DOS_TIME);
-        put16(&mut central, DOS_DATE);
-        put32(&mut central, crc);
-        put32(&mut central, size);
-        put32(&mut central, size);
-        put16(&mut central, name_len);
-        put16(&mut central, 0);
-        put16(&mut central, 0);
-        put16(&mut central, 0);
-        put16(&mut central, 0);
-        put32(&mut central, 0);
-        put32(&mut central, offset);
-        central.extend_from_slice(name);
+        writer.add(&entry.path, &entry.data).ok()?;
     }
-    let central_offset = u32::try_from(out.len()).ok()?;
-    let central_size = u32::try_from(central.len()).ok()?;
-    out.extend_from_slice(&central);
-    put32(&mut out, END_SIG);
-    put16(&mut out, 0);
-    put16(&mut out, 0);
-    put16(&mut out, count);
-    put16(&mut out, count);
-    put32(&mut out, central_size);
-    put32(&mut out, central_offset);
-    put16(&mut out, 0);
-    (out.len() as u64 <= MAX_ARCHIVE).then_some(out)
+    writer.finish().ok()
+}
+
+/// Writes a ZIP archive of stored entries one entry at a time, for archives too large to hold
+/// in memory: the same bytes as [`write_stored_zip`] for the same entries.
+#[derive(Debug)]
+pub struct StoredZipWriter<W: Write> {
+    out: W,
+    written: u64,
+    central: Vec<u8>,
+    count: u16,
+}
+
+fn too_large(what: &str) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        format!("{what}: the archive would need ZIP64"),
+    )
+}
+
+impl<W: Write> StoredZipWriter<W> {
+    /// A writer into `out`.
+    pub fn new(out: W) -> Self {
+        Self {
+            out,
+            written: 0,
+            central: Vec::new(),
+            count: 0,
+        }
+    }
+
+    /// Adds an entry `path` holding `data`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `out` fails or the archive would need ZIP64.
+    pub fn add(&mut self, path: &str, data: &[u8]) -> std::io::Result<()> {
+        let name = path.as_bytes();
+        let name_len = u16::try_from(name.len()).map_err(|_| too_large(path))?;
+        let size = u32::try_from(data.len()).map_err(|_| too_large(path))?;
+        let offset = u32::try_from(self.written)
+            .ok()
+            .filter(|offset| u64::from(*offset) <= MAX_ARCHIVE)
+            .ok_or_else(|| too_large(path))?;
+        let count = self.count.checked_add(1).ok_or_else(|| too_large(path))?;
+        let crc = crc32(data);
+        let mut header = Vec::with_capacity(30 + name.len());
+        put32(&mut header, LOCAL_HEADER_SIG);
+        put16(&mut header, ZIP_VERSION);
+        put16(&mut header, 0);
+        put16(&mut header, METHOD_STORE);
+        put16(&mut header, DOS_TIME);
+        put16(&mut header, DOS_DATE);
+        put32(&mut header, crc);
+        put32(&mut header, size);
+        put32(&mut header, size);
+        put16(&mut header, name_len);
+        put16(&mut header, 0);
+        header.extend_from_slice(name);
+        self.out.write_all(&header)?;
+        self.out.write_all(data)?;
+        self.written += header.len() as u64 + data.len() as u64;
+        self.count = count;
+
+        let central = &mut self.central;
+        put32(central, CENTRAL_HEADER_SIG);
+        put16(central, ZIP_VERSION);
+        put16(central, ZIP_VERSION);
+        put16(central, 0);
+        put16(central, METHOD_STORE);
+        put16(central, DOS_TIME);
+        put16(central, DOS_DATE);
+        put32(central, crc);
+        put32(central, size);
+        put32(central, size);
+        put16(central, name_len);
+        put16(central, 0);
+        put16(central, 0);
+        put16(central, 0);
+        put16(central, 0);
+        put32(central, 0);
+        put32(central, offset);
+        central.extend_from_slice(name);
+        Ok(())
+    }
+
+    /// Writes the central directory and gives `out` back.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `out` fails or the archive would need ZIP64.
+    pub fn finish(mut self) -> std::io::Result<W> {
+        let central_offset = u32::try_from(self.written).map_err(|_| too_large("directory"))?;
+        let central_size = u32::try_from(self.central.len()).map_err(|_| too_large("directory"))?;
+        let mut end = Vec::with_capacity(22);
+        put32(&mut end, END_SIG);
+        put16(&mut end, 0);
+        put16(&mut end, 0);
+        put16(&mut end, self.count);
+        put16(&mut end, self.count);
+        put32(&mut end, central_size);
+        put32(&mut end, central_offset);
+        put16(&mut end, 0);
+        let total = self.written + self.central.len() as u64 + end.len() as u64;
+        if total > MAX_ARCHIVE {
+            return Err(too_large("archive"));
+        }
+        self.out.write_all(&self.central)?;
+        self.out.write_all(&end)?;
+        self.out.flush()?;
+        Ok(self.out)
+    }
 }
 
 fn crc32(data: &[u8]) -> u32 {

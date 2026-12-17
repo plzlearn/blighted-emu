@@ -343,6 +343,18 @@ free = false
 #   enabled = true, with start and end (UTC, YYYY-MM-DDTHH:MM:SS): the event runs in that window.
 #   enabled = true, no dates: the event runs until you change it.
 #   enabled = false: the event stays off, whatever the game data or the remote config files say.
+#   world_layer = "file.json" (optional): while the event is enabled, the keys of this JSON object
+#   go into the world's publicGameplay remote config layer, for values that belong with the
+#   event (test values of its town projects). A path from the working folder.
+#   client_recipe = "file.json" (optional): the event's signed client recipe
+#   (projectnp-client-patch seasonal recipe). Launchers (0.2.3 and later) read
+#   /launcher/seasonal before each game start: while the event is open they build its client pak
+#   from the player's own files (parts of the older build from Steam, and today's game), and
+#   while it is not they put the pak aside. Read on each request: a new recipe needs no restart.
+#   steam_archive = "folder" (optional): our copy of the older build's Steam manifest
+#   (folder/manifest) and of the chunks the recipe reads (folder/chunks/<id>), still encrypted
+#   with the depot key that only Steam gives to owners (np-steam-pieces archive mode,
+#   docs/launcher.md). Served to logged-in players' launchers once Steam no longer serves them.
 # An event not listed here keeps the dates of the remote config files (schedule-overrides) and
 # the game data. edge-http sends the result to the game (remote config
 # javelin.schedule-overrides), and the sims use the same list, so the event the game shows and

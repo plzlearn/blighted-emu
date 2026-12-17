@@ -280,6 +280,14 @@ button:disabled { opacity: .45; cursor: default; }
 .facts { display: grid; grid-template-columns: 72px 1fr; gap: 2px var(--gap-sm); font-size: 14px; }
 .facts dt { color: var(--ink-2); }
 
+.seasonal { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; }
+.seasonal[hidden] { display: none; }
+.seasonal-buttons { flex-wrap: wrap; }
+.seasonal-qr { justify-self: center; width: 185px; height: 185px; image-rendering: pixelated; border-radius: 6px; }
+.seasonal-qr[hidden] { display: none; }
+.track.busy .fill { width: 30%; animation: seasonal-busy 1.2s ease-in-out infinite; }
+@keyframes seasonal-busy { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .track.busy .fill { animation: none; width: 100%; opacity: .5; } }
 .account { display: grid; gap: 10px; }
 #password-login { display: grid; gap: 10px; }
 #logged-in { display: grid; gap: 10px; justify-items: start; }

@@ -192,6 +192,61 @@ impl<R: Read + Seek> PakArchive<R> {
         })
     }
 
+    /// Entry paths in central directory order, from the central directory alone: no entry's
+    /// local header is read, so a pak of which only some byte ranges are at hand will do.
+    pub fn names(&self) -> Result<Vec<String>, PakError> {
+        self.zip
+            .file_names()
+            .map(|name| {
+                name.map(std::borrow::Cow::into_owned)
+                    .map_err(|source| PakError::Zip {
+                        path: self.label.clone(),
+                        source,
+                    })
+            })
+            .collect()
+    }
+
+    /// The entry at `index` of the central directory (reads its local header).
+    pub fn entry(&mut self, index: usize) -> Result<PakEntry, PakError> {
+        let label = &self.label;
+        let zip_error = |source| PakError::Zip {
+            path: label.clone(),
+            source,
+        };
+        let file = self.zip.by_index_raw(index).map_err(zip_error)?;
+        let path = file.name().map_err(zip_error)?.into_owned();
+        Ok(PakEntry {
+            index,
+            path,
+            method: entry_method(file.compression()),
+            compressed_size: file.compressed_size(),
+            uncompressed_size: file.size(),
+            crc32: file.crc32(),
+        })
+    }
+
+    /// The bytes of the pak that entry `index` takes, its local header and stored data: the
+    /// range to have at hand to read it.
+    pub fn entry_span(&mut self, index: usize) -> Result<std::ops::Range<u64>, PakError> {
+        let label = &self.label;
+        let file = self
+            .zip
+            .by_index_raw(index)
+            .map_err(|source| PakError::Zip {
+                path: label.clone(),
+                source,
+            })?;
+        let start = file.header_start();
+        let data = file.data_start().unwrap_or(start);
+        Ok(start..data + file.compressed_size())
+    }
+
+    /// Where the central directory starts; from there to the end the pak lists its entries.
+    pub fn central_directory_start(&self) -> u64 {
+        self.zip.central_directory_start()
+    }
+
     /// Lists all entries in central directory order.
     pub fn entries(&mut self) -> Result<Vec<PakEntry>, PakError> {
         let label = &self.label;

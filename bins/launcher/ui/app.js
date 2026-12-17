@@ -5,6 +5,7 @@
 
 import { forgetPictures, renderNews } from "./news.js";
 import { setGameRunning, setUpdate } from "./update.js";
+import { setLauncherView } from "./seasonal.js";
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -228,6 +229,7 @@ function render(next) {
   renderOptions();
   renderSettings();
   setGameRunning(view.gameRunning);
+  setLauncherView(view);
 }
 
 function showTab(name) {

@@ -25,6 +25,8 @@ nw-oodle.workspace = true
 nw-client-patch = { path = "../../crates/nw-client-patch" }
 nw-protocol.workspace = true
 open.workspace = true
+# The QR code of the Steam login (src/steam_pieces.rs).
+qrcode = { version = "0.14", default-features = false }
 reqwest = { workspace = true, features = ["blocking"] }
 rustls.workspace = true
 serde.workspace = true
