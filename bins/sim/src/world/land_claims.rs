@@ -611,6 +611,12 @@ impl Territories {
         self.points.push(points);
     }
 
+    /// The town project points that wait for the next read job.
+    #[cfg(test)]
+    pub(super) fn pending_points(&self) -> &[ProjectPoints] {
+        &self.points
+    }
+
     /// The slot-2 members a client with the claims version `sent` needs, in retail order (after
     /// the mutations): for a client without the entity (`None`) the position, the card and the
     /// claims; for one with older claims the claims alone. Sets `sent`.

@@ -63,6 +63,8 @@ pub(super) struct JournalRecord {
     pub mission: u32,
     /// The mission's take.
     pub take: Option<MissionTake>,
+    /// A town project mission: `m_isCommunityGoal`, which lists it on its town board.
+    pub community_goal: bool,
     /// The objective is main story (`Type` `MainStoryQuest`, the client's type 13).
     pub main_story: bool,
 }
@@ -199,6 +201,7 @@ impl QuestTracker {
                 match entry.record.take {
                     Some(take) => ObjectiveRecord {
                         mission: entry.record.mission,
+                        community_goal: entry.record.community_goal,
                         destination: take.board,
                         accept_time: take.accepted_ns,
                         origin_territory: take.territory,
