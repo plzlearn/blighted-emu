@@ -70,6 +70,10 @@ argon2_parallel = 0
 # user name, more tries are refused until the window ends.
 login_fail_limit = 10
 login_fail_window_seconds = 600
+# Addresses whose new accounts never count against that limit, for bots on this machine that all
+# come from one address. Never list a proxy in front of the edge: every player behind it would go
+# unlimited.
+# unlimited_addresses = ["127.0.0.1"]
 # A game session ends when it is not used for this many seconds.
 game_session_ttl_seconds = 7200
 # The contact key file of this machine. It seals the emails, addresses and authenticator secrets

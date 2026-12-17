@@ -709,15 +709,17 @@ where
     if !state.config.auth.allow_registration {
         return Err(ApiError::RegistrationClosed);
     }
-    reserve_attempt(
-        &state.limits,
-        &state.config.auth,
-        &format!(
-            "{REGISTER_IP_LIMIT_PREFIX}{}",
-            state.contact_keys.limit_address(peer.ip())
-        ),
-    )
-    .await?;
+    if !state.config.auth.unlimited_addresses.contains(&peer.ip()) {
+        reserve_attempt(
+            &state.limits,
+            &state.config.auth,
+            &format!(
+                "{REGISTER_IP_LIMIT_PREFIX}{}",
+                state.contact_keys.limit_address(peer.ip())
+            ),
+        )
+        .await?;
+    }
     refuse_banned(
         &state.accounts,
         None,
@@ -1896,6 +1898,29 @@ pub(crate) mod tests {
             .count();
         let limit = usize::try_from(valid().auth.login_fail_limit).expect("small");
         assert_eq!(checked, limit);
+    }
+
+    #[tokio::test]
+    async fn registrations_from_an_unlimited_address_are_not_counted() {
+        let register_all = |app: Router| async move {
+            let mut statuses = Vec::new();
+            for number in 0..=valid().auth.login_fail_limit {
+                let body = credentials(&format!("bot{number}"), PASSWORD);
+                statuses.push(send(&app, "POST", REGISTER_PATH, None, &body).await.0);
+            }
+            statuses
+        };
+        let limited = register_all(app(state(AuthMode::Password))).await;
+        assert_eq!(limited.last(), Some(&StatusCode::TOO_MANY_REQUESTS));
+        let mut unlimited = state(AuthMode::Password);
+        let mut config = (*unlimited.config).clone();
+        config.auth.unlimited_addresses = vec![SocketAddr::from(PEER).ip()];
+        unlimited.config = Arc::new(config);
+        let statuses = register_all(app(unlimited)).await;
+        assert!(
+            statuses.iter().all(|status| *status == StatusCode::OK),
+            "{statuses:?}"
+        );
     }
 
     #[tokio::test]
