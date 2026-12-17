@@ -191,6 +191,25 @@ enum Command {
         #[arg(default_values = COLLISION_LEVELS)]
         levels: Vec<String>,
     },
+    /// Lists the solids of a seasonal event in the level's seasonal solids file: compares the
+    /// collision file made with the event's pak to the one made without it (both by `collision`,
+    /// with game folders that do and do not hold the pak). The level's collision file keeps its
+    /// bodies; the bodies only the file without the pak has are added to it. The sims turn each
+    /// side's bodies off while the event's schedule does not show it (`nw_world::seasonal_solids`).
+    SeasonalSolids {
+        /// The collision file made with the event's pak.
+        #[arg(long)]
+        event: PathBuf,
+        /// The collision file made from the game paks alone.
+        #[arg(long)]
+        plain: PathBuf,
+        /// The `ScheduleData` id that opens the event.
+        #[arg(long, default_value = "EventWinter")]
+        schedule: String,
+        /// The level.
+        #[arg(long, default_value = OPEN_WORLD_LEVEL)]
+        level: String,
+    },
     /// Writes the road file of each level (the road cells of its tract maps from the game paks)
     /// and checks it by reloading it.
     Roads {
@@ -636,6 +655,89 @@ fn build_levels(spec: &StepSpec) -> Vec<String> {
         _ => &[],
     };
     levels.iter().map(|&level| level.to_owned()).collect()
+}
+
+/// `seasonal-solids`: lists the solids of the event of `schedule` in level `level`'s seasonal
+/// solids file from the collision files `event` and `plain`, and writes the level's collision
+/// file with the plain side's bodies it lacked.
+fn run_seasonal_solids(
+    layout: &ContentLayout,
+    event: &Path,
+    plain: &Path,
+    schedule: &str,
+    level: &str,
+) -> Result<(), ToolError> {
+    use nw_world::collision::LevelCollision;
+    use nw_world::seasonal_solids::{SeasonalBodies, SeasonalSolids, merge};
+    let read = |path: &Path| -> Result<LevelCollision, ToolError> {
+        let bytes = std::fs::read(path).map_err(|source| ToolError::ContentIo {
+            path: path.to_owned(),
+            source,
+        })?;
+        Ok(LevelCollision::from_bytes(&bytes, layout.client_build())?)
+    };
+    let base = LevelCollision::load(layout, level)?;
+    let (merged, bodies, report) = merge(base, &read(event)?, &read(plain)?, schedule)?;
+    let collision_path = layout.level_file(COLLISION, level);
+    merged.save(&collision_path, layout.client_build())?;
+    // The other events' lists stay; this event's takes the place of its old one.
+    let mut solids = SeasonalSolids::load(layout, level)?.unwrap_or_default();
+    solids.level = level.to_owned();
+    solids.bodies = merged.bodies.len();
+    solids
+        .events
+        .retain(|other: &SeasonalBodies| !other.schedule.eq_ignore_ascii_case(schedule));
+    solids.events.push(bodies);
+    let solids_path = SeasonalSolids::path(layout, level);
+    solids.write(&solids_path)?;
+    record(layout, &[FileRef::level(COLLISION, level)], MADE_BY)?;
+    println!(
+        "seasonal-solids {level} {schedule}: {} bodies; {} only with the event, {} only without \
+         it; {} open-only, {} closed-only ({} added, {} geometries added); {} event bodies the \
+         level lacks -> {}, {}",
+        report.base_bodies,
+        report.event_only,
+        report.plain_only,
+        report.open_only,
+        report.closed_only,
+        report.appended,
+        report.added_geometries,
+        report.event_missing,
+        collision_path.display(),
+        solids_path.display()
+    );
+    // Where each side's bodies are, by the 256 m square, most first: a check that they stand in
+    // the event's places.
+    let event = solids
+        .events
+        .iter()
+        .find(|event| event.schedule.eq_ignore_ascii_case(schedule));
+    for (side, bodies) in event.iter().flat_map(|event| {
+        [
+            ("open-only", &event.open_only),
+            ("closed-only", &event.closed_only),
+        ]
+    }) {
+        let mut squares: std::collections::BTreeMap<(i32, i32), usize> = Default::default();
+        for body in bodies
+            .iter()
+            .filter_map(|body| merged.bodies.get(*body as usize))
+        {
+            let square = |at: f32| (at / 256.0).floor() as i32 * 256;
+            *squares
+                .entry((square(body.place[0][3]), square(body.place[1][3])))
+                .or_default() += 1;
+        }
+        let mut squares: Vec<_> = squares.into_iter().collect();
+        squares.sort_by(|left, right| right.1.cmp(&left.1));
+        let listed: Vec<String> = squares
+            .iter()
+            .take(20)
+            .map(|((x, y), count)| format!("{x},{y}:{count}"))
+            .collect();
+        println!("  {side} by 256 m square: {}", listed.join(" "));
+    }
+    Ok(())
 }
 
 /// Runs `step` at `levels` and records the files it wrote in the manifest, with the other files
@@ -1111,6 +1213,12 @@ fn run(cli: Cli) -> Result<(), ToolError> {
         Command::World => with_build_levels(Step::RetailWorld)?,
         Command::StationBuildings => with_build_levels(Step::StationBuildings)?,
         Command::Collision { levels } => at_levels(Step::Collision, &levels)?,
+        Command::SeasonalSolids {
+            event,
+            plain,
+            schedule,
+            level,
+        } => run_seasonal_solids(&layout, &event, &plain, &schedule, &level)?,
         Command::Roads { levels } => at_levels(Step::Roads, &levels)?,
         Command::Water { levels } => at_levels(Step::Water, &levels)?,
         Command::LevelDoors { levels } => at_levels(Step::LevelDoors, &levels)?,

@@ -2,6 +2,7 @@
 // The server console: the servers with start, stop and restart, the events, and a live log.
 import { api, atLeast, element, toast } from "./api.js";
 import { restartPlanCard } from "./restart-plan.js";
+import { seasonalCard } from "./seasonal.js";
 import {
   LEVELS,
   appendLines,
@@ -217,10 +218,12 @@ export function mountConsole(root, user) {
   }
 
   const planned = restartPlanCard(user);
+  const seasonal = seasonalCard(user);
   root.append(
     element("h1", {}, "Server console"),
     banner,
     planned.card,
+    seasonal.card,
     element(
       "div",
       { class: "grid-2" },
@@ -272,6 +275,7 @@ export function mountConsole(root, user) {
   return () => {
     timers.forEach(clearInterval);
     planned.stop();
+    seasonal.stop();
     stream?.close();
   };
 }

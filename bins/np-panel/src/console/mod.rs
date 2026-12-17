@@ -11,6 +11,7 @@
 pub mod api;
 pub mod planned;
 pub mod restart;
+pub mod seasonal;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
@@ -238,6 +239,8 @@ pub struct Console {
     restarts: restart::Restarts,
     latest: Arc<Mutex<Option<ControlView>>>,
     events: Arc<Mutex<EventLog>>,
+    /// The edge config whose seasonal events the console switches ([`seasonal`]).
+    edge_config: Option<PathBuf>,
 }
 
 impl Console {
@@ -249,7 +252,21 @@ impl Console {
             restarts: restart::Restarts::default(),
             latest: Arc::default(),
             events: Arc::default(),
+            edge_config: None,
         }
+    }
+
+    /// The console with the edge config `path`, whose seasonal events it switches
+    /// ([`seasonal`]).
+    #[must_use]
+    pub fn with_edge_config(mut self, path: Option<PathBuf>) -> Self {
+        self.edge_config = path;
+        self
+    }
+
+    /// The edge config whose seasonal events the console switches, if set.
+    pub fn edge_config(&self) -> Option<&std::path::Path> {
+        self.edge_config.as_deref()
     }
 
     /// The console of the stack that writes into `logs_dir`, with its sampler running every

@@ -537,6 +537,15 @@ impl CollisionIndex {
         }
     }
 
+    /// The index ([`Self::set_off`]) of body `source` of the bodies the index was made from (an
+    /// index of [`LevelCollision::bodies`] for [`Self::new`]); `None` for a body it left out.
+    pub fn index_of_source(&self, source: u32) -> Option<u32> {
+        self.bodies
+            .binary_search_by_key(&source, |placed| placed.source)
+            .ok()
+            .and_then(|index| u32::try_from(index).ok())
+    }
+
     /// The bodies, by index, whose own origin stands at most `across_m` across and `rise_m`
     /// up or down from `at`: those that a level entity placed there (a tree's trunk, an ore's
     /// boulder, placed at its gatherable point).

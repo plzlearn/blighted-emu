@@ -719,6 +719,27 @@ pub struct PakObject {
     pub gatherable_component: u64,
     /// The component of its interact state.
     pub interact_component: Option<u64>,
+    /// Its variation state and the variant it selects: the client shows the variant's visuals
+    /// (the lost present's mesh) only by the row this state names. `None` without one, or in an
+    /// older table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variation: Option<PakVariation>,
+    /// The components of its placement obstruction states (the lost present's
+    /// `gatherables_blocker`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub obstruction_components: Vec<u64>,
+    /// The components of its delayed event states (the lost present's `Delay`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delayed_event_components: Vec<u64>,
+}
+
+/// The variation state of a [`PakObject`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PakVariation {
+    /// The component of its variation state.
+    pub component: u64,
+    /// The variant its variation data component selects.
+    pub variant: SliceVariant,
 }
 
 /// The script of one instance game mode.
@@ -745,6 +766,25 @@ pub struct LevelScript {
     /// from the slices' own data ([`PakObject`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pak_objects: Vec<PakObject>,
+    /// The plain slices the sim spawns beside a start object, where the slice's server spawns
+    /// them ([`PakVisual`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pak_visuals: Vec<PakVisual>,
+}
+
+/// A visual slice that the server spawns as an object of its own: a loot container's
+/// `Visual_Loot` prefab spawner is server authoritative (`m_isClientAuthoratative` off), so a
+/// client shows the variant's loot visual (the town tree's gift pile) only from the server's
+/// spawn card. Inferred from the old build's `master_lootcontainer` (the lost present's client
+/// authoritative spawners show without one).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PakVisual {
+    /// The pak path of the slice.
+    pub slice: String,
+    /// Its asset GUID (the card's asset).
+    pub guid: [u8; GUID_LEN],
+    /// The component of its position state.
+    pub position_component: u64,
 }
 
 /// A trigger area of a level script.
@@ -1024,6 +1064,7 @@ mod tests {
                     trigger_areas: Vec::new(),
                     gatherable_spawners: Vec::new(),
                     pak_objects: Vec::new(),
+                    pak_visuals: Vec::new(),
                 },
             )]),
         }

@@ -138,6 +138,9 @@ pub enum ToolError {
     /// The station buildings file cannot be read or written.
     #[error(transparent)]
     StationBuildings(#[from] nw_content::station_buildings::StationBuildingsError),
+    /// The seasonal solids file cannot be read or written.
+    #[error(transparent)]
+    SeasonalSolids(#[from] nw_world::seasonal_solids::SeasonalSolidsError),
     /// The quick course path file cannot be written.
     #[error(transparent)]
     QuickCourses(#[from] nw_world::quick_courses::QuickCoursesError),

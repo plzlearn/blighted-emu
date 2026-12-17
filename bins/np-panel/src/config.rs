@@ -91,6 +91,10 @@ pub struct ConsoleConfig {
     /// How often the server state is read, in ms (250 or more).
     #[serde(default = "default_sample_interval_ms")]
     pub sample_interval_ms: u64,
+    /// The edge config of the stack (`local-data/edge-http/edge.toml`), whose seasonal events
+    /// the console switches; left out, the switch is off.
+    #[serde(default)]
+    pub edge_config: Option<PathBuf>,
 }
 
 /// The performance dashboard's settings.

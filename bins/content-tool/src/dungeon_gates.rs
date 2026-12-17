@@ -226,7 +226,8 @@ impl Reader<'_> {
                     }
                     ReplicatedKind::Position
                     | ReplicatedKind::Gatherable
-                    | ReplicatedKind::Interact => continue,
+                    | ReplicatedKind::Interact
+                    | ReplicatedKind::Variation => continue,
                 });
             }
             if !components.is_empty() {

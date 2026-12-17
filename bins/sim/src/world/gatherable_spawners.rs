@@ -53,13 +53,13 @@ pub(super) struct GatherableSpawners {
 }
 
 impl GatherableSpawners {
-    /// The runs of `spawners`, nothing spawned.
+    /// The runs of `spawners`, nothing spawned, each location once ([`one_per_spot`]).
     pub(super) fn new(spawners: &[GatherableSpawner]) -> Self {
         Self {
             runs: spawners
                 .iter()
                 .map(|def| SpawnerRun {
-                    def: def.clone(),
+                    def: one_per_spot(def),
                     standing: Vec::new(),
                     due_ms: Vec::new(),
                     open: false,
@@ -73,6 +73,34 @@ impl GatherableSpawners {
     pub(super) fn standing(&self) -> usize {
         self.runs.iter().map(|run| run.standing.len()).sum()
     }
+}
+
+/// Locations nearer than this to an earlier location of the same spawner are the same spot.
+const SAME_SPOT_M: f32 = 0.5;
+
+/// `def` with each spot's location once: a location within [`SAME_SPOT_M`] of an earlier one
+/// goes. Observed (game paks of build 25810808): seven location pairs of four spawners stand at
+/// the very same place (Everfall 27 and 28, 42 and 44, 61 and 69, 71 and 73; Edengrove 53 and 54;
+/// Reekwater 44 and 45; Ebonscale Reach 46 and 47), where two presents stood at once in the
+/// live world.
+fn one_per_spot(def: &GatherableSpawner) -> GatherableSpawner {
+    let mut kept: Vec<usize> = Vec::new();
+    for (index, at) in def.locations.iter().enumerate() {
+        let near = |other: &usize| {
+            let [x, y, z] = def.locations[*other];
+            (x - at[0]).hypot(y - at[1]).hypot(z - at[2]) < SAME_SPOT_M
+        };
+        if !kept.iter().any(near) {
+            kept.push(index);
+        }
+    }
+    let mut def = def.clone();
+    def.turns_deg = kept
+        .iter()
+        .filter_map(|index| def.turns_deg.get(*index).copied())
+        .collect();
+    def.locations = kept.iter().map(|index| def.locations[*index]).collect();
+    def
 }
 
 /// The share of `live_count` that falls to `own` of `total` locations, rounded up.
@@ -271,7 +299,7 @@ fn seconds_ms(seconds: f32) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use nw_world::dungeon_scripts::{PakObject, TargetSlice};
+    use nw_world::dungeon_scripts::{PakObject, PakVariation, SliceVariant, TargetSlice};
     use nw_world::level_script::ScheduleConstraint;
 
     use super::*;
@@ -282,6 +310,36 @@ mod tests {
     const RESPAWN_S: f32 = 180.0;
     const RESPAWN_MS: u64 = 180_000;
     const STEP_MS: u64 = 500;
+    /// A row of the present's variant (any; the real one is the table's).
+    const PRESENT_ROW: u16 = 18;
+
+    /// Two locations of a spawner at one spot are one location: two presents never stand there
+    /// at once.
+    #[test]
+    fn a_spot_named_twice_is_one_location() {
+        let mut def = present_spawner();
+        def.locations = vec![
+            [10.0, 10.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [10.2, 10.1, 0.0],
+            [20.0, 10.0, 0.0],
+        ];
+        def.turns_deg = vec![0.0, 90.0, 180.0, 270.0];
+        let kept = one_per_spot(&def);
+        assert_eq!(kept.locations, vec![[10.0, 10.0, 0.0], [20.0, 10.0, 0.0]]);
+        assert_eq!(kept.turns_deg, vec![0.0, 270.0]);
+    }
+
+    /// A present's card names its variant's row, by which the client spawns the present itself
+    /// (without it the client showed only the present's idle sparkles).
+    #[test]
+    fn a_present_shows_its_variant_s_row() {
+        let world = world_with_presents();
+        assert_eq!(
+            world.encounter_objects.variation_row(PRESENT),
+            Some(PRESENT_ROW)
+        );
+    }
 
     #[test]
     fn a_sim_keeps_its_share_of_the_live_count() {
@@ -321,13 +379,25 @@ mod tests {
     fn world_with_presents() -> SimWorld {
         let mut world = world_with_spawns(Vec::new());
         world.set_table(&table(&["sim-a"])).expect("table");
-        let made = world.encounter_objects.add_pak_objects(&[PakObject {
-            slice: PRESENT.to_owned(),
-            guid: [7; 16],
-            position_component: Some(1),
-            gatherable_component: 3,
-            interact_component: Some(6),
-        }]);
+        let made = world.encounter_objects.add_pak_objects(
+            &[PakObject {
+                slice: PRESENT.to_owned(),
+                guid: [7; 16],
+                position_component: Some(2),
+                gatherable_component: 3,
+                interact_component: Some(6),
+                variation: Some(PakVariation {
+                    component: 1,
+                    variant: SliceVariant {
+                        table: "Gatherable_Holiday".to_owned(),
+                        id: "WinterConv_LostPresent".to_owned(),
+                    },
+                }),
+                obstruction_components: vec![7],
+                delayed_event_components: vec![5],
+            }],
+            |variant| (variant.id == "WinterConv_LostPresent").then_some(PRESENT_ROW),
+        );
         assert_eq!(made, 1);
         world.gatherable_spawners = GatherableSpawners::new(&[present_spawner()]);
         world
@@ -420,13 +490,19 @@ mod tests {
     #[test]
     fn a_sim_spawns_only_in_its_own_cells() {
         let mut world = world_with_spawns(Vec::new());
-        world.encounter_objects.add_pak_objects(&[PakObject {
-            slice: PRESENT.to_owned(),
-            guid: [7; 16],
-            position_component: Some(1),
-            gatherable_component: 3,
-            interact_component: None,
-        }]);
+        world.encounter_objects.add_pak_objects(
+            &[PakObject {
+                slice: PRESENT.to_owned(),
+                guid: [7; 16],
+                position_component: Some(1),
+                gatherable_component: 3,
+                interact_component: None,
+                variation: None,
+                obstruction_components: Vec::new(),
+                delayed_event_components: Vec::new(),
+            }],
+            |_| None,
+        );
         world.gatherable_spawners = GatherableSpawners::new(&[present_spawner()]);
         world.open_schedule(SCHEDULE, 1, world.unix_now_ms());
         world.tick_gatherable_spawners(1_000);

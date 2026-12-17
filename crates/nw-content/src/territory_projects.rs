@@ -228,6 +228,17 @@ impl TerritoryProjects {
     pub fn goal(&self, mission: u32) -> Option<MissionGoal> {
         self.goals.get(&mission).copied()
     }
+
+    /// Every project's CRC-32 and the points it needs, by CRC.
+    pub fn needs(&self) -> Vec<(u32, u32)> {
+        let mut needs: Vec<(u32, u32)> = self
+            .by_crc
+            .values()
+            .map(|project| (project.crc, project.needed))
+            .collect();
+        needs.sort_unstable();
+        needs
+    }
 }
 
 /// The project of one row, or `None` for a row whose numbers do not fit or whose type is not a

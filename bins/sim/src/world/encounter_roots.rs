@@ -50,7 +50,7 @@ use nw_messages::{
     Writer,
 };
 use nw_sim_core::Position;
-use nw_world::dungeon_scripts::{Encounter, EncounterTasks, PakObject};
+use nw_world::dungeon_scripts::{Encounter, EncounterTasks, PakObject, PakVisual, SliceVariant};
 
 use crate::player_content::MobLook;
 
@@ -1889,8 +1889,18 @@ impl EncounterObjects {
     /// Makes each slice of `objects` that is no start object yet one from its own data
     /// ([`PakObject`]): its card, its position state and its gatherable controller standing
     /// ([`STANDING_GATHERABLE_STATE`]), as a dungeon gate spawns ([`super::gates`]); a gather
-    /// ends it at once. The slices the table holds keep their retail states. How many it made.
-    pub(super) fn add_pak_objects(&mut self, objects: &[PakObject]) -> usize {
+    /// ends it at once. A slice with a variation state shows its variant's row in this build's
+    /// table, which `row_of` gives ([`variation_body`]): the client spawns the variant's visuals
+    /// by it. Its placement obstructions are free and its delayed events not done, as retail
+    /// start object cards send them (Observed: `088b22010100` and `0483310103000000` on the
+    /// Reekwater powderkeg card; Inferred: the lost present showed its idle sparkles but not its
+    /// healthy visual while its card had neither). The slices the table holds keep their retail
+    /// states. How many it made.
+    pub(super) fn add_pak_objects(
+        &mut self,
+        objects: &[PakObject],
+        row_of: impl Fn(&SliceVariant) -> Option<u16>,
+    ) -> usize {
         let mut made = 0;
         for object in objects {
             if self.kinds.contains_key(&object.slice) {
@@ -1903,6 +1913,44 @@ impl EncounterObjects {
             if let Some(component) = object.position_component {
                 members.push(place_member(component, [0.0; 3], 0.0));
             }
+            members.extend(
+                object
+                    .obstruction_components
+                    .iter()
+                    .map(|component| BundleMember {
+                        component: *component,
+                        state: MemberState::PlacementObstruction(PlacementObstructionState {
+                            has_completion_obstruction: Some(0),
+                        }),
+                    }),
+            );
+            members.extend(
+                object
+                    .delayed_event_components
+                    .iter()
+                    .map(|component| BundleMember {
+                        component: *component,
+                        state: MemberState::DelayedEvent(DelayedEventState {
+                            total_delay_s: Some(0.0),
+                            completed: Some(false),
+                        }),
+                    }),
+            );
+            if let Some(variation) = &object.variation {
+                match row_of(&variation.variant) {
+                    Some(row) => members.push(recorded(
+                        variation.component,
+                        VARIATION_CLASS,
+                        variation_body(row),
+                    )),
+                    None => tracing::warn!(
+                        slice = %object.slice,
+                        table = %variation.variant.table,
+                        variant = %variation.variant.id,
+                        "a pak object's variant has no row"
+                    ),
+                }
+            }
             members.sort_by_key(|member| member.component);
             self.kinds.insert(
                 object.slice.clone(),
@@ -1911,6 +1959,30 @@ impl EncounterObjects {
                     members,
                     vanish: None,
                     interact: object.interact_component,
+                    defended: None,
+                },
+            );
+            made += 1;
+        }
+        made
+    }
+
+    /// Makes each slice of `visuals` that is no start object yet one with its card and its
+    /// position state alone ([`PakVisual`]: a visual slice the server spawns, as the town tree's
+    /// gift pile). How many it made.
+    pub(super) fn add_pak_visuals(&mut self, visuals: &[PakVisual]) -> usize {
+        let mut made = 0;
+        for visual in visuals {
+            if self.kinds.contains_key(&visual.slice) {
+                continue;
+            }
+            self.kinds.insert(
+                visual.slice.clone(),
+                ObjectKind {
+                    asset: visual.guid,
+                    members: vec![place_member(visual.position_component, [0.0; 3], 0.0)],
+                    vanish: None,
+                    interact: None,
                     defended: None,
                 },
             );
@@ -1986,6 +2058,11 @@ impl EncounterObjects {
     /// Whether start object `number` stands.
     pub(super) fn stands(&self, number: u64) -> bool {
         self.objects.contains_key(&number)
+    }
+
+    /// Where start object `number` stands.
+    pub(super) fn position_of(&self, number: u64) -> Option<Position> {
+        self.objects.get(&number).map(|object| object.position)
     }
 
     /// Start object `number` goes (gathered, or its encounter reset).

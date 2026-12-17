@@ -107,6 +107,8 @@ pub mod keys {
     /// Items lose durability (deaths, gathers, hits). Client default 0 (build 25810808 cvar
     /// table); the retail remote config of 2026-09-18 does not set it.
     pub const ITEM_DURABILITY_LOSS: &str = "javelin.enable-item-durability-loss";
+    /// The refresh period of the town board missions, minutes (retail 30).
+    pub const MISSION_PERIOD_MINUTES: &str = "javelin.territory-progression-mission-cooldown-min";
     /// Fast travel costs no azoth (client cvar `FUN_140169720`).
     pub const DISABLE_FAST_TRAVEL_COSTS: &str = "javelin.playtest-disable-fast-travel-costs";
     /// The base azoth cost of a fast travel to a settlement or shrine.
@@ -503,6 +505,9 @@ pub struct GameplayConfig {
     pub fast_travel_costs: FastTravelCostKeys,
     /// `javelin.objectives-max-*`: the journal limit of each objective kind.
     pub objective_limits: ObjectiveLimits,
+    /// `javelin.territory-progression-mission-cooldown-min`: the refresh period of the town
+    /// board missions, minutes; `None`: retail's 30 ([`Self::mission_period_minutes`]).
+    pub mission_period_minutes: Option<u64>,
 }
 
 impl GameplayConfig {
@@ -618,7 +623,18 @@ impl GameplayConfig {
                 third_house_multiplier: stack.number(keys::THIRD_HOUSE_COST_MULTIPLIER)?,
             },
             objective_limits: ObjectiveLimits::from_stack(stack)?,
+            mission_period_minutes: stack.unsigned(keys::MISSION_PERIOD_MINUTES)?,
         })
+    }
+
+    /// The refresh period of the town board missions, minutes: the remote config's, at least
+    /// one, else retail's 30 (Observed: retail seeds of one character step by 30 from one
+    /// period to the next, `Hivetownboardmissions`).
+    pub fn mission_period_minutes(&self) -> u64 {
+        const RETAIL_MISSION_PERIOD_MINUTES: u64 = 30;
+        self.mission_period_minutes
+            .unwrap_or(RETAIL_MISSION_PERIOD_MINUTES)
+            .max(1)
     }
 
     /// Whether items lose durability: `javelin.enable-item-durability-loss`, off by default

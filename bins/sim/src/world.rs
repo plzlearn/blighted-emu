@@ -185,6 +185,7 @@ mod run_plan;
 mod salvage;
 mod schedule_gate;
 mod scripts;
+mod seasonal_solids;
 mod seasonal_spawns;
 mod seasons;
 mod shot_entity;
@@ -213,6 +214,7 @@ mod title_choice;
 mod town_projects;
 mod town_props;
 pub(crate) mod town_stations;
+mod town_trees;
 mod trade_plan;
 mod tradeskill;
 mod trading_post_cards;
@@ -1547,6 +1549,10 @@ pub struct SimWorld {
     /// The open world's area spawners of plain gatherables, on the sim of its level
     /// ([`gatherable_spawners`]).
     gatherable_spawners: gatherable_spawners::GatherableSpawners,
+    /// The towns' Winter Convergence trees this sim keeps standing ([`town_trees`]).
+    town_trees: town_trees::TownTrees,
+    /// Which side of each seasonal event's solids stands ([`seasonal_solids`]).
+    seasonal_solids: seasonal_solids::SeasonalSolidsShown,
     /// The schedules a game master opened on this sim, by lower case id: until when, Unix ms
     /// ([`schedule_gate`]).
     schedule_openings: std::collections::HashMap<String, u64>,
@@ -1996,6 +2002,8 @@ impl SimWorld {
             world_events: None,
             world_map: world_map::WorldMap::default(),
             gatherable_spawners: gatherable_spawners::GatherableSpawners::default(),
+            town_trees: town_trees::TownTrees::default(),
+            seasonal_solids: seasonal_solids::SeasonalSolidsShown::default(),
             schedule_openings: std::collections::HashMap::new(),
             seasonal: seasonal_spawns::SeasonalRuns::default(),
             enemy_spawns: quest_walk::EnemySpawns::default(),

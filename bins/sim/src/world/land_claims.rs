@@ -70,7 +70,7 @@ use nw_db::{
     ControlPoint, DbError, FreeClaim, PgPool, TerritoryConflict, TerritoryOwner, TerritoryWar,
     UPKEEP_INTERVAL_MS, add_influence, add_project_points, claim_free_territory,
     clear_territory_owner, control_points, set_territory_owner, store_control_point,
-    territory_conflicts, territory_owners, territory_wars,
+    sync_project_needs, territory_conflicts, territory_owners, territory_wars,
 };
 use nw_messages::gde::AssetId;
 use nw_messages::items::{FIRST_VERSION, FullList};
@@ -282,6 +282,11 @@ pub(crate) struct TerritoryJob {
     dominion: Option<super::invasions::Dominion>,
     /// The control point changes to store ([`super::control_points`]).
     control_writes: Vec<ControlPoint>,
+    /// The points each project needs now, `(project CRC-32, needed)`, given to the running
+    /// projects before they are read ([`nw_db::sync_project_needs`]).
+    needs: Vec<(u32, u32)>,
+    /// The Event projects to run before the projects are read ([`super::town_trees`]).
+    events: Option<super::town_projects::EventRun>,
 }
 
 impl TerritoryJob {
@@ -334,6 +339,14 @@ impl TerritoryJob {
                 let mut answers = Vec::with_capacity(jobs.len());
                 for job in jobs {
                     answers.push(job.run(world).await);
+                }
+                if let Some(events) = self.events.take() {
+                    events.run(world).await;
+                }
+                match sync_project_needs(world, &self.needs, now_ms).await {
+                    Ok(0) => {}
+                    Ok(changed) => tracing::info!(changed, "town projects given today's needs"),
+                    Err(error) => tracing::error!(%error, "town project needs not stored"),
                 }
                 self.dominion = super::invasions::Dominion::read(world, now_ms).await;
                 (
@@ -483,6 +496,10 @@ pub(super) struct Territories {
     /// the client asks to open the screen again at once, which is refused
     /// ([`super::territory_purchase`]).
     pub(super) claim_pressed: BTreeMap<u64, u64>,
+    /// The Event projects each read runs while the event is open ([`super::town_trees`]).
+    events: Option<super::town_projects::EventRun>,
+    /// The points each project needs, from the content ([`TerritoryJob`]'s `needs`).
+    needs: Vec<(u32, u32)>,
 }
 
 impl Territories {
@@ -652,6 +669,8 @@ impl Territories {
             points: Vec::new(),
             dominion: None,
             control_writes: Vec::new(),
+            needs: Vec::new(),
+            events: None,
         });
         Ok(())
     }
@@ -662,6 +681,22 @@ impl Territories {
             purchase: Some(purchase),
             ..TerritoryJob::default()
         });
+    }
+
+    /// Sets the Event projects each read runs; `None` runs none ([`super::town_trees`]).
+    pub(super) fn run_events(&mut self, events: Option<super::town_projects::EventRun>) {
+        self.events = events;
+    }
+
+    /// Whether the points each project needs were given ([`Self::set_needs`]).
+    pub(super) fn has_needs(&self) -> bool {
+        !self.needs.is_empty()
+    }
+
+    /// Sets the points each project needs, `(project CRC-32, needed)`, that every read gives
+    /// the running projects.
+    pub(super) fn set_needs(&mut self, needs: Vec<(u32, u32)>) {
+        self.needs = needs;
     }
 
     /// The darkness and the upgrades as last read ([`super::invasions`]).
@@ -736,6 +771,8 @@ impl Territories {
                 points: std::mem::take(&mut self.points),
                 dominion: None,
                 control_writes: self.control.take_writes(),
+                needs: self.needs.clone(),
+                events: self.events.clone(),
             });
         }
         self.running += self.jobs.len();
@@ -823,6 +860,10 @@ impl SimWorld {
     pub(crate) fn take_territory_jobs(&mut self, now_ms: u64) -> Vec<TerritoryJob> {
         let wars = self.take_war_jobs();
         let unix_ms = self.unix_ms();
+        if !self.territories.has_needs() {
+            self.territories
+                .set_needs(self.content.territory_projects.needs());
+        }
         self.territories.take_jobs(now_ms, wars, unix_ms)
     }
 

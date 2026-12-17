@@ -720,7 +720,8 @@ impl SimWorld {
         let node_at = point.map(|(_, at)| at);
         let instanced = mob.is_none()
             && (self.instanced_object(&request, node_at).is_some()
-                || self.run_container(&gatherable));
+                || self.run_container(&gatherable)
+                || object.is_some_and(|object| self.town_trees.has(object)));
         // An instanced object stays locked for its gatherer until its tracker entry's reset.
         let opened = instanced
             && self
@@ -1542,6 +1543,13 @@ impl SimWorld {
                 self.skinned.insert(mob, now_ms);
             }
             None if gather.water => {}
+            // A town tree stays for everyone: only its gatherer's tracker locks it
+            // ([`super::town_trees`]); its interact state counts no interactor again.
+            None if let Some(object) =
+                gather.object.filter(|object| self.town_trees.has(*object)) =>
+            {
+                self.encounter_objects.gather_stopped(object);
+            }
             // A catacombs chest stays, emptied, and feeds the run's pool ([`super::catacombs`]).
             // Another start object goes (the holdout glyph at its delayed event's end): its
             // encounter's stage counts it. A switch of the
@@ -1705,8 +1713,19 @@ impl SimWorld {
     /// The lock that `gather` leaves on its instanced object for its gatherer
     /// ([`Self::instanced_lock`], at the node's point: Inferred, retail's entry lies within 2 m
     /// of the well's capital); `None` for a gather of a shared object, a corpse, water or an
-    /// encounter's object.
+    /// encounter's object. A town tree ([`super::town_trees`]) locks as a master loot
+    /// container, at its trunk.
     fn lock_of(&mut self, gather: &OpenGather) -> Option<GatherLock> {
+        if gather.instanced
+            && let Some(at) = gather.object.and_then(|object| self.town_tree_at(object))
+        {
+            return self.instanced_lock(
+                RUN_CONTAINER,
+                &gather.gatherable,
+                gather.request.gatherable,
+                at,
+            );
+        }
         if !gather.instanced || gather.mob.is_some() || gather.water || gather.object.is_some() {
             return None;
         }

@@ -355,6 +355,8 @@ free = false
 #   (folder/manifest) and of the chunks the recipe reads (folder/chunks/<id>), still encrypted
 #   with the depot key that only Steam gives to owners (np-steam-pieces archive mode,
 #   docs/launcher.md). Served to logged-in players' launchers once Steam no longer serves them.
+# The open world's solids that only the event has (or that only the world without it has) follow
+# the event too, from the level's seasonal-solids.json (content-tool seasonal-solids).
 # An event not listed here keeps the dates of the remote config files (schedule-overrides) and
 # the game data. edge-http sends the result to the game (remote config
 # javelin.schedule-overrides), and the sims use the same list, so the event the game shows and

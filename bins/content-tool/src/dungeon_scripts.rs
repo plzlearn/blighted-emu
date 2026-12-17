@@ -29,8 +29,9 @@ use nw_world::collision::Affine;
 use nw_world::dungeon_scripts::{
     AliasMob, AreaRefill, Chest, Detector, DungeonScripts, DungeonScriptsError, EffectArea,
     Encounter, GatherableSpawner, HazardObject, LevelScript, OPEN_WORLD_LEVEL, ObjectiveSpec,
-    PakObject, RandomizerChoice, SliceVariant, Spawn, SpawnRandomizer, SpawnerMember, Stage,
-    StageAction, StageObjective, Target, TargetMob, TargetSlice, TimedMob, TriggerArea,
+    PakObject, PakVariation, PakVisual, RandomizerChoice, SliceVariant, Spawn, SpawnRandomizer,
+    SpawnerMember, Stage, StageAction, StageObjective, Target, TargetMob, TargetSlice, TimedMob,
+    TriggerArea,
 };
 use nw_world::level_script::{
     Action, AliasSlice, AssetRef, DYNAMIC_SLICE_SUFFIX, LevelScriptError, ObjectiveKind,
@@ -1008,6 +1009,7 @@ pub fn build_dungeon_scripts(
     open_world.encounters.extend(seasonal_encounters);
     open_world.pak_objects = pak_objects(&mut slices, &open_world, &mut report)?;
     report.pak_objects = open_world.pak_objects.len();
+    open_world.pak_visuals = town_tree_visuals(&mut slices, &mut report)?;
     report.open_world_encounters = open_world.encounters.len();
     scripts
         .game_modes
@@ -1323,21 +1325,192 @@ fn pak_objects(
         let Some(gatherable_component) = script.gatherable_component() else {
             continue;
         };
-        let position_component = script
-            .entities
-            .iter()
-            .flat_map(|entity| &entity.replicated)
+        let replicated = || script.entities.iter().flat_map(|entity| &entity.replicated);
+        let position_component = replicated()
             .find(|component| matches!(component.kind, ReplicatedKind::Position))
             .map(|component| u64::from(component.index));
+        let components_of = |wanted: fn(&ReplicatedKind) -> bool| {
+            replicated()
+                .filter(|component| wanted(&component.kind))
+                .map(|component| u64::from(component.index))
+                .collect::<Vec<_>>()
+        };
+        let obstruction_components =
+            components_of(|kind| matches!(kind, ReplicatedKind::PlacementObstruction));
+        let delayed_event_components =
+            components_of(|kind| matches!(kind, ReplicatedKind::DelayedEvent { .. }));
         objects.push(PakObject {
             slice: path.to_owned(),
             guid,
             position_component,
             gatherable_component,
             interact_component: script.interact_component(),
+            variation: script.variation_component().and_then(|component| {
+                let (table, id) = script.selected_variant()?;
+                Some(PakVariation {
+                    component,
+                    variant: SliceVariant {
+                        table: table.to_owned(),
+                        id: id.to_owned(),
+                    },
+                })
+            }),
+            obstruction_components,
+            delayed_event_components,
+        });
+    }
+    objects.extend(town_tree_objects(source, report)?);
+    Ok(objects)
+}
+
+/// The variant table of the town tree's loot container (the old build's
+/// `javelindata_variations_gatherables_lootcontainers`, unique id `Gatherable_LootContainers`).
+const TOWN_TREE_TABLE: &str = "Gatherable_LootContainers";
+
+/// The Winter Convergence town tree of each tier, by tier (winter convergence findings,
+/// 2026-12-16): the old build's tree slice and the variant its loot container takes. Each town
+/// slice's `Event` station slot spawned the tree of its tier; the tree's `Tree` entity spawns
+/// `slices/master_lootcontainer.dynamicslice` with that variant (`m_sliceVariant`), whose
+/// gatherable (`WinterConvSettlementTreeT1` to `T3`) rolls the tier's gift.
+const TOWN_TREE_TIERS: [(&str, &str); 3] = [
+    (
+        "slices/holiday/winterconvergence/activities/treeoflife/settlement_winterconv_treeoflife_t1.dynamicslice",
+        "WinterConv_Settlement_Tree_T1",
+    ),
+    (
+        "slices/holiday/winterconvergence/activities/treeoflife/settlement_winterconv_treeoflife_t2.dynamicslice",
+        "WinterConv_Settlement_Tree_T2",
+    ),
+    (
+        "slices/holiday/winterconvergence/activities/treeoflife/settlement_winterconv_treeoflife_t3.dynamicslice",
+        "WinterConv_Settlement_Tree_T3",
+    ),
+];
+
+/// The loot container of each town tree tier ([`TOWN_TREE_TIERS`]) as a start object named after
+/// its tree slice: the asset and states of the container slice its tree spawns, with the tier's
+/// variant. None when the paks lack the tree slices (the ProjectNP client patch brings them).
+fn town_tree_objects(
+    source: &mut impl SliceSource,
+    report: &mut DungeonScriptsReport,
+) -> Result<Vec<PakObject>, DungeonScriptsBuildError> {
+    let mut objects = Vec::new();
+    for (tree, variant) in TOWN_TREE_TIERS {
+        // A pak set without the client patch has no tree: nothing is missing then.
+        let Some(tree_script) = read_script(source, tree, &mut Vec::new())? else {
+            continue;
+        };
+        let Some(container) = tree_script
+            .entities
+            .iter()
+            .filter_map(|entity| entity.spawner.as_ref())
+            .find_map(|spawner| spawner.slice.clone())
+        else {
+            continue;
+        };
+        let Some(script) = read_script(source, &container.path, &mut report.missing_slices)? else {
+            continue;
+        };
+        let (Some(gatherable_component), Some(variation)) =
+            (script.gatherable_component(), script.variation_component())
+        else {
+            continue;
+        };
+        let replicated = || script.entities.iter().flat_map(|entity| &entity.replicated);
+        let components_of = |wanted: fn(&ReplicatedKind) -> bool| {
+            replicated()
+                .filter(|component| wanted(&component.kind))
+                .map(|component| u64::from(component.index))
+                .collect::<Vec<_>>()
+        };
+        objects.push(PakObject {
+            slice: tree.to_owned(),
+            guid: container.guid,
+            position_component: components_of(|kind| matches!(kind, ReplicatedKind::Position))
+                .first()
+                .copied(),
+            gatherable_component,
+            interact_component: script.interact_component(),
+            variation: Some(PakVariation {
+                component: variation,
+                variant: SliceVariant {
+                    table: TOWN_TREE_TABLE.to_owned(),
+                    id: variant.to_owned(),
+                },
+            }),
+            obstruction_components: components_of(|kind| {
+                matches!(kind, ReplicatedKind::PlacementObstruction)
+            }),
+            delayed_event_components: components_of(|kind| {
+                matches!(kind, ReplicatedKind::DelayedEvent { .. })
+            }),
         });
     }
     Ok(objects)
+}
+
+/// The gift pile of each town tree tier, by tier: the `Visual_Loot` of the tier's variant in the
+/// old build's `Gatherable_LootContainers` (`WinterConv_Settlement_Tree_T1` to `T3`). Its loot
+/// container spawns it from the server only ([`PakVisual`]). With each, its asset id in the
+/// client patch's optimized catalog, which the client finds the card's slice by: the old build's
+/// id, kept by the patch (the full catalog the server's content tool reads names these ids under
+/// other path spellings, so a path lookup there misses them).
+pub const TOWN_TREE_VISUALS: [(&str, [u8; ASSET_ID_LEN]); 3] = [
+    (
+        "slices/pois/winterholiday/settlement_wctree_decor/settlement_winterconv_tree_t1.dynamicslice",
+        [
+            0xa1, 0x75, 0x51, 0xa3, 0x99, 0x8f, 0x50, 0xd1, 0x93, 0xe9, 0x51, 0xd4, 0x79, 0xb6,
+            0x37, 0xa8,
+        ],
+    ),
+    (
+        "slices/pois/winterholiday/settlement_wctree_decor/settlement_winterconv_tree_t2.dynamicslice",
+        [
+            0xb0, 0xeb, 0x2d, 0xb9, 0x9f, 0x3c, 0x5f, 0x89, 0xa1, 0x04, 0xbe, 0xf2, 0x8e, 0xf3,
+            0x60, 0xb1,
+        ],
+    ),
+    (
+        "slices/pois/winterholiday/settlement_wctree_decor/settlement_winterconv_tree_t3.dynamicslice",
+        [
+            0xa6, 0x88, 0x63, 0x34, 0x5a, 0xe4, 0x50, 0x5a, 0xa3, 0x1c, 0xef, 0xda, 0x95, 0xf2,
+            0x58, 0x2c,
+        ],
+    ),
+];
+
+/// The gift pile slice of each town tree tier ([`TOWN_TREE_VISUALS`]) that the paks hold, with
+/// its asset id and its position component. None when the paks lack them (the ProjectNP client
+/// patch brings them); a pile without a position state is reported missing.
+fn town_tree_visuals(
+    source: &mut impl SliceSource,
+    report: &mut DungeonScriptsReport,
+) -> Result<Vec<PakVisual>, DungeonScriptsBuildError> {
+    let mut visuals = Vec::new();
+    for (path, guid) in TOWN_TREE_VISUALS {
+        // A pak set without the client patch has no pile: nothing is missing then.
+        let Some(script) = read_script(source, path, &mut Vec::new())? else {
+            continue;
+        };
+        let Some(position_component) = script
+            .entities
+            .iter()
+            .flat_map(|entity| &entity.replicated)
+            .find(|component| matches!(component.kind, ReplicatedKind::Position))
+            .map(|component| u64::from(component.index))
+        else {
+            report
+                .missing_slices
+                .push(format!("{path} (no position state)"));
+            continue;
+        };
+        visuals.push(PakVisual {
+            slice: path.to_owned(),
+            guid,
+            position_component,
+        });
+    }
+    Ok(visuals)
 }
 
 /// The gatherable spawner of the level script entity `entity` (spawner `group`), which spawns
