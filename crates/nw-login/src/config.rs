@@ -198,12 +198,21 @@ pub struct AuthConfig {
     /// `totp_off`.
     #[serde(default)]
     pub totp_enabled: bool,
-    /// Addresses whose registrations never count against [`Self::login_fail_limit`]: the
-    /// machine's own bots, which all come from one address (for example `["127.0.0.1"]`).
-    /// Empty by default. Never list the address of a proxy in front of the edge, or every
-    /// player behind it goes unlimited.
+    /// Addresses without an address count against [`Self::login_fail_limit`]: neither their
+    /// registrations nor their failed logins count (a user name's own login count still does).
+    /// For the machine's own bots, which all come from one address (for example
+    /// `["127.0.0.1"]`) and try a login before they register. Empty by default. Never list the
+    /// address of a proxy in front of the edge, or every player behind it goes unlimited.
     #[serde(default)]
     pub unlimited_addresses: Vec<std::net::IpAddr>,
+}
+
+impl AuthConfig {
+    /// Whether `ip` is one of [`Self::unlimited_addresses`].
+    #[must_use]
+    pub fn is_unlimited(&self, ip: std::net::IpAddr) -> bool {
+        self.unlimited_addresses.contains(&ip)
+    }
 }
 
 /// `[discord]`.

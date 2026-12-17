@@ -709,7 +709,7 @@ where
     if !state.config.auth.allow_registration {
         return Err(ApiError::RegistrationClosed);
     }
-    if !state.config.auth.unlimited_addresses.contains(&peer.ip()) {
+    if !state.config.auth.is_unlimited(peer.ip()) {
         reserve_attempt(
             &state.limits,
             &state.config.auth,
@@ -755,10 +755,16 @@ where
     require_mode(&state, AuthMode::Password)?;
     let credentials: PasswordCredentials = parse_json(&body)?;
     let username = normalize_username(&credentials.username).ok();
-    let mut limit_keys = vec![format!(
-        "{LOGIN_IP_LIMIT_PREFIX}{}",
-        state.contact_keys.limit_address(peer.ip())
-    )];
+    // An unlimited address keeps the user name's count: only its own count goes.
+    let mut limit_keys: Vec<String> = (!state.config.auth.is_unlimited(peer.ip()))
+        .then(|| {
+            format!(
+                "{LOGIN_IP_LIMIT_PREFIX}{}",
+                state.contact_keys.limit_address(peer.ip())
+            )
+        })
+        .into_iter()
+        .collect();
     limit_keys.extend(
         username
             .as_ref()
@@ -1901,7 +1907,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn registrations_from_an_unlimited_address_are_not_counted() {
+    async fn an_unlimited_address_has_no_address_count() {
         let register_all = |app: Router| async move {
             let mut statuses = Vec::new();
             for number in 0..=valid().auth.login_fail_limit {
@@ -1916,10 +1922,33 @@ pub(crate) mod tests {
         let mut config = (*unlimited.config).clone();
         config.auth.unlimited_addresses = vec![SocketAddr::from(PEER).ip()];
         unlimited.config = Arc::new(config);
-        let statuses = register_all(app(unlimited)).await;
+        let unlimited = app(unlimited);
+        let mut statuses = Vec::new();
+        for number in 0..=valid().auth.login_fail_limit {
+            // A bot's login for a name that has no account yet fails before its register.
+            let body = credentials(&format!("new{number}"), PASSWORD);
+            statuses.push(send(&unlimited, "POST", LOGIN_PATH, None, &body).await.0);
+        }
+        assert!(
+            statuses
+                .iter()
+                .all(|status| *status == StatusCode::UNAUTHORIZED),
+            "{statuses:?}"
+        );
+        let statuses = register_all(unlimited.clone()).await;
         assert!(
             statuses.iter().all(|status| *status == StatusCode::OK),
             "{statuses:?}"
+        );
+        let wrong = credentials("bot0", "wrong-password");
+        for _ in 0..valid().auth.login_fail_limit {
+            send(&unlimited, "POST", LOGIN_PATH, None, &wrong).await;
+        }
+        let (status, _) = send(&unlimited, "POST", LOGIN_PATH, None, &wrong).await;
+        assert_eq!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "the name's own count"
         );
     }
 
