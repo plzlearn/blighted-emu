@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use nw_formats::pak::{ASSETS_DIR, EntryMethod, PakArchive, PakEntry, PakError};
 use nw_oodle::KrakenDecompressor;
 
-use crate::patch_client::{FileFacts, MarkerFacts, PatchOutcome};
+use crate::patch_client::{FileFacts, MarkerFacts, PATCH_SET, PatchOutcome};
 
 /// The official pak that holds the target script. Never modified.
 pub const OFFICIAL_PAK_NAME: &str = "DataStrm-part3.pak";
@@ -142,6 +142,7 @@ fn ensure_lua_patched_in(assets: &Path) -> Result<PatchOutcome, LuaPatchError> {
         && let Err(error) = (MarkerFacts {
             official: official_now,
             patched: patched_now,
+            edits: PATCH_SET,
         })
         .write_to(&marker)
     {

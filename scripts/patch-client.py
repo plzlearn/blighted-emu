@@ -3,8 +3,8 @@
 """Make the patched copy of the New World client that the emulator needs.
 
 This tool writes a patched copy, ``BlightedNewWorld.exe``, next to the official
-``NewWorld.exe`` (which it never modifies). The copy has six changes, and a
-seventh one with ``--aws-proxy``:
+``NewWorld.exe`` (which it never modifies). The copy has seven changes, and an
+eighth one with ``--aws-proxy``:
 
 1. Certificate bypass. The real client refuses the emulator's self-signed
    game-server certificate. The tool finds OpenSSL ``SSL_CTX_set_verify`` by a
@@ -56,7 +56,15 @@ seventh one with ``--aws-proxy``:
    the same as the typed-chat one, with the name's single occurrence in
    .rdata as the anchor.
 
-7. AWS proxy (``--aws-proxy``, for Windows only: Wine's WinHTTP cannot use the
+7. Paste filter. Every text box drops a whole Ctrl+V paste unless all of it
+   matches ``[a-zA-Z0-9_ .+=()[\\]~-]+``, so item searches such as
+   ``ore | ingot`` (client-patches/item-search) could only be typed. The tool
+   makes that pattern string ``[ -~]+``, every printable ASCII character,
+   padded with zero bytes: what a keyboard types anyway, still without control
+   characters or non-ASCII text (look-alike letters, invisible marks). The
+   string is found by its bytes; the paste handler is its only user.
+
+8. AWS proxy (``--aws-proxy``, for Windows only: Wine's WinHTTP cannot use the
    proxy, so a Linux client reaches these names through the launcher's private
    hosts file instead; docs/client-patch.md). The remote-config (S3), analytics
    (Kinesis), analytics-credentials (STS) and news (CMS) clients call fixed
@@ -249,6 +257,13 @@ INT32_LEN = 4
 # this long never elapses while the client is running, so once a cooldown
 # starts (if it ever starts) the Lua gate never clears again.
 COOLDOWN_FOREVER = struct.pack("<I", 0x7FFFFFFF)
+
+# The text boxes' paste filter (build 25810808): the paste handler that Ctrl+V reaches drops
+# a whole paste unless all of it matches this pattern. Searched with its terminating zero.
+PASTE_FILTER = b"[a-zA-Z0-9_ .+=()[\\]~-]+\x00"
+# Every printable ASCII character (space to tilde): what a keyboard types anyway, still without
+# control characters or non-ASCII text.
+PASTE_FILTER_ASCII = b"[ -~]+"
 VARIABLE_CREATION_INT32 = re.compile(
     re.escape(LEA_RDX_RIP)
     + b"(?P<name>.{4})"
@@ -555,6 +570,13 @@ def plan_account_link_gates(data: bytes) -> "list[tuple[str, int, bytes]]":
     ]
 
 
+def plan_paste_filter(data: bytes) -> "list[tuple[str, int, bytes]]":
+    """The edit that lets every printable ASCII character through the text boxes' paste
+    filter: its pattern string becomes ``[ -~]+``, zero-padded to the old length."""
+    site = find_unique(data, PASTE_FILTER, "paste filter")
+    return [("paste filter", site, PASTE_FILTER_ASCII.ljust(len(PASTE_FILTER), NUL))]
+
+
 def plan_patches(data: bytes, aws_proxy: bool) -> "list[tuple[str, int, bytes]]":
     """The (name, file offset, new bytes) edits that make the patched copy from `data`; with
     `aws_proxy`, also the AWS proxy edits."""
@@ -569,6 +591,7 @@ def plan_patches(data: bytes, aws_proxy: bool) -> "list[tuple[str, int, bytes]]"
         *plan_typed_chat(data),
         *plan_account_link(data),
         *plan_account_link_gates(data),
+        *plan_paste_filter(data),
     ]
     return edits + plan_aws_proxy(data) if aws_proxy else edits
 

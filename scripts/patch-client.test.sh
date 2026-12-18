@@ -71,6 +71,10 @@ readonly AGID_BUTTON_SITE_OFFSET=$((0x980))
 readonly AGID_ENABLE_FLAG_OFFSET=$((AGID_ENABLE_SITE_OFFSET + 0x15))
 readonly AGID_SECS_IMM_OFFSET=$((AGID_SECS_SITE_OFFSET + 0x15))
 readonly AGID_BUTTON_IMM_OFFSET=$((AGID_BUTTON_SITE_OFFSET + 0x15))
+# The paste filter's pattern string in .rdata (25 bytes with its zero), and what it becomes:
+# "[ -~]+" padded with zeros.
+readonly PASTE_FILTER_OFFSET=$((0xD40))
+readonly PASTE_FILTER_ASCII_HEX="5b202d7e5d2b00000000000000000000000000000000000000"
 # Fake PE layout: image base, .text at RVA 0x1000 / file 0x200 (0xA00 bytes, through 0xC00),
 # .rdata at RVA 0x2000 / file 0xC00 (0x200 bytes, through 0xE00).
 readonly SIG_OFFSET=$((0x200))
@@ -237,6 +241,8 @@ if with_agid == "yes":
     put_bool_creation(int(agid_enable_site), agid_enable_name, int(agid_enable_name_offset), 1)
     put_int32_creation(int(agid_secs_site), agid_secs_name, int(agid_secs_name_offset), 0x0002A300)
     put_int32_creation(int(agid_button_site), agid_button_name, int(agid_button_name_offset), 0x14)
+# The text boxes' paste filter pattern in .rdata (PASTE_FILTER_OFFSET below).
+image[0xD40 : 0xD40 + 25] = b"[a-zA-Z0-9_ .+=()[\\]~-]+\x00"
 open(path, "wb").write(image)
 PY
 }
@@ -304,6 +310,8 @@ check_bytes "the AGID link cooldown secs variable starts at 0x7FFFFFFF" \
   "$((AGID_SECS_IMM_OFFSET - 2))" "41b8ffffff7f488d9520100000"
 check_bytes "the AGID link button cooldown variable starts at 0x7FFFFFFF" \
   "$((AGID_BUTTON_IMM_OFFSET - 2))" "41b8ffffff7f488d9520100000"
+check_bytes "the paste filter lets printable ASCII through" \
+  "$PASTE_FILTER_OFFSET" "$PASTE_FILTER_ASCII_HEX"
 check_bytes "the correction threshold keeps retail's 0.01 m" \
   "$CORRECTION_THRESHOLD_IMM_OFFSET" "0ad7233c"
 check_bytes "the idle horizontal correction threshold keeps retail's 0.3 m" \

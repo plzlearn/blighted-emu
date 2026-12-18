@@ -5,7 +5,7 @@
 //! copy is always current for the installed client.
 //!
 //! This is the Rust port of the exe-side patches of `scripts/patch-client.py`.
-//! It applies the same six changes, and a seventh (the AWS loopback proxy) on
+//! It applies the same seven changes, and an eighth (the AWS loopback proxy) on
 //! Windows only:
 //!
 //! 1. Certificate bypass. OpenSSL `SSL_CTX_set_verify`'s `verify_mode` write
@@ -24,7 +24,12 @@
 //! 6. Amazon account-link gates. The `javelin.enable-agid-account-linking`
 //!    bool default becomes 0, and the two cooldown defaults become
 //!    `0x7FFFFFFF` seconds, so the Lua gate stays closed as defense in depth.
-//! 7. AWS proxy (Windows only). The remote-config (S3), analytics (Kinesis),
+//! 7. Paste filter. Every text box drops a whole Ctrl+V paste unless all of it
+//!    matches `[a-zA-Z0-9_ .+=()[\]~-]+`, so searches such as `ore | ingot`
+//!    could only be typed. The pattern string becomes `[ -~]+` (printable
+//!    ASCII, zero-padded): what a keyboard types anyway, still without control
+//!    characters or non-ASCII text.
+//! 8. AWS proxy (Windows only). The remote-config (S3), analytics (Kinesis),
 //!    analytics-credentials (STS) and news (CMS) clients and the region pinger
 //!    are routed through the launcher's loopback proxy with `verifySSL` off.
 //!
@@ -152,6 +157,14 @@ const AGID_BUTTON_COOLDOWN_VARIABLE: &[u8] = b"javelin.agid-link-modal-button-co
 const DEFAULT_OFF: u8 = 0x00;
 /// The largest signed 32-bit integer, about 68 years in seconds.
 const COOLDOWN_FOREVER: u32 = 0x7FFF_FFFF;
+/// The text boxes' paste filter (build 25810808: the pattern string is used once, by the paste
+/// handler that Ctrl+V reaches; it reads the clipboard, cuts it to the room left, and drops the
+/// whole paste unless all of it matches). Searched with its terminating zero.
+const PASTE_FILTER: &[u8] = b"[a-zA-Z0-9_ .+=()[\\]~-]+\0";
+/// The widened pattern: every printable ASCII character (space to tilde), what a US keyboard
+/// types anyway. Still no control character and no non-ASCII text (look-alike letters,
+/// invisible or direction marks). Shorter than [`PASTE_FILTER`]; the rest of its bytes are zero.
+const PASTE_FILTER_ASCII: &[u8] = b"[ -~]+";
 /// The variable creation's bool default the official client ships (on).
 const DEFAULT_ON: u8 = 0x01;
 
@@ -700,6 +713,18 @@ fn plan_typed_chat(data: &[u8]) -> Result<Edit, PatchError> {
     })
 }
 
+/// The paste edit: the paste filter's pattern becomes printable ASCII.
+fn plan_paste_filter(data: &[u8]) -> Result<Edit, PatchError> {
+    let offset = find_bytes(data, PASTE_FILTER, "paste filter")?;
+    let mut bytes = PASTE_FILTER_ASCII.to_vec();
+    bytes.resize(PASTE_FILTER.len(), 0);
+    Ok(Edit {
+        name: "paste filter".to_owned(),
+        offset,
+        bytes,
+    })
+}
+
 /// The Amazon account-link edit: the shadow-account check answers 0.
 fn plan_account_link(data: &[u8]) -> Result<Edit, PatchError> {
     let pattern = vec![
@@ -881,6 +906,7 @@ fn plan_patches(data: &[u8], aws_proxy: bool) -> Result<Vec<Edit>, PatchError> {
         plan_account_link(data)?,
     ];
     edits.extend(plan_account_link_gates(data)?);
+    edits.push(plan_paste_filter(data)?);
     if aws_proxy {
         edits.extend(plan_aws_proxy(data)?);
     }
@@ -963,6 +989,7 @@ pub fn ensure_patched(patched: &Path) -> Result<PatchOutcome, PatchError> {
         && let Err(error) = (MarkerFacts {
             official: official_now,
             patched: patched_now,
+            edits: PATCH_SET,
         })
         .write_to(&marker)
     {
@@ -1033,19 +1060,29 @@ impl FileFacts {
     }
 }
 
-/// The marker's record of the official and patched files at the last build.
+/// The set of edits this launcher makes. Raise it whenever an edit is added or changed: a
+/// marker of another set does not match, so a launcher update rebuilds the copy once even
+/// though neither exe changed. Markers written before the number existed read as set 1.
+/// 2: the paste filter. The Lua patch ([`crate::patch_lua`]) shares the number.
+pub(crate) const PATCH_SET: u32 = 2;
+
+/// The marker's record of the official and patched files at the last build, and the set of
+/// edits that build made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MarkerFacts {
     /// The official file the copy was made from.
     pub(crate) official: FileFacts,
     /// The patched copy.
     pub(crate) patched: FileFacts,
+    /// The set of edits the build made ([`PATCH_SET`]).
+    pub(crate) edits: u32,
 }
 
 impl MarkerFacts {
-    /// Whether both files are unchanged since the marker was written.
+    /// Whether both files are unchanged since the marker was written, by a build of this set of
+    /// edits.
     pub(crate) fn matches(&self, official: FileFacts, patched: FileFacts) -> bool {
-        self.official == official && self.patched == patched
+        self.official == official && self.patched == patched && self.edits == PATCH_SET
     }
 
     /// Write the marker to `path`.
@@ -1055,6 +1092,7 @@ impl MarkerFacts {
         writeln!(file, "{}", self.official.mtime_secs)?;
         writeln!(file, "{}", self.patched.size)?;
         writeln!(file, "{}", self.patched.mtime_secs)?;
+        writeln!(file, "{}", self.edits)?;
         file.sync_all()
     }
 
@@ -1070,7 +1108,15 @@ impl MarkerFacts {
             size: lines.next()?.trim().parse().ok()?,
             mtime_secs: lines.next()?.trim().parse().ok()?,
         };
-        Some(Self { official, patched })
+        let edits = match lines.next() {
+            Some(line) => line.trim().parse().ok()?,
+            None => 1,
+        };
+        Some(Self {
+            official,
+            patched,
+            edits,
+        })
     }
 }
 
@@ -1215,6 +1261,7 @@ mod tests {
     const AGID_ENABLE_NAME_OFFSET: usize = 0xC80;
     const AGID_SECS_NAME_OFFSET: usize = 0xCB0;
     const AGID_BUTTON_NAME_OFFSET: usize = 0xCE0;
+    const PASTE_FILTER_OFFSET: usize = 0xD40;
 
     fn put(image: &mut [u8], offset: usize, bytes: &[u8]) {
         image[offset..offset + bytes.len()].copy_from_slice(bytes);
@@ -1364,6 +1411,7 @@ mod tests {
             true,
             &0x14u32.to_le_bytes(),
         );
+        put(&mut image, PASTE_FILTER_OFFSET, PASTE_FILTER);
 
         if proxy {
             for byte in image.iter_mut().take(0x800).skip(CAVE_OFFSET) {
@@ -1511,6 +1559,62 @@ mod tests {
         let site = request.marks["request_start"];
         assert_eq!(patched[site], 0xC7); // MOV_DWORD_RBX opcode
         assert_ne!(&patched[site..site + 2], &image[site..site + 2]);
+        // The paste filter: printable ASCII, zero-padded to the old pattern's length.
+        assert_eq!(
+            &patched[PASTE_FILTER_OFFSET..PASTE_FILTER_OFFSET + PASTE_FILTER.len()],
+            b"[ -~]+\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        );
+        assert_eq!(
+            patched[PASTE_FILTER_OFFSET + PASTE_FILTER.len()],
+            image[PASTE_FILTER_OFFSET + PASTE_FILTER.len()]
+        );
+    }
+
+    #[test]
+    fn paste_filter_constants_fit() {
+        // The new pattern and its terminating zero fit where the old one was.
+        assert!(PASTE_FILTER_ASCII.len() < PASTE_FILTER.len());
+        assert_eq!(PASTE_FILTER.len(), 25);
+        assert_eq!(PASTE_FILTER.last(), Some(&0));
+    }
+
+    #[test]
+    fn missing_paste_filter_is_an_error() {
+        let mut image = fixture(false);
+        image[PASTE_FILTER_OFFSET] = b'(';
+        assert!(matches!(
+            plan_patches(&image, false),
+            Err(PatchError::SignatureMissing(_))
+        ));
+    }
+
+    #[test]
+    fn marker_of_an_older_edit_set_rebuilds() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join(PATCH_MARKER_NAME);
+        let official = FileFacts {
+            size: 10,
+            mtime_secs: 20,
+        };
+        let patched = FileFacts {
+            size: 10,
+            mtime_secs: 30,
+        };
+        // A marker from before the edit-set number: four lines, read as set 1.
+        fs::write(&marker, "10\n20\n10\n30\n").expect("old marker");
+        let old = MarkerFacts::read_from(&marker).expect("old marker reads");
+        assert_eq!(old.edits, 1);
+        assert!(!old.matches(official, patched));
+        // A marker of this set matches the same files.
+        MarkerFacts {
+            official,
+            patched,
+            edits: PATCH_SET,
+        }
+        .write_to(&marker)
+        .expect("write");
+        let current = MarkerFacts::read_from(&marker).expect("current marker reads");
+        assert!(current.matches(official, patched));
     }
 
     #[test]
