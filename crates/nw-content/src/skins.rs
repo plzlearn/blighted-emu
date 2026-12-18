@@ -22,6 +22,12 @@
 //! look).** Each armor slot holds the CRC-32 of the lowercase `ArmorAppearanceDefinitions`
 //! `ItemID` the character shows there, of its gender (`m_DynastyWarriorHeavy_Chest`): store
 //! skins appear in them, so a worn skin counts over its item ([`SkinCatalog::published_look`]).
+//!
+//! **Skin enables name the gendered id (Observed).** A client's armor skin enable (5692) names
+//! the CRC-32 of the gendered appearance id, not the collection skin: retail `Hive_Transmog`
+//! `b0518525` is `m_DynastyWarriorHeavy_Head`; live 2026-12-18, a female character's five
+//! Kitsune slots named `f_Kitsune_chest` and the rest, whose collection skin is the
+//! `AppearanceName` `Kitsune_chest`. [`SkinCatalog::collection_skin`] maps one to the other.
 
 use std::collections::HashMap;
 
@@ -152,6 +158,9 @@ pub struct SkinCatalog {
     armor_looks: HashMap<String, (usize, GenderedLook)>,
     /// The look of each armor skin: that of the first item that gives it.
     skin_looks: HashMap<u32, GenderedLook>,
+    /// The skin of each gendered armor appearance id (the CRC-32 of a lowercase
+    /// `ArmorAppearanceM` or `ArmorAppearanceF`): that of the first item that names it.
+    gendered: HashMap<u32, u32>,
 }
 
 /// The appearance CRCs of one armor look, male and female.
@@ -208,6 +217,15 @@ impl SkinCatalog {
             let skin = lowercase_crc32(&appearance);
             catalog.by_item.insert(row.item_id.to_lowercase(), skin);
             catalog.kinds.entry(skin).or_insert(kind);
+            for gendered in [&row.armor_appearance, &row.armor_appearance_female]
+                .into_iter()
+                .flatten()
+            {
+                catalog
+                    .gendered
+                    .entry(lowercase_crc32(gendered))
+                    .or_insert(skin);
+            }
             let slot = row.classes.iter().find_map(|part| {
                 PUBLISHED_SLOTS
                     .iter()
@@ -243,6 +261,18 @@ impl SkinCatalog {
         &self.free
     }
 
+    /// The collection skin of `skin`, a skin of the collection or the gendered appearance id a
+    /// client names ([module notes](self)); an unknown id stays itself.
+    pub fn collection_skin(&self, skin: u32) -> u32 {
+        self.gendered.get(&skin).copied().unwrap_or(skin)
+    }
+
+    /// Every skin an item gives, in no set order: the collection of an account that owns every
+    /// appearance.
+    pub fn all(&self) -> impl Iterator<Item = u32> + '_ {
+        self.kinds.keys().copied()
+    }
+
     /// The published look of a character of gender `female` who wears `worn` (item id, applied
     /// skin or 0): each armor item's appearance, or its skin's when one is applied ([module
     /// notes](self)). Items that are not armor are left out.
@@ -256,16 +286,20 @@ impl SkinCatalog {
             let Some((slot, item_look)) = self.armor_looks.get(&item_id.to_lowercase()) else {
                 continue;
             };
-            let shown = self.skin_looks.get(&skin).unwrap_or(item_look);
+            let shown = self
+                .skin_looks
+                .get(&self.collection_skin(skin))
+                .unwrap_or(item_look);
             look[*slot] = shown.of(female);
         }
         look
     }
 
-    /// Whether `skin` goes on an item of `classes`.
+    /// Whether `skin` (a collection skin or a gendered appearance id) goes on an item of
+    /// `classes`.
     pub fn fits(&self, skin: u32, classes: &[String]) -> bool {
         self.kinds
-            .get(&skin)
+            .get(&self.collection_skin(skin))
             .is_some_and(|kind| skin_kind(classes).as_deref() == Some(kind.as_str()))
     }
 }
@@ -448,6 +482,31 @@ mod tests {
             &parts(Some("Weapon+EquippableTwoHand+GreatSword+Melee"))
         ));
         assert!(!catalog.fits(0, &parts(Some("EquippableChest"))));
+    }
+
+    /// Observed (module notes): an armor enable names the gendered appearance id.
+    #[test]
+    fn a_gendered_appearance_id_is_its_items_collection_skin() {
+        let catalog = catalog();
+        let chest = lowercase_crc32("Conquistador_Chest");
+        let chest_class = parts(Some("EquippableChest+Armor+Light"));
+        for gendered in ["Conquistador_Chest_T2", "f_Conquistador_Chest_T2"] {
+            let id = lowercase_crc32(gendered);
+            assert_eq!(catalog.collection_skin(id), chest, "{gendered}");
+            assert!(catalog.fits(id, &chest_class), "{gendered}");
+        }
+        assert_eq!(catalog.collection_skin(chest), chest);
+        assert_eq!(catalog.collection_skin(7), 7, "an unknown id stays");
+        let chest_slot = PUBLISHED_SLOTS
+            .iter()
+            .position(|slot| *slot == EquipSlot::Chest)
+            .expect("chest");
+        let worn = [("LightChestT1", lowercase_crc32("f_Conquistador_Chest_T2"))];
+        assert_eq!(
+            catalog.published_look(worn, true)[chest_slot],
+            lowercase_crc32("f_Conquistador_Chest_T2"),
+            "a skin applied by its gendered id shows"
+        );
     }
 
     #[test]

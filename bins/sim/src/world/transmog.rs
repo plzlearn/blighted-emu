@@ -5,7 +5,11 @@
 //! items its characters held and the free skins ([`nw_content::skins`]); store, Twitch and
 //! season skins are never granted. A player's held items are scanned every
 //! [`SCAN_INTERVAL_MS`]; a new skin and the first load go to the database as a [`SkinJob`]
-//! ([`SimWorld::take_skin_jobs`], answered by [`SimWorld::skins_collected`]).
+//! ([`SimWorld::take_skin_jobs`], answered by [`SimWorld::skins_collected`]). A login's 5792
+//! wait for the client to be in the world ([`SimWorld::tick_wardrobes`]). While the remote
+//! config's `javelin.transmog-own-all-appearances` is set (this server's default), every player
+//! owns every skin of the catalog: the login lists them all and any skin may be worn; the
+//! collected skins are still kept for the day the switch goes off.
 //!
 //! **Retail answers (Observed, `Hive_Transmog`, `HiveChangeSkins`, `Hive_Dye`, newchar
 //! 2026-09-18).** At login two 5792: the character's empty global `ItemPool`, then the
@@ -38,7 +42,7 @@ use nw_messages::{
 use uuid::Uuid;
 
 use super::gear::ItemReason;
-use super::{Player, SimWorld, send_now};
+use super::{Player, SimWorld, Vitals, send_now};
 
 /// How often a player's held items are scanned for new skins (an engine timing, not a game
 /// value: retail adds a skin when the item comes).
@@ -55,6 +59,10 @@ const EQUIPPED_SKINS: &str = "EquippedSkins";
 const GLOBAL_SCOPE: &str = "global";
 /// The name of the link from an item-pool entry to its skin.
 const SKIN_SLOT_LINK: &str = "SkinSlot";
+/// The skins of one `SkinCollection` 5792 (Observed: retail's full pages, 2026-12-14).
+const SKIN_PAGE: usize = 1_000;
+/// The item type name a pagination key gives a skin (Observed: retail's keys).
+const SKIN_ITEM_TYPE: &str = "Appearance";
 /// The member of a collected skin.
 const IS_COLLECTED: &str = "isCollected";
 /// The owner text of an account's inventories: this and the persona id (the account id).
@@ -214,13 +222,15 @@ fn skin_entry(skin: u32, character: &str, dyed: Option<(u64, [u8; DYE_BYTES])>) 
     }
 }
 
-/// The two 5792 of a login: the empty item pool of `character`, then the skins of `account`.
+/// The 5792 of a login: the empty item pool of `character`, then the skins of `account` in
+/// pages of [`SKIN_PAGE`] (retail 2026-12-14: 1,000, 1,000 and 501 skins, ordered by their id
+/// text; each page's pagination key names its last skin, the last page's is empty).
 fn login_inventories(
     number: u64,
     character: &str,
     account: Uuid,
     skins: &BTreeSet<u32>,
-) -> [ServerMessage; 2] {
+) -> Vec<ServerMessage> {
     let owner = format!("{ACCOUNT_OWNER_PREFIX}{account}");
     let pool = InventoriesMsg::QueryInventories {
         request: service_request(number, REGIONALITY_GLOBAL),
@@ -235,40 +245,56 @@ fn login_inventories(
             pagination: String::new(),
         },
     };
-    let collection = InventoriesMsg::QueryInventories {
-        request: service_request(number, REGIONALITY_PERSONAL),
-        inventory: ServiceInventory {
-            key: InventoryKey {
-                kind: SKIN_COLLECTION.to_owned(),
-                owner: owner.clone(),
-            },
-            items: skins
-                .iter()
-                .map(|skin| ServiceItem {
-                    item_type: ITEM_TYPE_SKIN,
-                    id: skin.to_string(),
-                    scope: owner.clone(),
-                    source: SOURCE_ADDED,
-                    inventory: InventoryKey {
-                        kind: SKIN_COLLECTION.to_owned(),
-                        owner: owner.clone(),
-                    },
-                    version: FIRST_VERSION,
-                    transaction: random_id(),
-                    data: ItemData::Listed(vec![(IS_COLLECTED.to_owned(), MEMBER_SET)]),
-                })
-                .collect(),
-            // Best guess: one version per collected skin (retail 310 for 423 skins).
-            version: skins.len() as u64,
-            transaction: random_id(),
-            // One page: this server sends every collected skin at once.
-            pagination: String::new(),
-        },
+    let mut ids: Vec<String> = skins.iter().map(u32::to_string).collect();
+    ids.sort_unstable();
+    // An account without skins still gets its collection: one empty page.
+    let pages: Vec<&[String]> = if ids.is_empty() {
+        vec![&[]]
+    } else {
+        ids.chunks(SKIN_PAGE).collect()
     };
-    [
-        ServerMessage::Inventories(pool),
-        ServerMessage::Inventories(collection),
-    ]
+    let last_page = pages.len() - 1;
+    let mut messages = vec![ServerMessage::Inventories(pool)];
+    for (index, page) in pages.into_iter().enumerate() {
+        let pagination = match page.last() {
+            Some(last) if index < last_page => {
+                format!("{owner}##{SKIN_COLLECTION}##{SKIN_ITEM_TYPE}##{last}##{owner}")
+            }
+            _ => String::new(),
+        };
+        let collection = InventoriesMsg::QueryInventories {
+            request: service_request(number, REGIONALITY_PERSONAL),
+            inventory: ServiceInventory {
+                key: InventoryKey {
+                    kind: SKIN_COLLECTION.to_owned(),
+                    owner: owner.clone(),
+                },
+                items: page
+                    .iter()
+                    .map(|skin| ServiceItem {
+                        item_type: ITEM_TYPE_SKIN,
+                        id: skin.clone(),
+                        scope: owner.clone(),
+                        source: SOURCE_ADDED,
+                        inventory: InventoryKey {
+                            kind: SKIN_COLLECTION.to_owned(),
+                            owner: owner.clone(),
+                        },
+                        version: FIRST_VERSION,
+                        transaction: random_id(),
+                        data: ItemData::Listed(vec![(IS_COLLECTED.to_owned(), MEMBER_SET)]),
+                    })
+                    .collect(),
+                // Best guess: one version per collected skin (retail 310 for 423 skins; every
+                // page of one collection carries the same version).
+                version: skins.len() as u64,
+                transaction: random_id(),
+                pagination,
+            },
+        };
+        messages.push(ServerMessage::Inventories(collection));
+    }
+    messages
 }
 
 /// The dye items `need` (color → count) takes from `listed` bag slots (slot, color, quantity):
@@ -341,17 +367,18 @@ impl SimWorld {
 
     /// Takes the answer of skin job `job`: the account and its skins, or the error (the job
     /// runs again after [`RETRY_MS`], never for a character the world does not hold). A login's
-    /// 5792 go out with the first load.
+    /// 5792 go out after the first load, once its client is in the world
+    /// ([`SimWorld::tick_wardrobes`]).
     pub fn skins_collected(&mut self, job: &SkinJob, answer: Result<AccountSkins, DbError>) {
         let Some(entity) = self.player_by_number(job.number) else {
             return;
         };
         let now_ms = self.last_now_ms;
+        let owns_every_skin = self.owns_every_skin();
         let Some(player) = self.world.get::<Player>(entity) else {
             return;
         };
         let connection = player.connection.clone();
-        let character = player.character.to_string();
         let Some(mut wardrobe) = self.world.get_mut::<Wardrobe>(entity) else {
             return;
         };
@@ -370,8 +397,9 @@ impl SimWorld {
             }
         };
         // A skin the account did not have is an unlock (5700) when the collection was
-        // already loaded; the first load goes out as the login inventories below.
-        let loaded = wardrobe.account.is_some();
+        // already loaded; the first load goes out as the login inventories. A player who owns
+        // every skin already has it: no unlock.
+        let loaded = wardrobe.account.is_some() && !owns_every_skin;
         let fresh: Vec<u32> = skins
             .skins
             .iter()
@@ -394,11 +422,49 @@ impl SimWorld {
         }
         wardrobe.pending.retain(|skin| !collected.contains(skin));
         wardrobe.account = Some(skins.account);
-        if !std::mem::take(&mut wardrobe.owes_inventories) {
-            return;
+    }
+
+    /// Sends each player's owed login 5792 once its collection is loaded and its client is in
+    /// the world. Retail sent them about 100 ms after the first replication bundle (the
+    /// 2026-12-14 capture); sent before the client has the player entity, they reach no
+    /// component. (The transmog screen's readiness and ownership come from the card's transmog
+    /// state, [`nw_messages::transmog_state`], not from these.)
+    ///
+    /// When every appearance is owned ([`SimWorld::owns_every_skin`]) the collection lists every
+    /// skin of the catalog, whatever the account collected.
+    pub(super) fn tick_wardrobes(&mut self) {
+        let every_skin: Option<BTreeSet<u32>> = self
+            .owns_every_skin()
+            .then(|| self.content.skins.all().collect());
+        let mut owed = Vec::new();
+        let mut query = self.world.query::<(&Player, &Vitals, &mut Wardrobe)>();
+        for (player, vitals, mut wardrobe) in query.iter_mut(&mut self.world) {
+            if !wardrobe.owes_inventories || !player.own_card_sent || !vitals.spawned {
+                continue;
+            }
+            let Some(account) = wardrobe.account else {
+                continue;
+            };
+            wardrobe.owes_inventories = false;
+            let messages = login_inventories(
+                player.number,
+                &player.character.to_string(),
+                account,
+                every_skin.as_ref().unwrap_or(&wardrobe.collected),
+            );
+            owed.push((player.connection.clone(), messages));
         }
-        let messages = login_inventories(job.number, &character, skins.account, &collected);
-        send_now(&mut self.combat_messages, &connection, &messages);
+        // One output per message: the bus splits batches only between outputs, and the pages
+        // of a full collection (about 233 kB each) together pass the bus's 1 MB message limit.
+        for (connection, messages) in owed {
+            for message in &messages {
+                send_now(
+                    &mut self.combat_messages,
+                    &connection,
+                    std::slice::from_ref(message),
+                );
+            }
+        }
     }
 
     /// Answers transmog or dye call `call` of the player of `connection`.
@@ -485,11 +551,22 @@ impl SimWorld {
         })
     }
 
-    /// Whether the account of player `entity` collected `skin`.
+    /// Whether every player owns every skin: the remote config's
+    /// `javelin.transmog-own-all-appearances` (retail and this server set it).
+    fn owns_every_skin(&self) -> bool {
+        self.content.gameplay.transmog_own_all == Some(true)
+    }
+
+    /// Whether player `entity` may wear skin `skin` (a collection skin or the gendered appearance
+    /// id an armor enable names, [`nw_content::skins::SkinCatalog::collection_skin`]): every skin
+    /// when every player owns every skin ([`SimWorld::owns_every_skin`]), else a collected one.
     fn has_skin(&self, entity: Entity, skin: u32) -> bool {
-        self.world
-            .get::<Wardrobe>(entity)
-            .is_some_and(|wardrobe| wardrobe.collected.contains(&skin))
+        let skin = self.content.skins.collection_skin(skin);
+        self.owns_every_skin()
+            || self
+                .world
+                .get::<Wardrobe>(entity)
+                .is_some_and(|wardrobe| wardrobe.collected.contains(&skin))
     }
 
     /// Gives player `entity` the look `look` on slot `slot`.
@@ -754,6 +831,68 @@ mod tests {
         assert_eq!(instance_hex(&[0xab; RAW_ID_LEN]).len(), 2 * RAW_ID_LEN);
     }
 
+    /// The collection pages of `messages`: (skin count, first id, pagination key).
+    fn pages(messages: &[ServerMessage]) -> Vec<(usize, String, String)> {
+        messages
+            .iter()
+            .filter_map(|message| match message {
+                ServerMessage::Inventories(InventoriesMsg::QueryInventories {
+                    inventory, ..
+                }) if inventory.key.kind == SKIN_COLLECTION => Some((
+                    inventory.items.len(),
+                    inventory
+                        .items
+                        .first()
+                        .map(|item| item.id.clone())
+                        .unwrap_or_default(),
+                    inventory.pagination.clone(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_long_collection_goes_in_retail_pages() {
+        let account = Uuid::from_u128(7);
+        let owner = format!("{ACCOUNT_OWNER_PREFIX}{account}");
+        // 2,501 skins, as the retail capture: 1,000, 1,000 and 501, ordered by id text.
+        let skins: BTreeSet<u32> = (1..=2_501).collect();
+        let messages = login_inventories(1, "character", account, &skins);
+        assert_eq!(messages.len(), 4, "the item pool and three pages");
+        let listed = pages(&messages);
+        let mut ids: Vec<String> = skins.iter().map(u32::to_string).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            listed,
+            [
+                (
+                    1_000,
+                    ids[0].clone(),
+                    format!("{owner}##SkinCollection##Appearance##{}##{owner}", ids[999])
+                ),
+                (
+                    1_000,
+                    ids[1_000].clone(),
+                    format!(
+                        "{owner}##SkinCollection##Appearance##{}##{owner}",
+                        ids[1_999]
+                    )
+                ),
+                (501, ids[2_000].clone(), String::new()),
+            ]
+        );
+        for message in &messages {
+            let envelope = message.envelope().expect("envelope");
+            assert!(
+                envelope.len() <= nw_bus::MAX_BATCH_BYTES,
+                "a page fits one bus batch"
+            );
+        }
+        let empty = login_inventories(1, "character", account, &BTreeSet::new());
+        assert_eq!(pages(&empty), [(0, String::new(), String::new())]);
+    }
+
     mod in_world {
         use std::sync::Arc;
 
@@ -840,15 +979,32 @@ mod tests {
                 skins: vec![skin],
             };
             world.skins_collected(&jobs[0], Ok(answer));
+            fn inventories(sent: &[ServerMessage]) -> usize {
+                sent.iter()
+                    .filter(|message| matches!(message, ServerMessage::Inventories(_)))
+                    .count()
+            }
+            let early = messages_to(&tick(&mut world, NOW).messages, 1);
+            assert_eq!(
+                inventories(&early),
+                0,
+                "not before the client has the player"
+            );
+            let entity = world.by_connection[&connection(1)];
+            world
+                .world
+                .get_mut::<Player>(entity)
+                .expect("player")
+                .own_card_sent = true;
+            world
+                .world
+                .get_mut::<Vitals>(entity)
+                .expect("vitals")
+                .spawned = true;
             let sent = messages_to(&tick(&mut world, NOW).messages, 1);
-            let inventories: Vec<&InventoriesMsg> = sent
-                .iter()
-                .filter_map(|message| match message {
-                    ServerMessage::Inventories(answer) => Some(answer),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(inventories.len(), 2, "the item pool and the collection");
+            assert_eq!(inventories(&sent), 2, "the item pool and the collection");
+            let again = messages_to(&tick(&mut world, NOW).messages, 1);
+            assert_eq!(inventories(&again), 0, "once");
             assert!(world.take_skin_jobs(NOW + SCAN_INTERVAL_MS).is_empty());
         }
 
@@ -901,6 +1057,74 @@ mod tests {
                 },
             );
             assert_eq!(sword_look(&world).appearance, 0);
+        }
+
+        #[test]
+        fn owning_every_appearance_shows_a_skin_the_account_did_not_collect() {
+            let mut world = world();
+            Arc::make_mut(&mut world.content).gameplay.transmog_own_all = Some(true);
+            let skin = world.content.skins.skin_of(SWORD).expect("skin");
+            world.transmog_arrived(1, false);
+            let jobs = world.take_skin_jobs(NOW);
+            world.skins_collected(
+                &jobs[0],
+                Ok(AccountSkins {
+                    account: ACCOUNT,
+                    skins: Vec::new(),
+                }),
+            );
+            let enable = TransmogClientMsg::EnableItemSkin {
+                header: header(),
+                slot: slot::MAIN_HAND_OPTION_1,
+                skin,
+            };
+            world.transmog_call(&connection(1), enable);
+            assert_eq!(sword_look(&world).appearance, skin);
+        }
+
+        #[test]
+        fn owning_every_appearance_lists_every_skin_at_login() {
+            let mut world = world();
+            Arc::make_mut(&mut world.content).gameplay.transmog_own_all = Some(true);
+            let skin = world.content.skins.skin_of(SWORD).expect("skin");
+            world.transmog_arrived(1, true);
+            let jobs = world.take_skin_jobs(NOW);
+            world.skins_collected(
+                &jobs[0],
+                Ok(AccountSkins {
+                    account: ACCOUNT,
+                    skins: Vec::new(),
+                }),
+            );
+            let entity = world.by_connection[&connection(1)];
+            world
+                .world
+                .get_mut::<Player>(entity)
+                .expect("player")
+                .own_card_sent = true;
+            world
+                .world
+                .get_mut::<Vitals>(entity)
+                .expect("vitals")
+                .spawned = true;
+            let sent = messages_to(&tick(&mut world, NOW).messages, 1);
+            let listed: Vec<&str> = sent
+                .iter()
+                .filter_map(|message| match message {
+                    ServerMessage::Inventories(InventoriesMsg::QueryInventories {
+                        inventory,
+                        ..
+                    }) if inventory.key.kind == SKIN_COLLECTION => Some(&inventory.items),
+                    _ => None,
+                })
+                .flatten()
+                .map(|item| item.id.as_str())
+                .collect();
+            assert_eq!(
+                listed,
+                [skin.to_string()],
+                "the catalog's skin, not collected"
+            );
         }
 
         #[test]

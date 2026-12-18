@@ -400,6 +400,7 @@ pub use storage_search::{
 };
 pub use titles::TitlesUnlockMsg;
 pub mod transmog;
+pub mod transmog_state;
 pub use transmog::{
     DyeEntry, TRANSMOG, TRANSMOG_CHILD, TransmogClientMsg, TransmogServerMsg, transmog_header,
 };

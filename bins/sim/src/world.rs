@@ -3857,6 +3857,7 @@ impl SimWorld {
         groups.play(PlayGroup::Abilities);
         self.tick_meta_achievements();
         self.tick_seasons();
+        self.tick_wardrobes();
         self.tick_travel(now_ms);
         self.tick_phasing();
         groups.play(PlayGroup::Misc);
@@ -6306,6 +6307,7 @@ impl SimWorld {
             now_ms,
             server_time,
             input_throttled,
+            own_every_skin: content.gameplay.transmog_own_all == Some(true),
         };
         let mut query = self.world.query::<(&mut Player, &Body, &Vitals)>();
         let mut players: Vec<(Mut<Player>, &Body, &Vitals)> =
@@ -7056,6 +7058,9 @@ struct Neighbourhood<'a> {
     server_time: u64,
     /// The sim's input throttle window is open this tick ([`input_throttle::ThrottleWindow`]).
     input_throttled: bool,
+    /// Every player owns every appearance (the remote config's
+    /// `javelin.transmog-own-all-appearances`): the own card says so.
+    own_every_skin: bool,
 }
 
 impl Neighbourhood<'_> {
@@ -7243,6 +7248,7 @@ impl Neighbourhood<'_> {
                     step,
                 )
             });
+            let own_every_skin = self.own_every_skin;
             let mut groups: Vec<BundleGroup> = Vec::new();
             // The slot-2 entity's groups go last: the claims state is larger than a datagram
             // and takes a bundle of its own (retail sends it over several chunks).
@@ -7717,6 +7723,18 @@ impl Neighbourhood<'_> {
                         }
                         if let Some(goals) = player.community_goals_card() {
                             put_member(&mut group.members, goals);
+                        }
+                        // Every appearance owned, as the remote config says: the client's
+                        // transmog screen reads the card's transmog state, not the 5792
+                        // collection ([`nw_messages::transmog_state`]).
+                        if own_every_skin {
+                            player.list_version += 1;
+                            put_member(
+                                &mut group.members,
+                                nw_messages::transmog_state::owns_every_appearance(
+                                    player.list_version,
+                                )?,
+                            );
                         }
                     }
                     if achievements.is_some() {
@@ -9337,6 +9355,48 @@ mod tests {
             first_card_name_tags(true),
             (vec![idle.clone()], vec![idle]),
             "both cards after a gather: 0"
+        );
+    }
+
+    /// The transmog state of the first own card of a player, with every appearance owned by the
+    /// remote config (`own_all`) or not.
+    fn first_card_transmog(own_all: bool) -> Vec<MemberState> {
+        use nw_messages::transmog_state::TRANSMOG_STATE_TYPE_INDEX;
+        const PLAYER: u64 = 1;
+        let mut world = world_with_spawns(Vec::new());
+        Arc::make_mut(&mut world.content).gameplay.transmog_own_all = Some(own_all);
+        join(&mut world, PLAYER, CELL_M / 2.0);
+        let messages = tick(&mut world, NOW + OWN_CARD_DELAY_MS).messages;
+        states_of(&world, &messages, &connection(PLAYER), PLAYER)
+            .into_iter()
+            .filter(|state| state.type_index() == TRANSMOG_STATE_TYPE_INDEX)
+            .collect()
+    }
+
+    /// Observed ([`nw_messages::transmog_state`]): the client's transmog screen reads the own
+    /// card's transmog state; with every appearance owned the card carries retail's own-all
+    /// bitsets with the inventory services ready, else no slot set.
+    #[test]
+    fn the_own_card_owns_every_appearance_when_the_remote_config_says_so() {
+        use nw_messages::transmog_state::{TRANSMOG_STATE_TYPE_INDEX, owns_every_appearance};
+        let owned = first_card_transmog(true);
+        let [MemberState::Recorded { class, body }] = owned.as_slice() else {
+            panic!("one recorded transmog state: {owned:?}");
+        };
+        assert_eq!(*class, TRANSMOG_STATE_TYPE_INDEX);
+        let MemberState::Recorded { body: expected, .. } = owns_every_appearance(FIRST_VERSION + 1)
+            .expect("state")
+            .state
+        else {
+            panic!("recorded");
+        };
+        assert_eq!(body.len(), expected.len());
+        assert_eq!(body.last(), Some(&1), "inventory services ready");
+        assert_eq!(
+            first_card_transmog(false),
+            [MemberState::Empty(nw_messages::EmptyState {
+                class: TRANSMOG_STATE_TYPE_INDEX
+            })]
         );
     }
 

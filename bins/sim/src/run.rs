@@ -977,6 +977,7 @@ fn log_gameplay(gameplay: &GameplayConfig) {
         progression_xp = ?gameplay.xp.progression,
         disabled_item_classes = ?gameplay.disabled_item_classes,
         wallet_cap = ?gameplay.wallet_cap,
+        transmog_own_all = ?gameplay.transmog_own_all,
         datatable_overrides = gameplay.datatable_overrides.len(),
         "remote config gameplay values applied"
     );
@@ -985,7 +986,6 @@ fn log_gameplay(gameplay: &GameplayConfig) {
         territory_entry_requirement = ?gameplay.territory_entry_requirement,
         storage_search = ?gameplay.storage_search,
         house_level_reqs = ?gameplay.house_level_reqs,
-        transmog_own_all = ?gameplay.transmog_own_all,
         red_button = ?gameplay.red_button,
         schedule_overrides = ?gameplay.schedule_overrides,
         seasons = ?gameplay.seasons,

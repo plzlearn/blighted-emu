@@ -562,9 +562,12 @@ pub(crate) mod tests {
     /// asks for (`analytics/enable` and seven `javelin` keys of the publicGameplay `RegionId`
     /// layer; leaderboards note section 1), plus the shop service keys `omni/fcs/*` and the
     /// privacy settings keys `omni/privacy-settings/*` that retail leaves to the client's defaults
-    /// (shop note). The experience multipliers, the free fast travel switch and the tower values
-    /// are served once, in the `ProductId` layer, from `[experience]`, `[fast_travel]` and the
-    /// server's influence rules.
+    /// (shop note), plus the transmog and dye switches of the same layer (`enable-transmog`,
+    /// `enable-item-skinning`, `enable-dyeing`, `enable-skin-dyeing`: the client's default turns
+    /// the transmog NPC off; `inventory-service-enabled` off, so the transmog screens never wait
+    /// on the transmog state's readiness). The experience multipliers, the free fast travel switch
+    /// and the tower values are served once, in the `ProductId` layer, from `[experience]`,
+    /// `[fast_travel]` and the server's influence rules.
     const SERVED_KEY_PATHS: [(&str, Dimension, &[&str]); 8] = [
         (
             "public",
@@ -611,10 +614,15 @@ pub(crate) mod tests {
             Dimension::RegionId,
             &[
                 "javelin-server/enable-twitch-system",
+                "javelin/enable-dyeing",
+                "javelin/enable-item-skinning",
                 "javelin/enable-leaderboard-rotations",
                 "javelin/enable-leaderboards",
                 "javelin/enable-leaderboards-stat-queries",
                 "javelin/enable-leaderboards-ui",
+                "javelin/enable-skin-dyeing",
+                "javelin/enable-transmog",
+                "javelin/inventory-service-enabled",
                 "javelin/leaderboard-rotation-startDate",
                 "javelin/leaderboard-season-rotation",
                 "javelin/query-leaderboards-service-from-client",

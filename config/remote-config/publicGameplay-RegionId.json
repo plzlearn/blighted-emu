@@ -10,7 +10,12 @@
         "query-leaderboards-service-from-client": true,
         "enable-leaderboard-rotations": true,
         "use-season-end-time-config": true,
-        "leaderboard-season-rotation": 11
+        "leaderboard-season-rotation": 11,
+        "enable-transmog": true,
+        "enable-item-skinning": true,
+        "enable-dyeing": true,
+        "enable-skin-dyeing": true,
+        "inventory-service-enabled": false
     },
     "omni": {
         "leaderboards": {
