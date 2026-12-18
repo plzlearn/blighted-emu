@@ -1,0 +1,31 @@
+# Equip load guide: client-patches/equip-load-guide (README.md there).
+# Holds no game code: it replaces the English text of three tooltip keys. Other languages keep
+# the shipped text. The file keeps line breaks as a literal \n, so these are TOML literal
+# strings. The {[...]} expressions are the shipped ones, unchanged.
+#
+# Weights (build 25810808, master Weight or ArmorItemDefinitions WeightOverride; the in-game
+# numbers are these over 10): light head, hands, feet 15.09, legs 20.11, chest 35.20;
+# medium 26.76, 35.68, 62.44; heavy 47.38, 63.17, 110.56; shields round 27.23, kite 54.45,
+# tower 110.00. Player limits: EquipLoadBaseMax 500, Medium from 26% (130), Heavy from 46%
+# (230). Main-hand weapons do not count (crates/nw-sim-core/src/equip_load.rs). Each listed
+# combination is one that no single piece can be made heavier without leaving its load.
+client_build = "25810808"
+
+[[file]]
+pak = "DataStrm-part3.pak"
+entry = "localization/en-us/inventory.loc.xml"
+
+[[file.edit]]
+kind = "loc_text"
+key = "inv_equipLoadTooltip"
+text = 'Your equipped armor and shield (not weapons) set your equip load: Light under 13.0, Medium under 23.0, Heavy above. Each load has its own dodge and other effects.'
+
+[[file.edit]]
+kind = "loc_text"
+key = "inv_equipLoadFastTooltip"
+text = '• Base Damage: +{[0.150000 * 100]}%\n• Outgoing Healing: +30%\n• Your dodge is a quick roll.\n• Dodge Stamina Cost: {[45.000000]}\n• For {[0.850000]}s after taking a melee hit, dodge distance is reduced by 20% and you cannot run.\n• [PvP] Crit Damage Taken: -{[0.150000 * 100]}%\n\nStays Light (rest light): medium chest, or medium legs + 1 medium head/hands/feet, or 2 medium head/hands/feet, or a round shield.'
+
+[[file.edit]]
+kind = "loc_text"
+key = "inv_equipLoadNormalTooltip"
+text = '• Your dodge is a quick hop.\n• Dodge Stamina Cost: {[45.000000]}\n• Incoming Crowd Control Duration: -10%\n• For {[0.650000]}s after taking a melee hit, dodge distance is reduced by 20% and you cannot run.\n• [PvP] Crit Damage Taken: -{[0.200000 * 100]}%\n\nStays Medium (rest medium): heavy chest, or heavy legs + 1 heavy head/hands/feet, or a round shield + 1 heavy head/hands/feet. Kite shield: heavy legs, medium chest, rest light.'

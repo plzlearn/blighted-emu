@@ -1,0 +1,8 @@
+# The equip load guide mod (README.md here; docs/client-patch.md, "Client mods").
+id = "equip-load-guide"
+title = "Equip load guide"
+version = "1.0.1"
+description = "The inventory's equip load tooltip lists the heaviest armor and shield combinations that stay Light or Medium."
+
+# The part holds no game code (it only replaces English text), so it is committed.
+patch = "patch.toml"
