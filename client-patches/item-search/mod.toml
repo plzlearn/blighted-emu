@@ -1,0 +1,8 @@
+# The item search mod (README.md here; docs/client-patch.md, "Client mods").
+id = "item-search"
+title = "Item search"
+version = "1.1.1"
+description = "The inventory and storage search box takes OR (|), regular expressions (/.../), quoted phrases and gear score, tier and rarity comparisons, besides everything it took before, and its help tooltip explains them (English)."
+
+# The part holds no game code (each edit replaces a whole shipped function), so it is committed.
+patch = "patch.toml"

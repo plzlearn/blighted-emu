@@ -1,0 +1,105 @@
+# Item search: client-patches/item-search (README.md there).
+# Holds no game code: each Lua edit replaces a whole shipped function with a call to our module,
+# and the tooltip edit is our own text.
+client_build = "25810808"
+
+[[new_file]]
+path = "lyshineui/projectnp/itemsearch.luac"
+source = "itemsearch.lua"
+
+# InventoryFilter:ParseFilterText(text) (main/0). The shipped body resets the filter, splits the
+# text into terms and parses each, then raises self.version (which makes the item lists filter
+# again). This one has our module compile the text into self.npQuery, then raises the version.
+# If the module cannot load, npQuery stays nil and every item shows.
+[[file]]
+pak = "DataStrm-part3.pak"
+entry = "lyshineui/inventory/inventoryfilter.luac"
+[[file.edit]]
+kind = "lua_function"
+function = "main/0"
+max_stack = 8
+code = """
+-- self.npQuery = nil
+SETTABLE 0 'npQuery' nil
+-- local ok, m = pcall(RequireScript, 'LyShineUI.ProjectNP.ItemSearch')
+GETGLOBAL 2 'pcall'
+GETGLOBAL 3 'RequireScript'
+LOADK 4 'LyShineUI.ProjectNP.ItemSearch'
+CALL 2 3 3
+-- if ok and m then pcall(m.Parse, self, text) end
+TEST 2 0
+JMP 7
+TEST 3 0
+JMP 5
+GETGLOBAL 4 'pcall'
+GETTABLE 5 3 'Parse'
+MOVE 6 0
+MOVE 7 1
+CALL 4 4 1
+-- self.version = self.version + 1
+GETTABLE 2 0 'version'
+ADD 2 2 #1
+SETTABLE 0 'version' 2
+RETURN 0 1
+"""
+
+# InventoryFilter:IsInFilter(itemDef) (main/9). Upvalue 0 is ItemCommon (the shipped body reads
+# it for the perk names). This one returns self.npQuery:Match(itemDef, ItemCommon), and true
+# when there is no query or the match fails.
+[[file.edit]]
+kind = "lua_function"
+function = "main/9"
+max_stack = 8
+code = """
+-- local q = self.npQuery
+GETTABLE 2 0 'npQuery'
+-- if q then
+TEST 2 0
+JMP 9
+--   local ok, hit = pcall(q.Match, q, itemDef, ItemCommon)
+GETGLOBAL 3 'pcall'
+GETTABLE 4 2 'Match'
+MOVE 5 2
+MOVE 6 1
+GETUPVAL 7 0
+CALL 3 5 3
+--   if ok then return hit end
+TEST 3 0
+JMP 1
+RETURN 4 2
+-- end; return true
+LOADBOOL 3 1 0
+RETURN 3 2
+RETURN 0 1
+"""
+
+# InventoryFilter:IsClear() (main/11). The shipped body checks the shipped fields, which our
+# queries leave empty. This one returns self.npQuery == nil.
+[[file.edit]]
+kind = "lua_function"
+function = "main/11"
+max_stack = 2
+code = """
+GETTABLE 1 0 'npQuery'
+EQ 1 1 nil
+JMP 2
+LOADBOOL 1 0 0
+RETURN 1 2
+LOADBOOL 1 1 0
+RETURN 1 2
+RETURN 0 1
+"""
+
+# The search box's "?" tooltip (DynamicItemList, main/0/9: GetLocalizedReplacementText with
+# headerColor and subHeaderColor). English only; other languages keep the shipped text. The
+# file keeps line breaks as a literal \n, so this is a TOML literal string. The tooltip cannot
+# show "<" or ">": its text is markup (the font tags), a bare one breaks the markup, and an
+# escaped one shows as "&lt;" (seen live). So the examples use the game font's ≤ and ≥,
+# which the search also accepts as <= and >=.
+[[file]]
+pak = "DataStrm-part3.pak"
+entry = "localization/en-us/inventory.loc.xml"
+[[file.edit]]
+kind = "loc_text"
+key = "ui_filterDescription"
+text = '<font color={subHeaderColor} face="lyshineui/fonts/Nimbus_Bold.font">HOW TO SEARCH</font>\n\n<font color={subHeaderColor} face="lyshineui/fonts/Nimbus_semibold.font">Refine</font>\n• Include: Sword\n• Exclude: -Axe\n• Perks/Gems: [Ward]\n• Exact phrase: "iron ing"\n• Either side: Ore | Ingot\n\n<font color={subHeaderColor} face="lyshineui/fonts/Nimbus_semibold.font">Numbers</font>\n• Gear Score: 600, gs≤600, gs=600\n• Tier: T4, tier≤2, t:3\n• Rarity: r≥epic, rarity=legendary\n\n<font color={subHeaderColor} face="lyshineui/fonts/Nimbus_semibold.font">Patterns</font>\n• Name: /^(iron|steel) ingot$/\n• Perk: [/keen|vicious/]\n\n<font color={subHeaderColor} face="lyshineui/fonts/Nimbus_semibold.font">Examples</font>\n• Sword gs≥500 -[Ward]\n• Hatchet | Pick T4\n• Musket [Electrified] r=epic'
