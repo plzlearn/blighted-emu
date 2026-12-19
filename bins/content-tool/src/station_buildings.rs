@@ -154,7 +154,10 @@ mod tests {
     fn an_alt_station_takes_the_alt_building_and_a_plain_one_the_plain() {
         let both = named(&[
             (1, "craftingstation_t5_carpentry_complete.dynamicslice"),
-            (2, "craftingstation_t5_carpentry_complete_lg_alt.dynamicslice"),
+            (
+                2,
+                "craftingstation_t5_carpentry_complete_lg_alt.dynamicslice",
+            ),
         ]);
         assert_eq!(
             building_of("x/settlement_station_carpentry_t5_alt.dynamicslice", &both),
@@ -164,14 +167,19 @@ mod tests {
             building_of("x/settlement_station_carpentry_t5.dynamicslice", &both),
             Some([1; GUID_LEN])
         );
-        assert_eq!(building_of("x/settlement_station_carpentry_t5.dynamicslice", &[]), None);
+        assert_eq!(
+            building_of("x/settlement_station_carpentry_t5.dynamicslice", &[]),
+            None
+        );
     }
 
     #[test]
     fn a_reference_names_its_building_by_its_path_hint() {
         let mut hint = vec![7; GUID_LEN];
         hint.extend_from_slice(&[0, 0, 0, 1]);
-        hint.extend_from_slice(b"Lslices/Structures/Crafting/Alchemy/CraftingStation_T2_Alchemy_Complete.slice");
+        hint.extend_from_slice(
+            b"Lslices/Structures/Crafting/Alchemy/CraftingStation_T2_Alchemy_Complete.slice",
+        );
         let root = Element {
             name_crc: None,
             version: None,
@@ -187,7 +195,10 @@ mod tests {
         };
         assert_eq!(
             named_buildings(&root),
-            [([7; GUID_LEN], "craftingstation_t2_alchemy_complete.slice".to_owned())]
+            [(
+                [7; GUID_LEN],
+                "craftingstation_t2_alchemy_complete.slice".to_owned()
+            )]
         );
     }
 }

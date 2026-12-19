@@ -796,8 +796,7 @@ impl CollisionIndex {
                 .cell_range(y - radius, y + radius, self.grid.origin[1], self.grid.rows);
         let mut candidates: Vec<u32> = (first_row..=last_row)
             .flat_map(|row| {
-                (first_column..=last_column)
-                    .flat_map(move |column| self.live_in(column, row))
+                (first_column..=last_column).flat_map(move |column| self.live_in(column, row))
             })
             .collect();
         candidates.sort_unstable();
@@ -2314,18 +2313,28 @@ mod tests {
             vec![Geometry::Box {
                 half_extents: [1.0, 1.0, 1.0],
             }],
-            vec![trunk, Body {
-                geometry: 0,
-                place: moved(100.0, 103.0, 5.0),
-            }],
+            vec![
+                trunk,
+                Body {
+                    geometry: 0,
+                    place: moved(100.0, 103.0, 5.0),
+                },
+            ],
         );
         let placed = index.bodies_placed_at([100.0, 100.0, 5.2], 0.05, 0.5);
         assert_eq!(placed, [0], "only the body placed there");
-        assert!(index.bodies_placed_at([100.1, 100.0, 5.0], 0.05, 0.5).is_empty());
+        assert!(
+            index
+                .bodies_placed_at([100.1, 100.0, 5.0], 0.05, 0.5)
+                .is_empty()
+        );
         let shared = index.clone();
         assert!(shared.contains([100.0, 100.0, 5.5]));
         index.set_off(0, true);
-        assert!(!shared.contains([100.0, 100.0, 5.5]), "its clones share the switch");
+        assert!(
+            !shared.contains([100.0, 100.0, 5.5]),
+            "its clones share the switch"
+        );
         assert!(shared.floor_at(100.0, 100.0, 6.5).is_none());
         assert!(shared.contains([100.0, 103.0, 5.5]), "the other body stays");
         assert_eq!(index.bodies_placed_at([100.0, 100.0, 5.0], 0.05, 0.5), [0]);

@@ -708,10 +708,16 @@ mod tests {
     fn a_slot_s_building_leaves_the_props_and_the_lantern_stays() {
         let content = Arc::clone(&world_with_building().content);
         assert_eq!(content.town_props.len(), 1, "the lantern");
-        assert_eq!(content.town_props.iter().next().expect("prop").asset, [0x88; 16]);
+        assert_eq!(
+            content.town_props.iter().next().expect("prop").asset,
+            [0x88; 16]
+        );
         assert_eq!(content.town_station_buildings.len(), 1);
         assert_eq!(
-            content.town_station_buildings[0].as_ref().expect("building").asset,
+            content.town_station_buildings[0]
+                .as_ref()
+                .expect("building")
+                .asset,
             [0x77; 16]
         );
     }
@@ -749,7 +755,9 @@ mod tests {
         let mut first = world_with_building();
         first.tick_town_stations();
         let mut second = world_with_building();
-        let camp = second.stations.members(first.town_stations.shown[0].expect("shown").0);
+        let camp = second
+            .stations
+            .members(first.town_stations.shown[0].expect("shown").0);
         assert!(camp.is_none(), "nothing placed yet");
         let station = Station {
             gde_ref: dynamic_ref(1, 1),
@@ -766,7 +774,10 @@ mod tests {
         second.stations.place_camp(|_| station);
         second.tick_town_stations();
         assert_eq!(first.town_stations.shown, second.town_stations.shown);
-        assert_eq!(first.town_stations.buildings, second.town_stations.buildings);
+        assert_eq!(
+            first.town_stations.buildings,
+            second.town_stations.buildings
+        );
         let (number, _) = second.town_stations.shown[0].expect("shown");
         let building = second.town_stations.buildings[0].expect("a building");
         assert_ne!(number, building);

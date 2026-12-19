@@ -398,7 +398,7 @@ impl OpenGather {
     }
 
     /// When its work is done, ms.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "local-data"))]
     pub(super) const fn end_ms(&self) -> u64 {
         self.end_ms
     }

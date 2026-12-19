@@ -909,9 +909,11 @@ impl SimWorld {
             .get::<super::Body>(entity)
             .map(|body| body.motion.position())
             .and_then(|at| {
-                self.content
-                    .settlements
-                    .nearest_within(at.x, at.y, crate::trading_post::STORAGE_REACH_M)
+                self.content.settlements.nearest_within(
+                    at.x,
+                    at.y,
+                    crate::trading_post::STORAGE_REACH_M,
+                )
             })
             .map(nw_world::settlements::settlement_storage);
         let Some(mut player) = self.world.get_mut::<Player>(entity) else {

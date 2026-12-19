@@ -23,11 +23,11 @@ pub mod patch_client;
 /// The Lua pop-up patch of the client pak, made before each play.
 pub mod patch_lua;
 pub mod seasonal;
-pub mod steam_pieces;
 pub mod server;
 pub mod session;
 pub mod settings;
 pub mod steam;
+pub mod steam_pieces;
 #[cfg(test)]
 mod test_server;
 pub mod updates;

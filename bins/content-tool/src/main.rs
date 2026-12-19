@@ -90,8 +90,7 @@ use nw_content::layout::{
     PLAYER_BUILDS, PLAYER_CAGE, PLAYER_SLAYER, QUEST_GUIDE, QUEST_VOLUMES, QUEST_VOLUMES_LEVELS,
     QUICK_COURSES, RANDOM_ENCOUNTERS, RETAIL_BUNDLE, RETAIL_WORLD, ROADS, ROADS_LEVELS,
     SEASONAL_SPAWNS, SLAYER_RECIPES, STATION_BUILDINGS, STEPS, STORE, STRUCTURE_BOXES, Step,
-    StepLevels, StepSpec,
-    TERRITORY_AREAS, TERRITORY_NAMES, WATER, WATER_LEVELS, write_atomic,
+    StepLevels, StepSpec, TERRITORY_AREAS, TERRITORY_NAMES, WATER, WATER_LEVELS, write_atomic,
 };
 use nw_content::manifest::{record, record_made_from};
 use nw_content::mob_prefabs::MobPrefabs;
@@ -729,7 +728,7 @@ fn run_seasonal_solids(
                 .or_default() += 1;
         }
         let mut squares: Vec<_> = squares.into_iter().collect();
-        squares.sort_by(|left, right| right.1.cmp(&left.1));
+        squares.sort_by_key(|square| std::cmp::Reverse(square.1));
         let listed: Vec<String> = squares
             .iter()
             .take(20)

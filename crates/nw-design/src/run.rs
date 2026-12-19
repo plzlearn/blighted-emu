@@ -137,11 +137,10 @@ pub fn run_design(
     }
     for file in set.files.iter().filter(|file| file.kind.needs_map()) {
         match file.map.as_deref() {
-            Some(map) if maps.contains(map) => {
-                if file.kind.merges_world() {
-                    changed_maps.insert(map);
-                }
+            Some(map) if maps.contains(map) && file.kind.merges_world() => {
+                changed_maps.insert(map);
             }
+            Some(map) if maps.contains(map) => {}
             Some(_) => errors.push(DesignError::file(&file.path, Problem::UnknownMap)),
             None => {}
         }

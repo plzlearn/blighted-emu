@@ -6,6 +6,7 @@ use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 use flate2::read::DeflateDecoder;
+use zip::read::{ArchiveOffset, Config};
 use zip::{CompressionMethod, ZipArchive};
 
 /// ZIP method number that New World uses for Oodle entries.
@@ -182,7 +183,13 @@ impl PakArchive<File> {
 impl<R: Read + Seek> PakArchive<R> {
     /// Reads the ZIP central directory from `reader`. `label` names the pak in errors.
     pub fn from_reader(reader: R, label: &Path) -> Result<Self, PakError> {
-        let zip = ZipArchive::new(reader).map_err(|source| PakError::Zip {
+        // A pak starts at byte 0. Told so, the reader goes straight to the central directory; left
+        // to detect the start, zip 9.0.5 reads the whole pak for it, gigabytes of a game pak and
+        // bytes a partly downloaded pak does not have.
+        let config = Config {
+            archive_offset: ArchiveOffset::Known(0),
+        };
+        let zip = ZipArchive::with_config(config, reader).map_err(|source| PakError::Zip {
             path: label.to_path_buf(),
             source,
         })?;

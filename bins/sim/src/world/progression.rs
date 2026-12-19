@@ -938,7 +938,7 @@ impl Masteries {
             .map(|(pool, point, level)| PointEntry {
                 pool: *pool,
                 point: *point,
-                level: *level,
+                level: (*level).min(TERRITORY_POINT_MAX),
             })
             .collect();
         self
@@ -1583,7 +1583,6 @@ mod tests {
             "a level past the pool cap"
         );
     }
-
 
     #[test]
     fn a_paid_territory_point_needs_an_unspent_point_of_its_pool() {

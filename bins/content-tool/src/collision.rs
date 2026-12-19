@@ -3175,12 +3175,13 @@ mod tests {
         ]}"#;
         let props = TownProps::parse(PROPS).expect("props");
         let stations = TownStations::parse(STATIONS).expect("stations");
-        let buildings = StationBuildings::of(vec![nw_content::station_buildings::StationBuilding {
-            station: [0x33; GUID_LEN],
-            station_slice: "settlement_station_smelting_t2.dynamicslice".to_owned(),
-            building: [0x55; GUID_LEN],
-            building_slice: "craftingstation_t2_smelting_complete.dynamicslice".to_owned(),
-        }]);
+        let buildings =
+            StationBuildings::of(vec![nw_content::station_buildings::StationBuilding {
+                station: [0x33; GUID_LEN],
+                station_slice: "settlement_station_smelting_t2.dynamicslice".to_owned(),
+                building: [0x55; GUID_LEN],
+                building_slice: "craftingstation_t2_smelting_complete.dynamicslice".to_owned(),
+            }]);
         let slices = open_world_card_slices(&props, &stations, &buildings);
         let building = (TRADING_POST_BUILDING.id, TRADING_POST_BUILDING.sub_id);
         assert_eq!(

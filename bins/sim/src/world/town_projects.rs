@@ -507,7 +507,12 @@ impl SimWorld {
     /// counts only for a take that names no territory: most town missions leave it empty
     /// (retail `Hivetownboardmissions`: six takes at the board of territory 6, five rows
     /// without it; live 2026-12-16: four turn-ins at that board added no points).
-    pub(super) fn gain_project_points(&mut self, number: u64, mission: &str, taken_in: Option<u16>) {
+    pub(super) fn gain_project_points(
+        &mut self,
+        number: u64,
+        mission: &str,
+        taken_in: Option<u16>,
+    ) {
         let Some(goal) = self
             .content
             .territory_projects
@@ -519,16 +524,13 @@ impl SimWorld {
             tracing::debug!(player = number, mission, "points of a project not run here");
             return;
         }
-        let Some(territory) = taken_in
-            .filter(|territory| *territory != 0)
-            .or_else(|| {
-                self.content
-                    .quests
-                    .mission(mission)
-                    .map(|row| row.territory)
-                    .filter(|territory| *territory != 0)
-            })
-        else {
+        let Some(territory) = taken_in.filter(|territory| *territory != 0).or_else(|| {
+            self.content
+                .quests
+                .mission(mission)
+                .map(|row| row.territory)
+                .filter(|territory| *territory != 0)
+        }) else {
             tracing::debug!(player = number, mission, "town mission without a territory");
             return;
         };
