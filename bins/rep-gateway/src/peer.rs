@@ -477,14 +477,18 @@ impl Peer {
             self.remember_ping(now_ms);
             self.send_message(PING_MSG_TYPE_INDEX, now_ms.to_be_bytes().to_vec())?;
         }
+        let mut out = self.dtls.take_transmit();
         if self.dtls.is_established() {
             for datagram in self.carrier.poll(now_ms)? {
                 self.write_ledger(|ledger| ledger.record(SERVER_TO_CLIENT, &datagram));
                 self.dtls.send(&datagram)?;
+                // The session holds a limited number of datagrams and refuses one more, which
+                // ended the connection: 7 of 8 bot logins and 13 of 34 player logins (2026-12-19).
+                out.extend(self.dtls.take_transmit());
             }
         }
         self.write_ledger(ConnectionLedger::flush);
-        Ok(self.dtls.take_transmit())
+        Ok(out)
     }
 }
 
@@ -792,6 +796,96 @@ mod tests {
             })
             .collect();
         assert_eq!(forwarded, vec![Some(INPUT_TYPE_INDEX)]);
+    }
+
+    /// The join of a player who owns every appearance (2026-12-19): nine messages of 142 KB at
+    /// once, about 1,200 datagrams. The gateway put them all into the DTLS session before it
+    /// took any out; the session holds [`nw_dtls::MAX_QUEUED_DATAGRAMS`], so the player was
+    /// dropped with no word.
+    #[test]
+    fn a_burst_larger_than_the_dtls_queue_reaches_the_client() {
+        const PAGES: usize = 9;
+        const PAGE_LEN: usize = 142_000;
+        let (mut client, mut peer) = sides(SETTINGS);
+        let (_, _, start) = run(&mut client, &mut peer, START_MS, Ok(record()), |events| {
+            status(events).is_some()
+        });
+        let page = Envelope::message(TypeId::FileSlot(LOGIN_TYPE_INDEX), vec![7; PAGE_LEN])
+            .encode()
+            .expect("page");
+        for _ in 0..PAGES {
+            peer.send_envelopes(0, true, std::slice::from_ref(&page))
+                .expect("queued");
+        }
+        let mut now = start;
+        let mut most_at_once = 0;
+        let mut received = 0;
+        for _ in 0..ROUNDS {
+            now += STEP_MS;
+            let datagrams = peer.poll(now).expect("the player stays");
+            most_at_once = most_at_once.max(datagrams.len());
+            for datagram in datagrams {
+                let events = client.receive(now, &datagram).expect("client receive");
+                received += messages(&events).len();
+            }
+            for datagram in client.poll(now).expect("client poll") {
+                peer.receive(now, &datagram).expect("peer receive");
+            }
+        }
+        assert_eq!(received, PAGES, "every page arrives");
+        assert!(
+            most_at_once <= nw_carrier::MAX_IN_FLIGHT + 2,
+            "{most_at_once} datagrams in one go"
+        );
+    }
+
+    /// The same burst over a far link that loses datagrams: 120 ms each way, above the resend
+    /// time for a round trip, and one datagram in fifty lost each way.
+    #[test]
+    fn a_burst_reaches_a_far_client_over_a_link_with_loss() {
+        const PAGES: usize = 9;
+        const PAGE_LEN: usize = 142_000;
+        const ONE_WAY_MS: u64 = 120;
+        const LOST_ONE_IN: usize = 50;
+        const LIMIT_MS: u64 = 6_000;
+        let (mut client, mut peer) = sides(SETTINGS);
+        let (_, _, start) = run(&mut client, &mut peer, START_MS, Ok(record()), |events| {
+            status(events).is_some()
+        });
+        let page = Envelope::message(TypeId::FileSlot(LOGIN_TYPE_INDEX), vec![7; PAGE_LEN])
+            .encode()
+            .expect("page");
+        for _ in 0..PAGES {
+            peer.send_envelopes(0, true, std::slice::from_ref(&page))
+                .expect("queued");
+        }
+        let mut to_client: Vec<(u64, Vec<u8>)> = Vec::new();
+        let mut to_peer: Vec<(u64, Vec<u8>)> = Vec::new();
+        let mut sent = 0;
+        let mut received = 0;
+        let mut now = start;
+        while received < PAGES {
+            now += STEP_MS;
+            assert!(now < start + LIMIT_MS, "{received} pages in {LIMIT_MS} ms");
+            let mut link = |queue: &mut Vec<(u64, Vec<u8>)>, datagrams: Vec<Vec<u8>>| {
+                for datagram in datagrams {
+                    sent += 1;
+                    if sent % LOST_ONE_IN != 0 {
+                        queue.push((now + ONE_WAY_MS, datagram));
+                    }
+                }
+            };
+            link(&mut to_client, peer.poll(now).expect("the player stays"));
+            link(&mut to_peer, client.poll(now).expect("client poll"));
+            for (_, datagram) in to_client.extract_if(.., |(due, _)| *due <= now) {
+                let events = client.receive(now, &datagram).expect("client receive");
+                received += messages(&events).len();
+            }
+            for (_, datagram) in to_peer.extract_if(.., |(due, _)| *due <= now) {
+                peer.receive(now, &datagram).expect("peer receive");
+            }
+        }
+        println!("every page after {} ms, {sent} datagrams", now - start);
     }
 
     fn round_trips(events: &[PeerEvent]) -> Vec<u64> {

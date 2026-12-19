@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::datagram::{DATAGRAM_HEADER_LEN, MAX_DATAGRAM_LEN, encode_datagram};
 use crate::error::CarrierError;
-use crate::frame::{CHANNEL_COUNT, Frame, MAX_FRAME_HEADER_LEN, encode_frames};
+use crate::frame::{CHANNEL_COUNT, Frame, MAX_FRAME_HEADER_LEN, SYSTEM_CHANNEL, encode_frames};
 use crate::system::Acks;
 
 /// Largest chunk payload: one chunk with the largest frame header fills one datagram.
@@ -23,6 +23,11 @@ pub const MAX_CHUNK_PAYLOAD: usize = MAX_DATAGRAM_LEN - DATAGRAM_HEADER_LEN - MA
 pub const RESEND_AFTER_MS: u64 = 200;
 /// Sends of one reliable frame before the connection fails.
 pub const MAX_SEND_ATTEMPTS: u32 = 10;
+/// Most datagrams with an unacked reliable frame at one time; the frames after them wait for acks.
+/// A burst above it goes out over several round trips, as fast as the peer acks it, not all at once
+/// (2026-12-19: the 1.3 MB of appearances of a join went out as 1,200 datagrams in 10 ms). An ack
+/// names at most the last [`crate::system::MAX_ACK_RANGE`] datagrams, so it must stay below that.
+pub const MAX_IN_FLIGHT: usize = 256;
 /// Sequence number of the first datagram (2 in every captured connection).
 pub const FIRST_DATAGRAM_SEQUENCE: u16 = 2;
 /// Largest chunk count (M3 spec section 5).
@@ -169,7 +174,9 @@ impl Sender {
         self.queue.is_empty() && self.in_flight.is_empty()
     }
 
-    /// Datagrams to send now: resends of expired reliable frames first, then queued frames.
+    /// Datagrams to send now: resends of expired reliable frames first, then queued frames, until
+    /// [`MAX_IN_FLIGHT`] datagrams wait for an ack. The frames left keep their order and go out with
+    /// later polls; only system frames pass them, as the peer resends what is not acked in time.
     ///
     /// # Errors
     ///
@@ -203,8 +210,22 @@ impl Sender {
             self.queue.push_front(item);
         }
         let mut datagrams = Vec::new();
-        while !self.queue.is_empty() {
+        while !self.queue.is_empty() && self.in_flight.len() < MAX_IN_FLIGHT {
             datagrams.push(self.pack(now_ms)?);
+        }
+        if self
+            .queue
+            .iter()
+            .any(|(frame, _)| frame.channel == SYSTEM_CHANNEL)
+        {
+            let (system, waiting) = std::mem::take(&mut self.queue)
+                .into_iter()
+                .partition(|(frame, _)| frame.channel == SYSTEM_CHANNEL);
+            self.queue = system;
+            while !self.queue.is_empty() {
+                datagrams.push(self.pack(now_ms)?);
+            }
+            self.queue = waiting;
         }
         Ok(datagrams)
     }
@@ -429,6 +450,48 @@ mod tests {
                 attempts: MAX_SEND_ATTEMPTS
             })
         );
+    }
+
+    /// A burst waits for acks in order, and the acks of the peer's datagrams do not wait with it.
+    #[test]
+    fn a_burst_goes_out_as_it_is_acked_and_system_frames_pass_it() {
+        const MESSAGES: usize = 3 * MAX_IN_FLIGHT;
+        let mut sender = Sender::new();
+        let sent: Vec<Vec<u8>> = (0..MESSAGES)
+            .map(|index| {
+                let mut payload = vec![0; MAX_CHUNK_PAYLOAD];
+                payload[..2].copy_from_slice(&(index as u16).to_be_bytes());
+                payload
+            })
+            .collect();
+        for payload in &sent {
+            sender.send(DATA, payload).expect("send");
+        }
+        let mut receiver = Receiver::new(ReceiveLimits::SESSION);
+        let first = sender.poll(NOW).expect("first");
+        assert_eq!(first.len(), MAX_IN_FLIGHT);
+        let mut got = delivered(&mut receiver, &first);
+        let system = Delivery {
+            channel: SYSTEM_CHANNEL,
+            reliable: false,
+            connecting: false,
+        };
+        sender.send(system, SMALL).expect("system");
+        let passed = sender.poll(NOW).expect("full");
+        assert_eq!(passed.len(), 1, "only the system frame");
+        let body = decode_datagram(&passed[0]).expect("decode").body;
+        let frames = decode_frames(&body).expect("frames");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].channel, SYSTEM_CHANNEL);
+        let mut now = NOW;
+        while !sender.is_idle() {
+            sender.handle_acks(&receiver.take_acks().expect("acks"));
+            now += 1;
+            let next = sender.poll(now).expect("next");
+            assert!(next.len() <= MAX_IN_FLIGHT);
+            got.extend(delivered(&mut receiver, &next));
+        }
+        assert_eq!(got, sent, "all of it, in order, each once");
     }
 
     #[test]
