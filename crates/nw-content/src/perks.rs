@@ -395,6 +395,9 @@ pub struct PerkTable {
     /// Each perk by lowercase id.
     perks: HashMap<String, Perk>,
     swaps: Vec<PerkSwap>,
+    /// The places in `swaps` of the swaps of each old perk (its lowercase id), in table order: the
+    /// table is thousands of rows long and a roll asks about every perk of its buckets.
+    swaps_of: HashMap<String, Vec<usize>>,
     /// Each bucket by lowercase id.
     buckets: HashMap<String, PerkBucket>,
 }
@@ -554,6 +557,10 @@ impl PerkTable {
                 })
             })
             .collect();
+        for (at, swap) in table.swaps.iter().enumerate() {
+            let places = table.swaps_of.entry(swap.old_perk.to_lowercase());
+            places.or_default().push(at);
+        }
         let weights: HashMap<String, Vec<f64>> = source
             .buckets
             .iter()
@@ -642,9 +649,13 @@ impl PerkTable {
     pub fn swapped(&self, item_id: &str, classes: &[String], perk_id: &str) -> String {
         let mut current = perk_id.to_owned();
         for _ in 0..=self.swaps.len() {
-            let next = self.swaps.iter().find(|swap| {
-                swap.old_perk.eq_ignore_ascii_case(&current) && swap.key.applies(item_id, classes)
-            });
+            let next = self
+                .swaps_of
+                .get(&current.to_lowercase())
+                .into_iter()
+                .flatten()
+                .filter_map(|at| self.swaps.get(*at))
+                .find(|swap| swap.key.applies(item_id, classes));
             match next {
                 Some(swap) => current.clone_from(&swap.new_perk),
                 None => break,
