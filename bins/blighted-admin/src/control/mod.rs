@@ -91,8 +91,8 @@ fn write_line(_fifo: &Path, _command: &str) -> std::io::Result<()> {
     ))
 }
 
-/// Whether `name` is a server name of the stack: edge, director, social, gateway, or `sim-1` to
-/// `sim-8`.
+/// Whether `name` is a server name of the stack: edge, director, social, gateway, sim-tutorial,
+/// or `sim-1` to `sim-8`.
 pub fn program_name(name: &str) -> bool {
     if NAMED_PROGRAMS.contains(&name) {
         return true;
