@@ -135,15 +135,16 @@ const MOVING_JUMP_PULL: AirPull = AirPull {
 };
 /// How much faster than its pull alone makes it a plain moving jump goes down in the record its
 /// rise ends in, m/s, and how fast that dies out, per m/s of the fall's own speed
-/// ([`top_settle_mps`]). Observed (client log of the native extension, live 2026-12-19, the
-/// heights of 22 running jumps, equal to the millimeter from jump to jump): the client's body
-/// went down 17, 30, 35, 42, 51, 59, 69, 79, 89, 98 and 108 mm in the records 14 to 24 after the
-/// jump key, where the pull alone gave -5, 8, 19, 29, 40, 51, 62, 73, 84, 94 and 105 mm: 0.12 m
-/// lower at the end, a record of the fall. Inferred: the jump clip's root motion, which ends at
-/// `Enable_Gravity` (400 ms), blends out downward.
-const TOP_SETTLE_MPS: f32 = 0.72;
+/// ([`top_settle_mps`]). Observed (client log of the native extension, live 2026-12-19 22:40 UTC,
+/// 45 running jumps, medians): the client's body went down 17, 33, 42, 50, 59, 68, 78, 87, 96,
+/// 106, 114 and 121 mm in the records 14 to 25 after the jump key, where the pull alone gave -5,
+/// 8, 19, 29, 40, 51, 62, 73, 84, 94, 105 and 116 mm. The client's frame rate changes it: that
+/// session ran at 85 frames a second, and one at 62 fell 3 to 9 mm less in each of those records
+/// (0.07 m higher at the end, half a record of the fall). Inferred: the jump clip's root motion,
+/// which ends at `Enable_Gravity` (400 ms), blends out downward.
+const TOP_SETTLE_MPS: f32 = 0.77;
 /// See [`TOP_SETTLE_MPS`].
-const TOP_SETTLE_FADE_S_PER_M: f32 = 0.61;
+const TOP_SETTLE_FADE_S_PER_M: f32 = 0.25;
 
 /// The speed down a plain moving jump has on top of its pull's, in a record after which the
 /// pull alone moves it at `rise_mps` (below 0: down), m/s ([`TOP_SETTLE_MPS`]).
@@ -375,11 +376,6 @@ const POSTURE_CHANGE_S: [(Posture, Posture, f32); 5] = [
 ];
 /// Frames per second of the player clips' root motion (`Xform` bone keys at 30 fps).
 const CLIP_FPS: f32 = 30.0;
-/// Minimum duration of `JumpDelayTimer` after landing from a jump (`bundle.bin` `JumpDelayTimer`:
-/// `0.17..0.20 s`; live 2026-12-05 `live-20261205e` c=1416 `+2` ticks, `live-20261205f` c=733
-/// `+3..4` ticks and c=1780 `+3` ticks: client ignored jump presses within `0.20 s` of landing
-/// and continued into `Sprint 3049`).
-const JUMP_DELAY_S: f32 = 0.20;
 /// How fast the way of a body that walked or ran off an edge (a fall, no jump) turns to the keys'
 /// way, rad/s. Observed (2026-12-09): over 400 retail own falls off an edge whose keys' way turned
 /// 20 degrees or more, a turn cap of 40 to 50 deg/s left a mean gap of 10 degrees to retail's way
@@ -1421,6 +1417,29 @@ impl AirPull {
             settles: false,
         }
     }
+
+    /// How far a record of `dt_s` moves a body up that rises at `rise` m/s (below 0: down), m,
+    /// and its rise after it.
+    fn record(self, rise: f32, dt_s: f32) -> (f32, f32) {
+        let rising_s = if rise > 0.0 {
+            (rise / self.rising_mps2).min(dt_s)
+        } else {
+            0.0
+        };
+        let falling_s = dt_s - rising_s;
+        let rise_at_top = rise - self.rising_mps2 * rising_s;
+        let rise_after = rise_at_top - self.falling_mps2 * falling_s;
+        let settle_m = if self.settles {
+            top_settle_mps(rise_after) * dt_s
+        } else {
+            0.0
+        };
+        let up_m = rise * rising_s - self.rising_mps2 * rising_s * rising_s / 2.0
+            + rise_at_top * falling_s
+            - self.falling_mps2 * falling_s * falling_s / 2.0
+            - settle_m;
+        (up_m, rise_after)
+    }
 }
 
 /// A player's character as the server moves it.
@@ -1444,8 +1463,6 @@ pub struct Character {
     /// Horizontal velocity captured when a moving jump lifts off (`WindUp -> Jumping`), used as
     /// the base vector for CryEngine mid-air steering.
     jump_liftoff_vel: [f32; 2],
-    /// Seconds left of `JumpDelayTimer` after landing from a jump ([`JUMP_DELAY_S`]).
-    jump_delay_s: f32,
     /// The jump's step-up under way.
     step_up: Option<StepUp>,
     /// The traversal action its runner runs (`Vault`, `Mantle`, `StepUp`).
@@ -2569,7 +2586,6 @@ impl Character {
             moving_jump: false,
             jump_speed_mps: 0.0,
             jump_liftoff_vel: [0.0, 0.0],
-            jump_delay_s: 0.0,
             step_up: None,
             traversal: None,
             traversal_start: None,
@@ -3110,7 +3126,6 @@ impl Character {
         // A record is in the dash when its middle is.
         let dashing = self.swimming && self.dash_s > dt_s / 2.0;
         self.dash_s = (self.dash_s - dt_s).max(0.0);
-        self.jump_delay_s = (self.jump_delay_s - dt_s).max(0.0);
         // One motion source a record: a running action whose clip root alone moves the body
         // ([`DrivenStep::root_only`]) moves it, and the keys do not, only when no source that
         // already holds the body holds it. A holder keeps the body to its own end: the attack's
@@ -3185,7 +3200,6 @@ impl Character {
                 self.dodge_braking = false;
             }
         }
-        let jumping = matches!(self.vertical, Vertical::Jumping(_));
         self.update_road_boost(ground, dt_s);
         if driven.is_none() {
             // No jump starts in a dodge (`Jump`: `Not IfFragmentPlaying UseHostActionFragment`;
@@ -3282,11 +3296,7 @@ impl Character {
             Vertical::Jumping(rise) => {
                 next = stop_at_side_in_air(ground, start, next, self.capsule_shape());
                 let scale = self.launch.unwrap_or(PLAIN_JUMP);
-                let pull = if self.moving_jump && self.launch.is_none() {
-                    MOVING_JUMP_PULL
-                } else {
-                    AirPull::even(GRAVITY_MPS2 * scale.up)
-                };
+                let pull = self.jump_pull();
                 self.vertical = match self.fly(&mut next, rise, pull, dt_s, ground) {
                     None => Vertical::Grounded,
                     // A pad jump's rise ends at its top: from there it falls as from an edge,
@@ -3322,9 +3332,6 @@ impl Character {
         if self.is_grounded() {
             self.launch = None;
             self.pad_fall = false;
-        }
-        if jumping && self.is_grounded() {
-            self.jump_delay_s = JUMP_DELAY_S;
         }
         self.position = next;
         [next.x - start.x, next.y - start.y]
@@ -4477,8 +4484,8 @@ impl Character {
     }
 
     /// Starts a jump on a new press of the jump key while it stands on a floor, unless
-    /// `blocked` (wading, swimming or in a dodge) or `JumpDelayTimer` is still active after a
-    /// landing ([`JUMP_DELAY_S`]).
+    /// `blocked` (wading, swimming or in a dodge). The lists' `JumpDelayTimer` keeps a jump off
+    /// right after a landing (the runner's jump action).
     fn start_jump(&mut self, held: bool, blocked: bool) {
         let starts = self.jump_starts(held, blocked);
         self.jump_held = held;
@@ -4499,12 +4506,9 @@ impl Character {
     }
 
     /// Whether the jump key held `held` starts a jump now ([`Self::start_jump`]): a new press,
-    /// on a floor, not `blocked`, past the landing's [`JUMP_DELAY_S`].
+    /// on a floor, not `blocked`.
     fn jump_starts(&self, held: bool, blocked: bool) -> bool {
-        held && !self.jump_held
-            && self.vertical == Vertical::Grounded
-            && !blocked
-            && self.jump_delay_s <= 0.0
+        held && !self.jump_held && self.vertical == Vertical::Grounded && !blocked
     }
 
     /// A walk to `next` on the floor (the floor of `ground`, or the water at `swim` where that is
@@ -4633,6 +4637,31 @@ impl Character {
         next.z = floor_at(next).unwrap_or(floor);
     }
 
+    /// The pulls of the jump under way.
+    fn jump_pull(&self) -> AirPull {
+        if self.moving_jump && self.launch.is_none() {
+            MOVING_JUMP_PULL
+        } else {
+            AirPull::even(GRAVITY_MPS2 * self.launch.unwrap_or(PLAIN_JUMP).up)
+        }
+    }
+
+    /// Where its feet will be after a record of `dt_s` in the air that goes on as it does now,
+    /// with no floor in its way; where they are on a floor.
+    pub fn feet_after(&self, dt_s: f32) -> Position {
+        let (up_m, _) = match self.vertical {
+            Vertical::Grounded | Vertical::WindUp { .. } => return self.position,
+            Vertical::Jumping(rise) => self.jump_pull().record(rise, dt_s),
+            Vertical::Falling(rise) => AirPull::even(FALL_GRAVITY_MPS2).record(rise, dt_s),
+        };
+        let [right_mps, forward_mps] = self.velocity();
+        Position {
+            x: self.position.x + right_mps * dt_s,
+            y: self.position.y + forward_mps * dt_s,
+            z: self.position.z + up_m,
+        }
+    }
+
     /// One record in the air: up by `rise`, pulled down by `pull` (its rising pull to the top,
     /// when the top comes in the record, and its falling pull after it), and onto the floor of
     /// `ground` when it reaches it. Where no floor is known at all (no height data), it stays at
@@ -4652,20 +4681,8 @@ impl Character {
         dt_s: f32,
         ground: &(impl Ground + ?Sized),
     ) -> Option<f32> {
-        let rising_s = if rise > 0.0 {
-            (rise / pull.rising_mps2).min(dt_s)
-        } else {
-            0.0
-        };
-        let falling_s = dt_s - rising_s;
-        let rise_at_top = rise - pull.rising_mps2 * rising_s;
-        next.z += rise * rising_s - pull.rising_mps2 * rising_s * rising_s / 2.0
-            + rise_at_top * falling_s
-            - pull.falling_mps2 * falling_s * falling_s / 2.0;
-        let rise_after = rise_at_top - pull.falling_mps2 * falling_s;
-        if pull.settles {
-            next.z -= top_settle_mps(rise_after) * dt_s;
-        }
+        let (up_m, rise_after) = pull.record(rise, dt_s);
+        next.z += up_m;
         let feet_m = self.position.z.max(next.z);
         match ground.floor_at(next.x, next.y, feet_m + STEP_UP_M - FLOOR_SEARCH_ABOVE_M) {
             Some(floor) if next.z <= floor => {
@@ -6380,12 +6397,12 @@ mod tests {
         /// How far the client's body went down in each record from
         /// [`FIRST_DOWN_RECORD`] on, mm ([`TOP_SETTLE_MPS`]).
         const CLIENT_DOWN_MM: [f32; 11] = [
-            17.0, 30.0, 35.0, 42.0, 51.0, 59.0, 69.0, 79.0, 89.0, 98.0, 108.0,
+            17.0, 33.0, 42.0, 50.0, 59.0, 68.0, 78.0, 87.0, 96.0, 106.0, 114.0,
         ];
         /// The record after the jump key's in which the client first went down.
         const FIRST_DOWN_RECORD: usize = 14;
         /// The room for the log's millimeters and the fit.
-        const DOWN_ROOM_MM: f32 = 4.0;
+        const DOWN_ROOM_MM: f32 = 5.0;
         for (run_keys, jump_keys) in devices(1, 0, |_| ())
             .into_iter()
             .zip(devices(1, 0, |keys| keys.jump = true))
@@ -9889,7 +9906,7 @@ mod tests {
     }
 
     #[test]
-    fn airborne_jump_steers_toward_camera_and_blocks_a_jump_right_after_its_landing() {
+    fn airborne_jump_steers_toward_the_camera() {
         // Live 2026-12-05 (`live-20261205f` c=988..1011): turning the camera while airborne
         // steers horizontal velocity in the body's frame. This body has no runner: it faces
         // the camera ([`Character::turn_body`]); the former 100 deg/s air turn is gone (the
@@ -9921,20 +9938,6 @@ mod tests {
         assert!(
             mid_x_vel > 1.5,
             "turning camera right in mid-air must steer velocity +x, got {mid_x_vel:.2}"
-        );
-        // Pressing jump 2 ticks after landing is blocked by `JumpDelayTimer` (0.20 s).
-        character.step(turned, &Flat, SEA);
-        let jump_again = CharacterInput {
-            intent: Intent {
-                jump: true,
-                ..turned.intent
-            },
-            ..turned
-        };
-        character.step(jump_again, &Flat, SEA);
-        assert!(
-            !character.is_jumping(),
-            "double-jump within 0.20 s of landing must be blocked by JumpDelayTimer"
         );
     }
 

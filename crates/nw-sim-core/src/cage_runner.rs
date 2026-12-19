@@ -64,7 +64,8 @@ use nw_formats::objectstream::lowercase_crc32;
 use nw_messages::client_input::GAMEPAD_FLAG_BIT;
 
 use crate::cage_body::{
-    ACTIVATION_HEIGHT_ATTRIBUTE, CAN_SPRINT_TEST, Damage, HEIGHT_TO_GROUND_TEST, SpellSpawnState,
+    ACTIVATION_HEIGHT_ATTRIBUTE, CAN_SPRINT_TEST, Damage, HEIGHT_AFTER_MOVE_TEST,
+    HEIGHT_TO_GROUND_TEST, SpellSpawnState,
 };
 use crate::cage_sources::{
     ACTIVE_MAIN_HAND, MAIN_HAND_OPTIONS, OFF_HAND, PAPERDOLL_SOURCE, slot_key,
@@ -213,32 +214,81 @@ const FALL_STATE: u8 = 12;
 /// How long a fall right after a jump keeps showing the jump on the full-body layer, ms from
 /// the jump's start ([`CageRunner::hold_jump_through_fall`]). Observed (retail own ledgers,
 /// `seqmine-2026-11-17`): a jump went to `Fall` 1,516 to 1,551 ms after its start in 230 of 230
-/// (median 1,533), and every landing from a jump came before that (`Land_SprintV2`,
+/// (median 1,533: the record that starts then, so the one that ends then still shows the jump;
+/// live 2026-12-19, record 4166: the client did), and every landing from a jump came before that (`Land_SprintV2`,
 /// `Land_Sprint_Diagonal`, `Land`, `Land_Roll`: 3,347 of 3,347 by 1,567 ms). The action lists
 /// start `Fall_From_Jump` at 500 ms (the `Jump` rows' transition clip); live 2026-12-09
 /// (records 1902 and 3446) the server sent the fall about 460 ms after the jump and the client,
 /// still in its own `JumpV2`, was taken over to it. The client's fall state code tests whether
 /// it came from the jump state (`FUN_1423eff80` compares the state before with the jump state's
 /// member, script + 0xb90). Inferred: the script keeps the jump's sequence through that fall.
-const JUMP_FALL_HOLD_MS: u64 = 1_533;
-/// How near the floor the feet come before a landing from the jump starts, m: while the body
+const JUMP_FALL_HOLD_MS: u64 = 1_534;
+/// How near the floor the feet come for a landing from the jump to start, m: while the body
 /// layer shows the jump, also through the fall behind it ([`JumpHold::Jump`]), a `HeightToGround`
-/// test reads a lower activation height than its own. Observed (client log of the native
-/// extension, live 2026-12-19, 8 running jumps that no server state corrected): each landing
-/// started in the first record whose start found the feet less than 0.18 to 0.22 m over the
-/// floor, on the flat 26 records after the jump key, in the air still (floor bit clear), where
-/// the lists' 0.65 m (`Land_Sprint`) gave record 22 or 23: the server landed 3 records early and
-/// took the client over at each running jump. A fall that came from no jump keeps the lists'
-/// height: retail landed in the record after `distGround` 0.47 m. Unknown: what the client's
-/// test reads in the jump (`FUN_142be5b80` reads the record's height, which the jump's updates
-/// may leave old).
-const JUMP_LANDING_HEIGHT: &str = "0.20";
+/// test reads how high the record's own move leaves the feet ([`HEIGHT_AFTER_MOVE_TEST`]), and
+/// a lower activation height than its own. Observed (client log of the native extension, live
+/// 2026-12-19 22:40 UTC, 45 running jumps, heights over the floor): each landing started in the
+/// first record that ended at most 0.11 m over the floor, slow (0.02 m at 1.7 m/s down, 0.07 m
+/// at 2.4 m/s) and fast alike (0.05 m at 9.5 m/s), and none in a record that ended 0.12 m or
+/// more over it. A height read at the record's start fits no one value: 0.24 m landed at 3.9
+/// m/s, 0.17 m did not at 1 m/s and 0.33 m did not at 7 m/s. The lists' 0.65 m (`Land_Sprint`)
+/// landed 3 records early. A fall that came from no jump keeps the lists' height: retail landed
+/// in the record after `distGround` 0.47 m. Unknown: what the client's test reads in the jump
+/// (`FUN_142be5b80` reads the record's height, which the jump's updates may leave old).
+const JUMP_LANDING_HEIGHT: &str = "0.11";
+/// The action of the fall behind a jump, its tag of a long fall, and how long after the fall's
+/// start that tag comes on, ms; the list says 300 ms. Observed (client log of the native
+/// extension, live 2026-12-19): running jumps off slopes landed in the client with
+/// `Land_SprintV2` 32, 34, 34 and 36 records after the key and with `Land_Normal` after 34,
+/// where the list's time had the tag on from record 34: the server played `Land_Roll` and took
+/// the client over. Unknown: the client's own time, which is later than record 36 (here it is
+/// record 39); retail landed `JumpV2` with `Land_Roll` in 136 of 4,039 landings, all by 1,567 ms.
+const JUMP_FALL_ACTION: &str = "Fall_From_Jump";
+/// See [`JUMP_FALL_ACTION`].
+const HARD_LANDING_TAG: &str = "Hard";
+/// See [`JUMP_FALL_ACTION`].
+const JUMP_FALL_HARD_MS: u64 = 450;
+/// The landing roll, and the fragment its row goes on to at 567 ms while `Stand_Desired` is on:
+/// the client does not take that step. Observed (client log of the native extension, live
+/// 2026-12-19, 7 of 7 rolls): the client still played `Land_Roll` at 0.57 and 0.60 s where the
+/// server had gone on to `Dodge_PostureTransition`; retail (2026-12-14 ledger, record 541)
+/// played `Land_Roll` for 20 records, to its `CanTransition` at 667 ms, and then `Strafe`.
+const LANDING_ROLL_FRAGMENT: &str = "Land_Roll";
+/// See [`LANDING_ROLL_FRAGMENT`].
+const POSTURE_FRAGMENT: &str = "Dodge_PostureTransition";
 /// The status effect that holds a tapped block up (`Block_UpperBody` puts it on as it starts and
 /// takes it off as it stops), and its time, ms (`statuseffects`: 0.3 s). The runner counts it on
 /// its own clock ([`BlockHold`]).
 const BLOCK_HOLD_EFFECT: &str = "Block_ForceBlock_Timer";
 /// See [`BLOCK_HOLD_EFFECT`].
 const BLOCK_HOLD_MS: u64 = 300;
+/// The status effect that keeps the next jump off after a sprint landing (`Land_Sprint` puts it
+/// on as it starts; the jump's gate takes the press before it only at the `Land_To_Jump`
+/// marker), and its time, ms. The runner counts it on its own clock, from the start of the
+/// landing's record. Observed (client log of the native extension, live 2026-12-19, 6 of 6 jump
+/// keys pressed 4 or 5 records after a landing): the client jumped in the sixth record after the
+/// landing's first; the effect by the server's time and the body's own delay from its touch of
+/// the floor refused that jump for one or two records more, and each refusal took the client's
+/// jump back.
+const JUMP_DELAY_EFFECT: &str = "JumpDelayTimer";
+/// See [`JUMP_DELAY_EFFECT`].
+const JUMP_DELAY_MS: u64 = 200;
+/// The jump key's press. One made in the records the [`JUMP_DELAY_EFFECT`] is on jumps as the
+/// effect ends, the key held or not. Observed (client log of the native extension and the
+/// inputs, live 2026-12-19, 11 of 11 such presses, 0 to 4 records after the landing's first):
+/// the client jumped 6 records after the landing, also 3 and 4 records after the key was let go;
+/// a press a record before the landing jumped in none. Ours dropped the press.
+const JUMP_INPUT: &str = "jump";
+
+/// Whether `input` is the jump key's press ([`JUMP_INPUT`]).
+fn is_jump(input: &str) -> bool {
+    input.eq_ignore_ascii_case(JUMP_INPUT)
+}
+/// The sprint's actions: they start in the record after the one a tapped block ends in
+/// ([`BlockHold`]), not in it. Observed (client log of the native extension, live 2026-12-19, 13
+/// taps on the run): the client played `Strafe` in the block's last record and `Sprint_Start`
+/// from the next; ours started the sprint a record early and took the client over.
+const SPRINT_ACTIONS: [&str; 2] = ["Sprint", "Sprint_Start"];
 /// How many records after the first record of its instant clip a step with a buffered clip to a
 /// new action ([`TransitionTo::Action`]) starts, when its input and condition hold in that
 /// record: a held key, or a press kept from the buffer window. Inferred: the key fired the
@@ -435,6 +485,11 @@ const JUMP_V2_GATES: [(&str, u64); 3] = [
 /// client's jump marker for it when the client plays its jump ([`JUMP_V2_GATES`]), else from
 /// its own start ([`FragmentTransition::on_at`]).
 fn transition_on(fragment: &str, transition: &FragmentTransition, elapsed: u64) -> bool {
+    if fragment.eq_ignore_ascii_case(LANDING_ROLL_FRAGMENT)
+        && matches!(&transition.to, TransitionTo::Fragment(to) if to.eq_ignore_ascii_case(POSTURE_FRAGMENT))
+    {
+        return false;
+    }
     let TransitionTo::Action(action) = &transition.to else {
         return transition.on_at(elapsed);
     };
@@ -550,10 +605,12 @@ fn landed_fragment(fragment: &str, from: FromJump) -> &str {
 }
 
 /// The `HeightToGround` test `test` as it reads while the body layer shows the jump
-/// ([`JUMP_LANDING_HEIGHT`]): its activation height, when it is higher, comes down to that.
+/// ([`JUMP_LANDING_HEIGHT`]): of the height after the record's move, with its activation height,
+/// when it is higher, brought down to that.
 fn from_the_jump(test: &EngineTest) -> EngineTest {
     let landing_m = JUMP_LANDING_HEIGHT.parse::<f32>().unwrap_or_default();
     let mut lowered = test.clone();
+    HEIGHT_AFTER_MOVE_TEST.clone_into(&mut lowered.name);
     for (name, value) in &mut lowered.attributes {
         if name == ACTIVATION_HEIGHT_ATTRIBUTE
             && value
@@ -1500,6 +1557,14 @@ pub struct RunnerState {
     /// The running block's hold ([`BlockHold`]); `None` while no block runs.
     #[serde(default)]
     block_hold: Option<BlockHold>,
+    /// The runner clock of the record a tapped block ended in on the move, microseconds: no
+    /// sprint starts in that record ([`SPRINT_ACTIONS`]).
+    #[serde(default)]
+    sprint_waits_us: Option<u64>,
+    /// The start of the record of the newest sprint landing, runner clock microseconds
+    /// ([`JUMP_DELAY_EFFECT`]).
+    #[serde(default)]
+    jump_delay_since_us: Option<u64>,
     /// The tag changes that the exits of the actions an install stopped made in this record,
     /// each with the action that installed ([`CageRunner::row_tags`]).
     interrupted_exits: Vec<InterruptedExit>,
@@ -3477,6 +3542,28 @@ impl CageRunner {
         }
     }
 
+    /// Whether the jump key was pressed while a landing kept the jump off and the jump comes in
+    /// this record, the first one after it ([`JUMP_DELAY_EFFECT`]).
+    fn jump_waited(state: &RunnerState, frame: &CageFrame<'_>) -> bool {
+        let start_us = state.record_start_us;
+        let on = |at_us: u64| {
+            state
+                .jump_delay_since_us
+                .is_some_and(|since_us| span_ms(since_us, at_us) < JUMP_DELAY_MS)
+        };
+        let frame_us = frame.frame_us.max(1);
+        if on(start_us) || !on(start_us.saturating_sub(frame_us)) {
+            return false;
+        }
+        let records = (JUMP_DELAY_MS * US_PER_MS + frame_us / 2) / frame_us;
+        state
+            .history
+            .iter()
+            .take(usize::try_from(records).unwrap_or(usize::MAX))
+            .flatten()
+            .any(|input| is_jump(input))
+    }
+
     /// Reads one input record of the player whose runner state is `state`; the layers that play
     /// after it.
     pub fn step(&self, state: &mut RunnerState, frame: &CageFrame<'_>) -> Vec<LayerPlay> {
@@ -3486,7 +3573,10 @@ impl CageRunner {
         if state.emote_ended != frame.engine.emote().map(|emote| emote.id) {
             state.emote_ended = None;
         }
-        let (inputs, held_virtual) = list_inputs(&frame.inputs);
+        let (mut inputs, held_virtual) = list_inputs(&frame.inputs);
+        if Self::jump_waited(state, frame) && !inputs.iter().any(|input| is_jump(input)) {
+            inputs.push(JUMP_INPUT.into());
+        }
         let pressed = !held_virtual
             && inputs
                 .iter()
@@ -4132,7 +4222,13 @@ impl CageRunner {
             let waiting = running.buffered_exit;
             // The action update of the record in which a tapped block's hold reads over ends
             // the block before its controller update, where the clip to the lower would act.
-            let hold_ends_it = deactivated && Self::block_hold_ends_now(state, frame);
+            // On the move the sprint's take-over leaves no lower; a standing body plays it.
+            // Observed (client log of the native extension, live 2026-12-19): 15 of 15 taps
+            // with no move key played `Block_UpperBody_Lower` from that record, 30 and more
+            // taps on the run played none.
+            let hold_ends_it = deactivated
+                && Self::block_hold_ends_now(state, frame)
+                && holds_a_move(state, frame);
             let candidate = row.transitions.iter().enumerate().find(|(at, transition)| {
                 !hold_ends_it
                     && waiting.is_none_or(|exit| exit.transition != *at)
@@ -4499,6 +4595,13 @@ impl CageRunner {
         }
         for entry in 0..self.order.len() {
             if queue.contains(&entry) || finished.contains(&entry) || !on(entry) {
+                continue;
+            }
+            if state.sprint_waits_us == Some(state.clock_us)
+                && SPRINT_ACTIONS
+                    .iter()
+                    .any(|sprint| sprint.eq_ignore_ascii_case(&self.action(entry).name))
+            {
                 continue;
             }
             // A running action is only updated ([`CageRunner::reinstall_of`]; findings 6.2 step 3).
@@ -4875,7 +4978,15 @@ impl CageRunner {
                 state.record_start_us,
                 |activity| activity.condition.holds_in(&world),
                 |activity| activity.case_in(&world).cloned(),
-                |case| tag_delay_ms(case.delay_ms),
+                |case| {
+                    if action.name.eq_ignore_ascii_case(JUMP_FALL_ACTION)
+                        && case.tag.eq_ignore_ascii_case(HARD_LANDING_TAG)
+                    {
+                        JUMP_FALL_HARD_MS
+                    } else {
+                        tag_delay_ms(case.delay_ms)
+                    }
+                },
             )
         };
         let clears_before =
@@ -5409,7 +5520,16 @@ impl CageRunner {
                         .iter()
                         .any(|effect| effect.eq_ignore_ascii_case(BLOCK_HOLD_EFFECT))
                 };
+                if applies
+                    .iter()
+                    .any(|effect| effect.eq_ignore_ascii_case(JUMP_DELAY_EFFECT))
+                {
+                    state.jump_delay_since_us = Some(state.record_start_us);
+                }
                 if holds_block(removes) {
+                    if Self::block_hold_ends_now(state, frame) && holds_a_move(state, frame) {
+                        state.sprint_waits_us = Some(state.clock_us);
+                    }
                     state.block_hold = None;
                 }
                 if holds_block(applies) {
@@ -6304,8 +6424,18 @@ impl CageWorld for RunnerWorld<'_> {
         self.frame.engine.charge_amount(compare, value)
     }
 
-    /// The effect that holds a tapped block reads the runner's own time of it ([`BlockHold`]).
+    /// The effect that holds a tapped block reads the runner's own time of it ([`BlockHold`]),
+    /// and so does the one that keeps the jump off after a landing ([`JUMP_DELAY_EFFECT`]).
     fn status_effect(&self, test: &StatusTest) -> bool {
+        let jump_delay = test
+            .effect
+            .as_deref()
+            .filter(|effect| effect.eq_ignore_ascii_case(JUMP_DELAY_EFFECT))
+            .and(self.state.jump_delay_since_us);
+        if let Some(since_us) = jump_delay {
+            let on = span_ms(since_us, self.state.record_start_us) < JUMP_DELAY_MS;
+            return test.holds_stacks(u32::from(on));
+        }
         let own_hold = test
             .effect
             .as_deref()

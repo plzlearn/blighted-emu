@@ -245,6 +245,11 @@ impl TrackedBody {
         self.character.position()
     }
 
+    /// Where its feet will be after a record of `dt_s` in the air ([`Character::feet_after`]).
+    pub fn feet_after(&self, dt_s: f32) -> Position {
+        self.character.feet_after(dt_s)
+    }
+
     /// Its velocity in the ground plane, m/s.
     pub fn velocity(&self) -> [f32; 2] {
         self.character.velocity()

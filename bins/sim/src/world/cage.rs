@@ -213,15 +213,18 @@ fn emote_request(
     Some(EmoteRequest { id, fragment })
 }
 
-/// How far the feet of `player` are over the floor of `ground` under them while it is off the
+/// How far `feet`, the feet of `player`, are over the floor of `ground` under them while it is off the
 /// floor and does not swim, metres; 0 on the floor. Over a place with no floor data it is as high
 /// as can be: every `HeightToGround` holds, as for a body off the floor before the tests read
 /// the height.
-fn height_to_ground(player: &Player, ground: &dyn Ground) -> f32 {
+fn height_to_ground(
+    player: &Player,
+    feet: nw_sim_core::movement::Position,
+    ground: &dyn Ground,
+) -> f32 {
     if player.tracked.is_grounded() || player.tracked.is_swimming() {
         return 0.0;
     }
-    let feet = player.tracked.position();
     ground
         .floor_at(feet.x, feet.y, feet.z)
         .map_or(f32::INFINITY, |floor| (feet.z - floor).max(0.0))
@@ -329,7 +332,8 @@ pub(super) fn step(
         0.0
     };
     parts.input(InputPart::ActionFacts);
-    let height_to_ground_m = height_to_ground(player, ground);
+    let height_to_ground_m = height_to_ground(player, player.tracked.position(), ground);
+    let height_after_move_m = height_to_ground(player, player.tracked.feet_after(frame_s), ground);
     let controller_fits = ControllerFits::at(ground, player.tracked.position());
     if note_capsule_fits(&mut player.capsule_fits, controller_fits) {
         tracing::debug!(
@@ -357,6 +361,7 @@ pub(super) fn step(
         mounted: player.tracked.is_mounted(),
         encumbrance: health.encumbrance,
         height_to_ground_m,
+        height_after_move_m,
         swimming: player.tracked.is_swimming(),
         health_share: health.share,
         dead: health.dead,

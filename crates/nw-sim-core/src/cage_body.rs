@@ -136,6 +136,9 @@ const IMMOBILIZED_SCALE: f64 = 1.5;
 /// body stepped 0.28 m up onto a ledge and dropped about 0.45 m; the client sprinted on with no
 /// `Fall`, ours played `Fall` (2582) for nine records because it answered "off the floor" alone.
 pub(crate) const HEIGHT_TO_GROUND_TEST: &str = "HeightToGround";
+/// The runner's own form of [`HEIGHT_TO_GROUND_TEST`], of the height the record's move leaves the
+/// feet at ([`BodyFacts::height_after_move_m`]): the landing from a jump reads it.
+pub(crate) const HEIGHT_AFTER_MOVE_TEST: &str = "HeightToGroundAfterMove";
 /// See [`HEIGHT_TO_GROUND_TEST`].
 pub(crate) const ACTIVATION_HEIGHT_ATTRIBUTE: &str = "ActivationHeight";
 /// `IfWaterDepth WaterDepth Comparison`: the water's depth at the body against a depth class.
@@ -380,6 +383,9 @@ pub struct BodyFacts {
     /// How far its feet are over the floor under them while it is off the floor and does not
     /// swim, metres; 0 on the floor ([`HEIGHT_TO_GROUND_TEST`]).
     pub height_to_ground_m: f32,
+    /// How far its feet will be over the floor once this record has moved it, metres
+    /// ([`crate::TrackedBody::feet_after`]); 0 on the floor.
+    pub height_after_move_m: f32,
     /// It swims.
     pub swimming: bool,
     /// Its health as a share of its max (0 to 1).
@@ -651,6 +657,10 @@ impl BodyFacts {
                 .attribute(ACTIVATION_HEIGHT_ATTRIBUTE)
                 .and_then(|value| value.trim().parse::<f32>().ok())
                 .is_some_and(|height| self.height_to_ground_m > height),
+            HEIGHT_AFTER_MOVE_TEST => test
+                .attribute(ACTIVATION_HEIGHT_ATTRIBUTE)
+                .and_then(|value| value.trim().parse::<f32>().ok())
+                .is_some_and(|height| self.height_after_move_m > height),
             WATER_DEPTH_TEST => water_depth_holds(test, self.swimming),
             EQUIP_LOAD_TEST => equip_load_matches(test, self.equip_load),
             CAMERA_ANGLE_TEST => camera_angle_holds(test, self.body_turn_deg),
