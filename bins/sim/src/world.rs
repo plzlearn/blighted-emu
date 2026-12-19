@@ -92,6 +92,7 @@ mod company_looks;
 mod control_points;
 mod conversation;
 mod crafting;
+mod daily_shop;
 pub(crate) mod day_night;
 mod duel;
 mod dungeon_entrances;
@@ -137,6 +138,7 @@ mod level_boards;
 mod level_doors;
 mod level_flow;
 mod linked_bosses;
+pub(crate) mod live_shop;
 mod live_stats;
 pub mod locked_doors;
 mod loot_bag;
@@ -1525,6 +1527,9 @@ pub struct SimWorld {
     faction_control: control_points::FactionControl,
     /// The land claim entity of each territory ([`claim_entities`]).
     claim_entities: claim_entities::ClaimEntities,
+    /// ProjectNP: the slot keys of the live shop vendors a game master placed here
+    /// ([`live_shop`], `!liveshop vendor here`); `None` once taken away, so ids are not reused.
+    live_vendors: Vec<Option<u64>>,
     /// The settlements' crafting and refining stations it shows ([`town_stations`]).
     town_stations: town_stations::TownStationsShown,
     /// The world clock anchor reads and sets ([`day_night`]).
@@ -1888,6 +1893,11 @@ impl SimWorld {
             &content.structure_costs,
         );
         stations.add_level(dungeon_entrances::stations(&content.entrance_entities));
+        stations.add_level(live_shop::vendor_stations(
+            &content.shop.live,
+            &content.npc_spawns,
+            &content.variation_rows,
+        ));
         level_doors::add_to(&mut stations, &content.level_doors);
         let mut mobs = Mobs::new(Arc::clone(&combat.spawns), &combat);
         mobs.set_structure_boxes(&content.structure_boxes);
@@ -1936,6 +1946,7 @@ impl SimWorld {
             stations,
             trade_runs: trade_plan::TradeRuns::default(),
             claim_entities,
+            live_vendors: Vec::new(),
             town_stations: town_stations::TownStationsShown::default(),
             bags: loot_bag::LootBags::default(),
             performances: music::Performances::default(),
@@ -6292,6 +6303,7 @@ impl SimWorld {
             entitlement_indexes: &content.entitlement_indexes,
             reset_clock: content.loot_limits.as_ref().map(|rules| rules.clock),
             shops: &content.shops,
+            daily_shop: &content.shop.daily,
             equip_loads: &content.equip_loads,
             mutations: &content.mutations,
             mutation_unix_s: self.unix_s(),
@@ -7030,6 +7042,8 @@ struct Neighbourhood<'a> {
     /// resets and the shop purchase cooldowns of the cooldowns state.
     reset_clock: Option<ResetClock>,
     shops: &'a ShopCatalog,
+    /// The shops' daily rotation, whose offers out of rotation go in `gencds`.
+    daily_shop: &'a nw_login::config::DailyShopConfig,
     /// The item weights, for the storages' weights of the global storage state.
     equip_loads: &'a EquipLoads,
     /// The week's mutated expeditions.
@@ -7454,13 +7468,24 @@ impl Neighbourhood<'_> {
                 // when it has an entry; the next resets again alone once the daily reset passed;
                 // `gencds` whole again after a purchase with a cooldown
                 // ([`economy::general_cooldowns`]).
+                // With the shops' daily rotation on, `gencds` also holds the offers out of today's
+                // rotation ([`daily_shop`]), and goes whole again once the daily reset passed.
                 let now_ns = gear::unix_ns(self.server_time);
                 let purchased = std::mem::take(&mut player.shop_purchases_changed);
+                let reset_passed = player
+                    .next_daily_sent_ns
+                    .is_some_and(|sent_ns| now_ns >= sent_ns);
+                let rotated = reset_passed && self.daily_shop.enabled;
                 let general = self
                     .reset_clock
-                    .filter(|_| first || purchased)
+                    .filter(|_| first || purchased || rotated)
                     .map(|clock| {
-                        economy::general_cooldowns(self.shops, clock, &player.shop_purchases)
+                        daily_shop::with_off_sale(
+                            economy::general_cooldowns(self.shops, clock, &player.shop_purchases),
+                            &daily_shop::off_sale(self.shops, self.daily_shop, clock, now_ns),
+                            clock,
+                            now_ns,
+                        )
                     })
                     .filter(|elements| !elements.is_empty())
                     .map(|elements| {
@@ -7470,9 +7495,6 @@ impl Neighbourhood<'_> {
                             elements,
                         }
                     });
-                let reset_passed = player
-                    .next_daily_sent_ns
-                    .is_some_and(|sent_ns| now_ns >= sent_ns);
                 let (next_daily_ns, next_weekly_ns) = self
                     .reset_clock
                     .filter(|_| first || reset_passed)

@@ -1205,6 +1205,11 @@ pub struct PlayerContent {
     pub store: StoreTable,
     /// Whether the store sells, and its prices (`[shop]` of the edge config).
     pub shop: ShopConfig,
+    /// The stocks of the live shop: the design files' shops and `[shop.live]`
+    /// ([`crate::world::live_shop::live_stocks`]); empty until the sim reads them.
+    pub live_stocks: Vec<crate::world::live_shop::LiveStock>,
+    /// The NPCs the design files place on this level (`npc_spawn`), in id order.
+    pub npc_spawns: Vec<(String, nw_world::own_content::NpcSpawn)>,
     /// The status effect each status effect token starts when spent (5818).
     pub effect_tokens: EffectTokens,
     /// The bit of each entitlement in the client's entitlement state.
@@ -2140,6 +2145,8 @@ impl PlayerContent {
             quick_courses: QuickCourseRules::from_tables(tables),
             store: StoreTable::default(),
             shop: ShopConfig::default(),
+            live_stocks: Vec::new(),
+            npc_spawns: Vec::new(),
             effect_tokens: EffectTokens::from_tables(tables),
             entitlement_indexes: EntitlementIndexes::from_tables(tables),
             emotes: EmoteTable::from_tables(tables),

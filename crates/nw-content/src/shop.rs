@@ -54,6 +54,9 @@ pub struct ShopOffer {
     pub achievement: Option<String>,
     /// Whether it needs a paid entitlement.
     pub needs_entitlement: bool,
+    /// `CategoricalProgressionId`: the shop that lists it (its `ShopData` `ProgressionId` or that
+    /// progression's currency, `lyshineui/shop/shopcommon.luac` `GetShopItemConversions`).
+    pub progression: Option<String>,
 }
 
 impl ShopOffer {
@@ -115,6 +118,10 @@ impl ShopOffer {
             item,
             achievement: row.achievement_id.clone().filter(|id| !id.is_empty()),
             needs_entitlement: row.entitlement_id.as_ref().is_some_and(|id| !id.is_empty()),
+            progression: row
+                .categorical_progression_id
+                .clone()
+                .filter(|id| !id.is_empty()),
         })
     }
 }

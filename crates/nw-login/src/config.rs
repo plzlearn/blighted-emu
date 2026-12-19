@@ -282,7 +282,7 @@ pub struct RemoteConfigConfig {
 /// `[shop]`: the in-game store: its mounts (the store table of `content-tool store`,
 /// [`nw_protocol::store_api`]), whether it sells, and whether its mounts are free or cost Marks of
 /// Fortune from the account's wallet.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShopConfig {
     /// The file with the pinned client build, which names the build folder of the store table
@@ -307,6 +307,162 @@ pub struct ShopConfig {
     /// (`Ent_Mount_MTX_1_wolf`); the others cost [`ShopConfig::mount_price`].
     #[serde(default)]
     pub mount_prices: BTreeMap<String, u32>,
+    /// `[shop.daily]`: the NPC shops' daily rotation (off by default).
+    #[serde(default)]
+    pub daily: DailyShopConfig,
+    /// `[shop.live]`: the live shop of the live shop client mod (off by default).
+    #[serde(default)]
+    pub live: LiveShopConfig,
+}
+
+/// `[shop.live]`: a shop whose stock the sims choose and change at each weekly reset, shown by
+/// the live shop client mod (`client-patches/live-shop`) in place of one shop's own list, and
+/// bought through hidden chat lines (`!liveshop`). Each week `count` items of `items` are on
+/// sale. `vendors` are NPCs the sims show at places of their own.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiveShopConfig {
+    /// Whether the live shop runs. Off, the mod shows every shop's own list.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The shops whose screens show the live stock, as the client mod names them: the faction
+    /// shop by its faction's progression id (`Covenant`, `Marauder`, `Syndicate`), which the mod
+    /// sends as its CRC-32.
+    #[serde(default)]
+    pub shops: Vec<String>,
+    /// Whether only game masters see and buy the live stock (for tests); the others see the
+    /// shop's own list.
+    #[serde(default = "switched_on")]
+    pub game_masters_only: bool,
+    /// The items on sale each week.
+    #[serde(default = "default_live_count")]
+    pub count: usize,
+    /// Mixed into each week's pick: another seed gives other weeks.
+    #[serde(default)]
+    pub seed: u32,
+    /// The pool the week's stock comes from.
+    #[serde(default)]
+    pub items: Vec<LiveShopItem>,
+    /// NPCs the sims spawn for the live shop, each a variant of the game's generic NPC slice at a
+    /// place of its own.
+    #[serde(default)]
+    pub vendors: Vec<LiveShopVendor>,
+}
+
+/// An NPC the sims spawn for the live shop (`[[shop.live.vendors]]`): the client shows the
+/// generic NPC slice (`npc_variantmaster`) as the NPC variation `variant` at `position`, turned
+/// by `yaw`: that variant's model, name and conversation, and the shop the conversation opens.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiveShopVendor {
+    /// The `VariantID` of a row of the NPC variation table (`javelindata_variations_npcs`), for
+    /// example `28010_CatacombStore` (the Catacombs vendor, whose talk opens only its shop).
+    pub variant: String,
+    /// Where it stands, world meters (x, y, z).
+    pub position: [f32; 3],
+    /// Its turn about the vertical axis, degrees, as `!liveshop vendor here` prints it.
+    #[serde(default)]
+    pub yaw: f32,
+}
+
+/// One item the live shop may sell.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiveShopItem {
+    /// The item's id (`ItemID`).
+    pub item: String,
+    /// Items per purchase.
+    #[serde(default = "default_live_quantity")]
+    pub quantity: u32,
+    /// Coins per purchase, in whole coins.
+    pub price: u64,
+    /// How often one player may buy it.
+    #[serde(default)]
+    pub limit: LiveShopLimit,
+    /// With `limit = "timed"`: minutes from a player's purchase until that player may buy it
+    /// again (1440 for a day).
+    #[serde(default)]
+    pub cooldown_minutes: u32,
+}
+
+/// How often one player may buy a live shop item. Each player's purchases count on their own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveShopLimit {
+    /// As often as the player likes.
+    #[default]
+    Repeatable,
+    /// Once per `cooldown_minutes`.
+    Timed,
+    /// Once, ever: a player who bought it sees it as bought in every later week too.
+    Once,
+}
+
+/// The live shop's items each week when `[shop.live] count` is not given.
+pub const DEFAULT_LIVE_COUNT: usize = 6;
+
+const fn default_live_count() -> usize {
+    DEFAULT_LIVE_COUNT
+}
+
+const fn default_live_quantity() -> u32 {
+    1
+}
+
+impl Default for LiveShopConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            shops: Vec::new(),
+            game_masters_only: true,
+            count: DEFAULT_LIVE_COUNT,
+            seed: 0,
+            items: Vec::new(),
+            vendors: Vec::new(),
+        }
+    }
+}
+
+/// `[shop.daily]`: a daily rotation of the NPC shops' offers (the sims). Of each pool (the offers
+/// of one `CategoricalProgressionId` that have a cooldown of their own), only `count` are on sale
+/// from one daily reset to the next; the others show as on cooldown until the next reset and are
+/// refused. Only offers with a cooldown of their own take part: the client shows a server
+/// cooldown only for those (`lyshineui/shop/shopcommon.luac`, `GetCooldownInfoOfItemConversion`
+/// returns none while the row's `storeCooldownDuration` is 0).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DailyShopConfig {
+    /// Whether the rotation runs. Off, every offer is on sale.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The pools, by `CategoricalProgressionId` (`CovenantTokens`, `MarauderTokens`,
+    /// `SyndicateTokens`).
+    #[serde(default)]
+    pub progressions: Vec<String>,
+    /// The offers of each pool on sale each day.
+    #[serde(default = "default_daily_count")]
+    pub count: usize,
+    /// Mixed into each day's pick: another seed gives other days.
+    #[serde(default)]
+    pub seed: u32,
+}
+
+/// The offers of a pool on sale each day when `[shop.daily] count` is not given.
+pub const DEFAULT_DAILY_COUNT: usize = 8;
+
+const fn default_daily_count() -> usize {
+    DEFAULT_DAILY_COUNT
+}
+
+impl Default for DailyShopConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            progressions: Vec::new(),
+            count: DEFAULT_DAILY_COUNT,
+            seed: 0,
+        }
+    }
 }
 
 /// The retail price of most store mounts, in Marks of Fortune.
@@ -334,6 +490,8 @@ impl Default for ShopConfig {
             free: false,
             mount_price: DEFAULT_MOUNT_PRICE,
             mount_prices: BTreeMap::new(),
+            daily: DailyShopConfig::default(),
+            live: LiveShopConfig::default(),
         }
     }
 }
@@ -738,6 +896,38 @@ impl EdgeConfig {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn live_shop_items_read_their_limits() {
+        let with_items = |items: &str| {
+            load(&VALID.replace("[cms]", &format!("[shop.live]\nitems = [{items}]\n\n[cms]")))
+        };
+        let config = with_items(
+            r#"{ item = "A", price = 1 },
+               { item = "B", price = 1, limit = "timed", cooldown_minutes = 1440 },
+               { item = "C", price = 1, limit = "once" }"#,
+        )
+        .expect("items read");
+        let limits: Vec<_> = config
+            .shop
+            .live
+            .items
+            .iter()
+            .map(|item| (item.limit, item.cooldown_minutes))
+            .collect();
+        assert_eq!(
+            limits,
+            [
+                (LiveShopLimit::Repeatable, 0),
+                (LiveShopLimit::Timed, 1440),
+                (LiveShopLimit::Once, 0)
+            ]
+        );
+        assert!(
+            with_items(r#"{ item = "D", price = 1, limit = "daily" }"#).is_err(),
+            "an unknown limit is refused"
+        );
+    }
 
     /// A Discord server id and two role ids in it (made-up snowflakes).
     const GUILD: &str = "1234567890123456789";

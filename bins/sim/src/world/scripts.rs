@@ -1016,6 +1016,7 @@ mod tests {
                     end_when_cleared: false,
                 },
             )]),
+            ..LevelDesign::default()
         });
         let fire = NOW + TIMER_MS as u64;
         world.tick_scripts(NOW);

@@ -26,6 +26,8 @@ use crate::builder::{
 use crate::bundle::{Edit, Manifest};
 use crate::lua;
 
+/// Why a mod with no part, or more than one, is refused.
+const ONE_SOURCE: &str = "give exactly one of `patch`, `[generator]` and `[design]`";
 /// The file that makes a folder a mod.
 pub const MOD_FILE: &str = "mod.toml";
 /// The interpreter a generator runs with: this variable, else `python3`.
@@ -62,6 +64,10 @@ pub struct ModInfo {
     /// A script that writes the part from the player's own client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<Generator>,
+    /// Design files whose rows the client needs too (NPC looks, NPC rows, talk, shops): the
+    /// part is made from them ([`crate::design_part`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<DesignSource>,
     /// The shared Lua files it uses: names of `<mods folder>/`[`SHARED_DIR`]`/<name>.lua`
     /// (lower-case letters, digits and `-`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -71,6 +77,22 @@ pub struct ModInfo {
 /// Where shared file `name` goes in the bundle.
 pub fn shared_path(name: &str) -> String {
     format!("{SHARED_PREFIX}{}.luac", name.replace('-', ""))
+}
+
+/// The design files a mod's part is made from (`[design]`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignSource {
+    /// The design folder, relative to the mod folder (`../../content`).
+    pub dir: String,
+    /// The file with the pinned client build, from the folder the tool runs in: that build's
+    /// retail content (in the content folder, `NW_CONTENT_DIR`) says which sheet a row joins.
+    #[serde(default = "default_client_build_config")]
+    pub client_build_config: String,
+}
+
+fn default_client_build_config() -> String {
+    "config/client-build.toml".to_owned()
 }
 
 /// How a mod's part is written from the player's own client.
@@ -160,11 +182,13 @@ pub fn read_mod(dir: &Path) -> Result<Mod, String> {
             info.id
         ));
     }
-    if info.patch.is_some() == info.generator.is_some() {
-        return Err(format!(
-            "{}: give exactly one of `patch` and `[generator]`",
-            path.display()
-        ));
+    let sources = [
+        info.patch.is_some(),
+        info.generator.is_some(),
+        info.design.is_some(),
+    ];
+    if sources.into_iter().filter(|given| *given).count() != 1 {
+        return Err(format!("{}: {ONE_SOURCE}", path.display()));
     }
     if let Some(name) = info.shared.iter().find(|name| !valid_id(name)) {
         return Err(format!(
@@ -249,6 +273,24 @@ pub fn listing(script: &lua::Script) -> String {
 pub fn prepare(module: &Mod, assets_dir: &Path, work_dir: &Path) -> Result<ModPart, String> {
     let id = &module.info.id;
     let fail = |reason: String| format!("mod {id}: {reason}");
+    if let Some(design) = &module.info.design {
+        if module.info.patch.is_some() || module.info.generator.is_some() {
+            return Err(fail(ONE_SOURCE.into()));
+        }
+        let config = Path::new(&design.client_build_config);
+        let build = nw_content::client_build::load_client_build(config)
+            .map_err(|e| fail(format!("{}: {e}", config.display())))?;
+        let layout =
+            nw_content::layout::ContentLayout::new(nw_content::layout::content_dir(), &build);
+        let fragment =
+            crate::design_part::design_fragment(&module.dir.join(&design.dir), &layout, assets_dir)
+                .map_err(fail)?;
+        return Ok(ModPart {
+            id: id.clone(),
+            fragment,
+            base_dir: module.dir.clone(),
+        });
+    }
     let (path, base_dir) = match (&module.info.patch, &module.info.generator) {
         (Some(patch), None) => (module.dir.join(patch), module.dir.clone()),
         (None, Some(generator)) => {
@@ -288,7 +330,7 @@ pub fn prepare(module: &Mod, assets_dir: &Path, work_dir: &Path) -> Result<ModPa
             }
             (out, out_dir)
         }
-        _ => return Err(fail("give exactly one of `patch` and `[generator]`".into())),
+        _ => return Err(fail(ONE_SOURCE.into())),
     };
     let text =
         std::fs::read_to_string(&path).map_err(|e| fail(format!("{}: {e}", path.display())))?;
@@ -331,6 +373,9 @@ enum Target {
     Loc(String),
     Element(String),
     Function(String),
+    /// A datasheet row of ours, by key (any case): two mods adding the same row. Different
+    /// rows of one sheet are appended in config order.
+    Row(String),
 }
 
 impl Target {
@@ -341,6 +386,7 @@ impl Target {
             | Edit::CanvasOffsets { element, .. }
             | Edit::CanvasReparent { element, .. } => Self::Element(element.id.clone()),
             Edit::LuaFunction { function, .. } => Self::Function(function.clone()),
+            Edit::DatasheetRow { key, .. } => Self::Row(key.to_ascii_lowercase()),
         }
     }
 
@@ -359,6 +405,7 @@ impl Target {
             Self::Loc(key) => format!("localization key {key}"),
             Self::Element(id) => format!("canvas element {id}"),
             Self::Function(path) => format!("function {path}"),
+            Self::Row(key) => format!("datasheet row {key}"),
         }
     }
 }
@@ -855,6 +902,7 @@ file = "extra.loc.xml"
                 server_feature: None,
                 patch: Some("p.toml".into()),
                 generator: None,
+                design: None,
                 shared: Vec::new(),
             },
             dir: PathBuf::new(),

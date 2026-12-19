@@ -3,10 +3,12 @@
 //! add or disable client records. This crate loads them, checks them, and merges them over the
 //! retail content bundle and world files.
 
+pub mod client_rows;
 pub mod edit;
 pub mod error;
 pub mod file;
 pub mod load;
+pub mod own;
 pub mod points;
 pub mod records;
 pub mod rows;
@@ -14,6 +16,7 @@ pub mod run;
 pub mod schema;
 pub mod scripts;
 
+pub use client_rows::{CLIENT_KINDS, ClientRow, client_rows};
 pub use edit::{
     Expected, LINK_REFUSED, check_delete, check_put, delete_file, design_path, is_expected,
     read_file, write_file,

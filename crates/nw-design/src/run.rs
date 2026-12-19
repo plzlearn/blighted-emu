@@ -20,6 +20,7 @@ use serde::Serialize;
 use crate::error::{DesignError, Problem};
 use crate::file::{DesignSet, Kind};
 use crate::load::{design_files, load_dir};
+use crate::own::check_content;
 use crate::points::apply_world;
 use crate::rows::apply_tables;
 use crate::schema::check_schema;
@@ -102,6 +103,7 @@ pub fn merged_bundle(paths: &DesignPaths) -> Result<MergedBundle, DesignRunError
     errors.extend(schema_errors);
     let mut bundle = ContentBundle::load_retail(&paths.layout)?;
     errors.extend(apply_tables(&set, &mut bundle.tables));
+    errors.extend(check_content(&set, &bundle.tables));
     Ok(MergedBundle {
         bundle,
         set,
@@ -136,7 +138,9 @@ pub fn run_design(
     for file in set.files.iter().filter(|file| file.kind.needs_map()) {
         match file.map.as_deref() {
             Some(map) if maps.contains(map) => {
-                changed_maps.insert(map);
+                if file.kind.merges_world() {
+                    changed_maps.insert(map);
+                }
             }
             Some(_) => errors.push(DesignError::file(&file.path, Problem::UnknownMap)),
             None => {}

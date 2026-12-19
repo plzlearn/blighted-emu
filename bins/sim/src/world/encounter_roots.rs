@@ -580,7 +580,7 @@ fn row_members(members: &[Vec<u8>]) -> Option<Vec<BundleMember>> {
 }
 
 /// The class of `MB::VariationComponentReplicatedState`: the variant row a slice shows.
-const VARIATION_CLASS: u64 = 14;
+pub(super) const VARIATION_CLASS: u64 = 14;
 /// The first byte of a variation state body.
 const VARIATION_HEAD: u8 = 0x01;
 /// The field mask of a variation row of one byte (`Variation Index`).
@@ -591,7 +591,7 @@ const VARIATION_INDEX_16_BIT: u8 = 0x02;
 /// The variation state body of row `row`: one byte for a row below 256, else two. Observed:
 /// all 46 retail start object cards of a row below 256 send `01 01 row`, all 28 of a higher
 /// row `01 02 row:u16` (the open world encounter objects table).
-fn variation_body(row: u16) -> Vec<u8> {
+pub(super) fn variation_body(row: u16) -> Vec<u8> {
     match u8::try_from(row) {
         Ok(small) => vec![VARIATION_HEAD, VARIATION_INDEX_8_BIT, small],
         Err(_) => {

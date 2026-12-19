@@ -40,6 +40,9 @@ const MAX_ID_HEX: usize = 16;
 const LOC_ENDINGS: [&str; 1] = [".loc.xml"];
 const CANVAS_ENDINGS: [&str; 2] = [".dynamicuicanvas", ".uicanvas"];
 const LUA_ENDINGS: [&str; 1] = [".luac"];
+const DATASHEET_ENDINGS: [&str; 1] = [nw_formats::datasheet::DATASHEET_EXTENSION];
+/// Most cells one datasheet row edit sets (the widest retail sheets have a few hundred columns).
+const MAX_ROW_CELLS: usize = 512;
 
 /// What the server serves and the launcher reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +288,21 @@ pub enum Edit {
         /// Our code, one instruction per line ([`crate::lua::assemble`]).
         code: Vec<String>,
     },
+    /// Appends one row to a `.datasheet` ([`crate::datasheet_rows`]). Rows of one file are
+    /// appended in edit order, so a row's number (which an NPC variant's state carries) is the
+    /// same wherever the same edits are applied.
+    DatasheetRow {
+        /// The column that names rows (`VariantID`, `NPCId`, `ShopId`).
+        key_column: String,
+        /// The new row's name in that column; no row of the sheet may have it yet.
+        key: String,
+        /// The row whose cells the new row starts from (by its name in `key_column`); none
+        /// starts from empty cells.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        /// Cells set on the new row, by column name.
+        cells: std::collections::BTreeMap<String, String>,
+    },
 }
 
 impl Edit {
@@ -295,6 +313,7 @@ impl Edit {
             | Edit::CanvasOffsets { .. }
             | Edit::CanvasReparent { .. } => &CANVAS_ENDINGS,
             Edit::LuaFunction { .. } => &LUA_ENDINGS,
+            Edit::DatasheetRow { .. } => &DATASHEET_ENDINGS,
         }
     }
 }
@@ -541,6 +560,33 @@ fn validate_edit(edit: &Edit) -> Result<(), String> {
                     .any(|line| !plain_text(line, MAX_CODE_LINE_CHARS, false))
             {
                 return Err("code is empty, too long or has control characters".into());
+            }
+        }
+        Edit::DatasheetRow {
+            key_column,
+            key,
+            base,
+            cells,
+        } => {
+            let name_ok = |name: &str| !name.is_empty() && plain_text(name, MAX_NAME_CHARS, false);
+            if !name_ok(key_column)
+                || !name_ok(key)
+                || base.as_deref().is_some_and(|base| !name_ok(base))
+            {
+                return Err("datasheet row: key column, key or base is not allowed".into());
+            }
+            if cells.len() > MAX_ROW_CELLS {
+                return Err(format!(
+                    "datasheet row `{key}`: more than {MAX_ROW_CELLS} cells"
+                ));
+            }
+            if cells
+                .iter()
+                .any(|(column, text)| !name_ok(column) || !plain_text(text, MAX_TEXT_CHARS, false))
+            {
+                return Err(format!(
+                    "datasheet row `{key}`: a cell's column or text is not allowed"
+                ));
             }
         }
     }
@@ -808,6 +854,44 @@ pub(crate) mod tests {
         twice.files.push(twice.files[0].clone());
         assert!(twice.validate().is_err());
         assert!(loc_manifest(0).validate().is_err(), "serial 0");
+    }
+
+    #[test]
+    fn datasheet_rows_fit_datasheets_only_and_keep_plain_names() {
+        let row = |key: &str, cells: &[(&str, &str)]| Edit::DatasheetRow {
+            key_column: "ShopId".into(),
+            key: key.into(),
+            base: Some("CatacombsShop".into()),
+            cells: cells
+                .iter()
+                .map(|(column, text)| ((*column).to_owned(), (*text).to_owned()))
+                .collect(),
+        };
+        let with = |entry: &str, edit: Edit| {
+            let mut manifest = loc_manifest(1);
+            manifest.files[0].entry = entry.into();
+            manifest.files[0].edits = vec![edit];
+            manifest.validate()
+        };
+        let sheet = "sharedassets/springboardentitites/datatables/javelindata_shopdata.datasheet";
+        assert!(
+            with(
+                sheet,
+                row("ProjectNP_Curios", &[("ShopName", "Curiosities")])
+            )
+            .is_ok()
+        );
+        assert!(
+            with("lyshineui/shop/shop.luac", row("A", &[])).is_err(),
+            "a script"
+        );
+        assert!(with(sheet, row("", &[])).is_err(), "an empty key");
+        assert!(with(sheet, row("A", &[("ShopName", "two\nlines")])).is_err());
+        let wide: Vec<(String, String)> = (0..=MAX_ROW_CELLS)
+            .map(|n| (format!("C{n}"), String::new()))
+            .collect();
+        let wide: Vec<(&str, &str)> = wide.iter().map(|(c, t)| (c.as_str(), t.as_str())).collect();
+        assert!(with(sheet, row("A", &wide)).is_err(), "too many cells");
     }
 
     #[test]

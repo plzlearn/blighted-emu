@@ -114,6 +114,19 @@ pub enum EditDescription {
         /// The code, one instruction per line.
         code: String,
     },
+    /// Appends one row to a game data table (`.datasheet`).
+    DatasheetRow {
+        /// The column that names rows (`VariantID`, `NPCId`, `ShopId`).
+        key_column: String,
+        /// The new row's name; no row may have it yet.
+        key: String,
+        /// The row to start from, by name; none starts from empty cells.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        /// Cells to set, by column name.
+        #[serde(default)]
+        cells: std::collections::BTreeMap<String, String>,
+    },
 }
 
 /// Why a description cannot be built.
@@ -355,6 +368,18 @@ fn resolve(edit: &EditDescription, bytes: &[u8]) -> Result<Edit, String> {
                     .collect(),
             }
         }
+        // Checked against the real file when the edits are applied to it.
+        EditDescription::DatasheetRow {
+            key_column,
+            key,
+            base,
+            cells,
+        } => Edit::DatasheetRow {
+            key_column: key_column.clone(),
+            key: key.clone(),
+            base: base.clone(),
+            cells: cells.clone(),
+        },
     })
 }
 
@@ -432,6 +457,19 @@ fn describe(edit: &Edit) -> String {
                 code.len()
             )
         }
+        Edit::DatasheetRow {
+            key_column,
+            key,
+            base,
+            cells,
+        } => format!(
+            "row {key_column} = {key}: {} cell(s) set, {}",
+            cells.len(),
+            base.as_ref()
+                .map_or("from empty cells".to_owned(), |base| format!(
+                    "copied from {base}"
+                ))
+        ),
     }
 }
 

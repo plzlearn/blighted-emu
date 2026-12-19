@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 use nw_content::Tables;
 use nw_content::generated::{
-    ArmorItemDefinitions, ConsumableItemDefinitions, LootTablesData, MasterItemDefinitions,
-    NPCData, ObjectiveTasks, Objectives, PerkData, VitalsBaseData, WeaponItemDefinitions,
+    ArmorItemDefinitions, ConsumableItemDefinitions, ConversationStateData, LootTablesData,
+    MasterItemDefinitions, NPCData, ObjectiveTasks, Objectives, PerkData, ShopData, VariationData,
+    VitalsBaseData, WeaponItemDefinitions,
 };
 use nw_content::table::{FromDatasheet, Table};
 use serde::de::{self, DeserializeOwned, Visitor};
@@ -51,11 +52,22 @@ pub enum Kind {
     Script,
     /// An event of one level: waves of mobs a GM starts (spec section 8.3).
     Event,
+    /// A row of the NPC variation table (`VariationData`, table `NPC`): an NPC's model, name and
+    /// NPC row. Added looks go at the end of that table, as the client's own copy gets them.
+    NpcLook,
+    /// A `ShopData` row.
+    Shop,
+    /// A `ConversationStateData` row: what talking to an NPC offers (`Open_Shop`).
+    ConversationState,
+    /// The stock of one shop: its items, prices, purchase limits and rotation.
+    ShopStock,
+    /// An NPC look the sims place on one level.
+    NpcSpawn,
 }
 
 /// Every kind with its name in files and its folder under the design folder. Point kinds add
 /// `/<map>` to the folder.
-const KINDS: [(Kind, &str, &str); 17] = [
+const KINDS: [(Kind, &str, &str); 22] = [
     (Kind::Item, "item", "items"),
     (Kind::Weapon, "weapon", "items/weapons"),
     (Kind::Armor, "armor", "items/armor"),
@@ -73,6 +85,15 @@ const KINDS: [(Kind, &str, &str); 17] = [
     (Kind::SpawnGroup, "spawn_group", "spawns"),
     (Kind::Script, "script", "scripts"),
     (Kind::Event, "event", "events"),
+    (Kind::NpcLook, "npc_look", "npcs/looks"),
+    (Kind::Shop, "shop", "shops"),
+    (
+        Kind::ConversationState,
+        "conversation_state",
+        "npcs/conversations",
+    ),
+    (Kind::ShopStock, "shop_stock", "shops/stock"),
+    (Kind::NpcSpawn, "npc_spawn", "npcs/spawns"),
 ];
 
 impl Kind {
@@ -122,7 +143,13 @@ impl Kind {
     pub fn is_own(self) -> bool {
         matches!(
             self,
-            Self::AiProfile | Self::Path | Self::SpawnGroup | Self::Script | Self::Event
+            Self::AiProfile
+                | Self::Path
+                | Self::SpawnGroup
+                | Self::Script
+                | Self::Event
+                | Self::ShopStock
+                | Self::NpcSpawn
         )
     }
 
@@ -132,8 +159,14 @@ impl Kind {
         self.is_point()
             || matches!(
                 self,
-                Self::Path | Self::SpawnGroup | Self::Script | Self::Event
+                Self::Path | Self::SpawnGroup | Self::Script | Self::Event | Self::NpcSpawn
             )
+    }
+
+    /// True for the kinds of one level whose files make the design step write a merged world
+    /// file of their level; NPC spawns go only into the design data.
+    pub fn merges_world(self) -> bool {
+        self.needs_map() && self != Self::NpcSpawn
     }
 
     /// True when files of this kind may use `action`. Retail points can only be changed or
@@ -166,13 +199,18 @@ impl Kind {
             Self::Npc => visitor.visit::<NPCData>(),
             Self::Objective => visitor.visit::<Objectives>(),
             Self::ObjectiveTask => visitor.visit::<ObjectiveTasks>(),
+            Self::NpcLook => visitor.visit::<VariationData>(),
+            Self::Shop => visitor.visit::<ShopData>(),
+            Self::ConversationState => visitor.visit::<ConversationStateData>(),
             Self::SpawnPoint
             | Self::NpcPoint
             | Self::AiProfile
             | Self::Path
             | Self::SpawnGroup
             | Self::Script
-            | Self::Event => {
+            | Self::Event
+            | Self::ShopStock
+            | Self::NpcSpawn => {
                 return None;
             }
         })
@@ -242,6 +280,10 @@ pub struct DesignSet {
 pub(crate) trait Row: FromDatasheet + Serialize + DeserializeOwned + Clone {
     /// The serde name of the id field.
     const KEY_FIELD: &'static str;
+    /// The `unique_id` of the one table of this type that files change, when the type serves
+    /// several kinds of tables (the variation tables): rows of the others are not records of
+    /// the kind, and an `add` goes at the end of that table instead of the design table.
+    const OWN_TABLE: Option<&'static str> = None;
     /// The id of the row.
     fn key(&self) -> &str;
     /// Sets the id of the row.
@@ -286,6 +328,51 @@ row!(VitalsBaseData, vitals_id, vitals_base_data);
 row!(NPCData, npc_id, npc_data);
 row!(Objectives, objective_id, objectives);
 row!(ObjectiveTasks, task_id, objective_tasks);
+row!(ShopData, shop_id, shop_data);
+
+/// A row type whose id column is optional: a row without an id has the id "" (no file can name
+/// it, as a file's id is never empty).
+macro_rules! optional_key_row {
+    ($ty:ty, $key:ident, $list:ident, $own_table:expr) => {
+        impl Row for $ty {
+            const KEY_FIELD: &'static str = stringify!($key);
+            const OWN_TABLE: Option<&'static str> = $own_table;
+            fn key(&self) -> &str {
+                self.$key.as_deref().unwrap_or_default()
+            }
+            fn set_key(&mut self, key: String) {
+                self.$key = Some(key);
+            }
+            fn tables_mut(tables: &mut Tables) -> &mut Vec<Table<Self>> {
+                &mut tables.$list
+            }
+            fn tables(tables: &Tables) -> &Vec<Table<Self>> {
+                &tables.$list
+            }
+        }
+    };
+}
+
+/// The `unique_id` of the NPC variation table (`javelindata_variations_npcs`).
+pub const NPC_VARIATION_TABLE: &str = "NPC";
+
+optional_key_row!(
+    VariationData,
+    variant_id,
+    variation_data,
+    Some(NPC_VARIATION_TABLE)
+);
+optional_key_row!(
+    ConversationStateData,
+    conversation_state_id,
+    conversation_state_data,
+    None
+);
+
+/// True when `table` holds records of `T` (every table, or only `T::OWN_TABLE`).
+pub(crate) fn is_record_table<T: Row>(table: &Table<T>) -> bool {
+    T::OWN_TABLE.is_none_or(|own| table.unique_id.eq_ignore_ascii_case(own))
+}
 
 /// Work done with the row type of a kind ([`Kind::visit_row`]).
 pub(crate) trait RowVisitor {

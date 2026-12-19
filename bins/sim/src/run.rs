@@ -491,6 +491,29 @@ pub fn load_level(config: &SimConfig, content_dir: &Path) -> Result<LoadedLevel,
         nw_content::item_finder::ItemFinder::from_tables(&bundle.tables, &bundle.text);
     tracing::info!(items = content.item_finder.len(), "item finder");
     content.shop = load_shop(&config.edge_config)?;
+    // The design data: this level's scripts, events and NPCs, and every shop stock.
+    let (design, design_shops) = match DesignData::load(&layout) {
+        Ok(mut data) => (
+            data.levels.remove(&config.level).unwrap_or_default(),
+            data.shops,
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "no design data: no scripts, events, shops or NPCs");
+            (LevelDesign::default(), std::collections::BTreeMap::new())
+        }
+    };
+    content.live_stocks = crate::world::live_shop::live_stocks(&design_shops, &content.shop.live);
+    content.npc_spawns = design
+        .npc_spawns
+        .iter()
+        .map(|(id, spawn)| (id.clone(), spawn.clone()))
+        .collect();
+    tracing::info!(
+        stocks = content.live_stocks.len(),
+        design_shops = design_shops.len(),
+        npcs = content.npc_spawns.len(),
+        "live shop stocks and design NPCs"
+    );
     for entitlement in content.shop.mount_prices.keys() {
         if content.store.mount_of(entitlement).is_none() {
             tracing::warn!(
@@ -665,20 +688,20 @@ pub fn load_level(config: &SimConfig, content_dir: &Path) -> Result<LoadedLevel,
             nw_content::town_stations::TownStations::default()
         }
     };
-    content.station_buildings =
-        match nw_content::station_buildings::StationBuildings::load(&layout) {
-            Ok(buildings) => {
-                tracing::info!(stations = buildings.len(), "station buildings");
-                buildings
-            }
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    "no station buildings: each station's building stays at its captured tier"
-                );
-                nw_content::station_buildings::StationBuildings::default()
-            }
-        };
+    content.station_buildings = match nw_content::station_buildings::StationBuildings::load(&layout)
+    {
+        Ok(buildings) => {
+            tracing::info!(stations = buildings.len(), "station buildings");
+            buildings
+        }
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "no station buildings: each station's building stays at its captured tier"
+            );
+            nw_content::station_buildings::StationBuildings::default()
+        }
+    };
     content.town_station_buildings = crate::world::town_stations::take_slot_buildings(
         &mut content.town_props,
         &content.town_stations,
@@ -923,13 +946,6 @@ pub fn load_level(config: &SimConfig, content_dir: &Path) -> Result<LoadedLevel,
         None => tracing::warn!("no tutorial quest: the tutorial ends at its exit"),
     }
     log_memory("all content");
-    let design = match DesignData::load(&layout) {
-        Ok(mut data) => data.levels.remove(&config.level).unwrap_or_default(),
-        Err(error) => {
-            tracing::warn!(%error, "no design data: no scripts or events");
-            LevelDesign::default()
-        }
-    };
     tracing::info!(
         scripts = design.scripts.len(),
         events = design.events.len(),

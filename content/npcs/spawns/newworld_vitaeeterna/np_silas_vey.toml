@@ -1,0 +1,8 @@
+schema = 1
+kind = "npc_spawn"
+action = "add"
+id = "np_silas_vey"
+map = "newworld_vitaeeterna"
+look = "NP_SilasVey"
+position = [4862.73, 6833.13, 153.05]
+yaw = 42.27

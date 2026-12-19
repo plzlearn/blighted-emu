@@ -136,6 +136,12 @@ pub enum Problem {
     /// There is no retail world file for the map.
     #[error("no retail world file for this map")]
     UnknownMap,
+    /// The client data has no table for this kind's added rows.
+    #[error("the client data has no table for this kind")]
+    NoTable,
+    /// A shop stock or NPC spawn problem.
+    #[error("{0}")]
+    Content(String),
     /// A script graph problem.
     #[error("script: {0}")]
     Script(String),

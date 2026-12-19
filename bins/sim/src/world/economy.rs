@@ -331,6 +331,9 @@ pub struct ShopClaim {
     pub now_ms: u64,
     /// The offer's cooldown.
     pub cooldown_ms: u64,
+    /// For a live shop purchase ([`super::live_shop`]), its stock index, period and slot; `None` for a shop
+    /// offer of the content.
+    pub live: Option<(usize, i64, usize)>,
 }
 
 /// What the client's completion call asks, checked against the order it names.
@@ -537,7 +540,7 @@ pub async fn run_job(world: &PgPool, job: EconomyJob) -> Option<EconomyResult> {
 
 /// Why a shop purchase is refused; nothing changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ShopRefusal {
+pub(super) enum ShopRefusal {
     /// No offer has the id.
     UnknownOffer,
     /// A count of 0, or totals out of range.
@@ -562,11 +565,13 @@ enum ShopRefusal {
     CooldownRunning,
     /// The buyer is gone, or has no bag yet.
     NoPlayer,
+    /// The offer is out of today's rotation ([`super::daily_shop`]).
+    NotOnSaleToday,
 }
 
 /// A shop purchase checked against its buyer: what the buyer has after it.
 #[derive(Debug)]
-struct PricedPurchase {
+pub(super) struct PricedPurchase {
     /// The coins after it.
     coins: u64,
     /// The bag after it; `None` when the offer neither costs nor gives items.
@@ -617,7 +622,7 @@ pub(super) struct Economy {
     /// When each player's last answered search came, Unix ms, by player number.
     searched_ms: HashMap<u64, u64>,
     /// Work for the loop.
-    jobs: Vec<EconomyJob>,
+    pub(super) jobs: Vec<EconomyJob>,
     /// The characters whose deliveries a take is running for.
     taking: HashSet<Uuid>,
     /// The running trades, by the number of one of their players.
@@ -1690,6 +1695,20 @@ impl SimWorld {
             .by_crc(call.conversion)
             .ok_or(ShopRefusal::UnknownOffer)
             .and_then(|offer| {
+                let clock = content.loot_limits.as_ref().map(|rules| rules.clock);
+                if super::daily_shop::on_sale(
+                    &content.shops,
+                    &content.shop.daily,
+                    clock,
+                    call.conversion,
+                    now_ms.saturating_mul(NS_PER_MS),
+                ) {
+                    Ok(offer)
+                } else {
+                    Err(ShopRefusal::NotOnSaleToday)
+                }
+            })
+            .and_then(|offer| {
                 self.price_purchase(entity, offer, call.count)
                     .map(|priced| (offer, priced))
             });
@@ -1713,6 +1732,7 @@ impl SimWorld {
             count: call.count,
             now_ms,
             cooldown_ms,
+            live: None,
         };
         self.economy.jobs.push(EconomyJob::ClaimShop { claim });
     }
@@ -1720,6 +1740,9 @@ impl SimWorld {
     /// The answer of a shop claim: the purchase goes through when the claim was stored and the
     /// buyer still can pay; a stored claim whose purchase fails is given back.
     fn shop_claimed(&mut self, claim: ShopClaim, claimed: Result<Option<Option<u64>>, DbError>) {
+        if let Some(live) = claim.live {
+            return self.live_shop_claimed(claim, live, claimed);
+        }
         let previous_ms = match claimed {
             Ok(Some(previous_ms)) => previous_ms,
             Ok(None) => {
@@ -1774,11 +1797,23 @@ impl SimWorld {
 
     /// Checks `count` purchases of `offer` by player `entity`: what it has after them, or why
     /// it cannot buy them.
-    fn price_purchase(
+    pub(super) fn price_purchase(
         &self,
         entity: Entity,
         offer: &ShopOffer,
         count: u32,
+    ) -> Result<PricedPurchase, ShopRefusal> {
+        self.price_valued_purchase(entity, offer, count, None)
+    }
+
+    /// [`SimWorld::price_purchase`] of an offer whose item has values of its own (`values`, a
+    /// live shop's rolled item): each purchase gives a stack of its own with them.
+    pub(super) fn price_valued_purchase(
+        &self,
+        entity: Entity,
+        offer: &ShopOffer,
+        count: u32,
+        values: Option<&ItemState>,
     ) -> Result<PricedPurchase, ShopRefusal> {
         if offer.needs_entitlement {
             return Err(ShopRefusal::NeedsEntitlement);
@@ -1849,7 +1884,19 @@ impl SimWorld {
                 let total = quantity
                     .checked_mul(count)
                     .ok_or(ShopRefusal::InvalidCount)?;
-                if !gear.add(kit, total, ItemReason::Shop) {
+                let added = match values {
+                    None => gear.add(kit, total, ItemReason::Shop),
+                    Some(values) => (0..count).all(|_| {
+                        gear.add_with_values(
+                            &self.content.kits,
+                            kit,
+                            *quantity,
+                            values,
+                            (SYNC_MOVED, ItemReason::Shop),
+                        )
+                    }),
+                };
+                if !added {
                     return Err(ShopRefusal::BagFull);
                 }
             }
@@ -1866,7 +1913,7 @@ impl SimWorld {
     }
 
     /// Carries out a priced purchase of player `entity`.
-    fn pay_purchase(&mut self, entity: Entity, priced: PricedPurchase) {
+    pub(super) fn pay_purchase(&mut self, entity: Entity, priced: PricedPurchase) {
         let rules = &self.achievement_rules;
         let Some(mut player) = self.world.get_mut::<Player>(entity) else {
             return;
@@ -2465,7 +2512,7 @@ fn shop_cooldown_end_ns(clock: ResetClock, cooldown_ms: u64, bought_ns: u64) -> 
 
 /// Keeps the purchase of offer `conversion_id` at Unix ms `bought_ms` as the offer's last one in
 /// `purchases` (by `ConversionID`, as [`nw_db::shop_purchases_of`] reads them).
-fn record_shop_purchase(
+pub(super) fn record_shop_purchase(
     purchases: &mut Vec<PlayerShopPurchase>,
     conversion_id: &str,
     bought_ms: u64,

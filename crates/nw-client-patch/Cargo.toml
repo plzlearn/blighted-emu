@@ -14,6 +14,10 @@ crc32fast.workspace = true
 # Seasonal recipes: patches are deflated (src/delta.rs).
 flate2.workspace = true
 hex.workspace = true
+# The owner's side only (`builder`): design files that add client rows (src/design_part.rs).
+# Both are AGPL-3.0-or-later, so the owner's tool is too; the launcher does not use `builder`.
+nw-content = { workspace = true, optional = true }
+nw-design = { workspace = true, optional = true }
 nw-formats.workspace = true
 nw-oodle.workspace = true
 # Not a workspace dependency in this repo yet; the same version rustls already pulls in.
@@ -25,7 +29,7 @@ toml = { workspace = true, optional = true }
 
 [features]
 # The owner's side: patch descriptions (TOML), key generation and signing.
-builder = ["dep:toml"]
+builder = ["dep:toml", "dep:nw-content", "dep:nw-design"]
 
 [[bin]]
 # The owner's tool: keygen, public-key, seal, diff.

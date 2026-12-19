@@ -259,6 +259,7 @@ pub fn design_data(set: &DesignSet) -> DesignData {
             _ => {}
         }
     }
+    crate::own::add_own_content(set, &mut data);
     data
 }
 

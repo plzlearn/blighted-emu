@@ -1,0 +1,7 @@
+schema = 1
+kind = "conversation_state"
+action = "add"
+id = "NP_SilasVey_00"
+base = "17_CatacombStore_00"       # opens the shop
+# Our own line: no Catacombs text, and no Catacombs voice (it plays for the shipped text).
+default_dialogue = "Curios from every corner of Aeternum. Look all you like, friend; the price is fair, and the stories are free."

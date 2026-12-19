@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::error::{DesignError, Problem};
 use crate::file::{Action, DesignFile, DesignSet, Kind, Row, RowVisitor, struct_fields};
+use crate::own::{ITEMS, check_own};
 use crate::scripts::{LINKS, NODES, WAVES, check_event_references, check_script_or_event};
 
 /// Lowest creature level of a spawn point.
@@ -50,6 +51,8 @@ pub(crate) enum FieldValue {
     ScriptLinks,
     /// The `[[waves]]` of an event (read by `scripts::event_of`).
     EventWaves,
+    /// A field of a shop stock or NPC spawn, checked with its file by `own::check_own`.
+    Own,
 }
 
 /// One field of a point or own kind: name, value, and whether every `add` needs it.
@@ -108,6 +111,19 @@ pub(crate) fn record_fields(kind: Kind) -> &'static [FieldSpec] {
             ("path", FieldValue::PathRef, false),
             ("points", FieldValue::Positions, true),
             ("vitals", FieldValue::Id, true),
+        ],
+        Kind::ShopStock => &[
+            ("count", FieldValue::Own, false),
+            (ITEMS, FieldValue::Own, false),
+            ("rotation", FieldValue::Own, false),
+            ("seed", FieldValue::Own, false),
+            ("test_clock", FieldValue::Own, false),
+            ("visible_to", FieldValue::Own, false),
+        ],
+        Kind::NpcSpawn => &[
+            ("look", FieldValue::Own, false),
+            ("position", FieldValue::Own, false),
+            ("yaw", FieldValue::Own, false),
         ],
         _ => &[],
     }
@@ -212,6 +228,7 @@ fn check_file(file: &DesignFile, errors: &mut Vec<DesignError>) {
         None => {
             check_record_fields(file, errors);
             check_script_or_event(file, errors);
+            check_own(file, errors);
         }
     }
 }
@@ -321,6 +338,7 @@ fn check_field_value(expected: FieldValue, value: &toml::Value) -> Result<(), Pr
             .as_bool()
             .map(drop)
             .ok_or_else(|| wrong("true or false")),
+        FieldValue::Own => Ok(()),
         FieldValue::ScriptNodes | FieldValue::ScriptLinks | FieldValue::EventWaves => value
             .as_array()
             .map(drop)

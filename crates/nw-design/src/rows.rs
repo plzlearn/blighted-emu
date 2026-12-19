@@ -5,7 +5,7 @@ use nw_content::Tables;
 use nw_content::table::Table;
 
 use crate::error::{DesignError, Problem};
-use crate::file::{Action, DesignFile, DesignSet, Row, RowVisitor};
+use crate::file::{Action, DesignFile, DesignSet, Row, RowVisitor, is_record_table};
 use crate::schema::row_from_toml;
 
 /// `source_path` prefix of the tables that hold added rows: `design/<kind folder>`.
@@ -42,6 +42,7 @@ impl RowVisitor for ApplyRow<'_> {
         let file_error = |problem| DesignError::file(&file.path, problem);
         let mut matching = list
             .iter_mut()
+            .filter(|table| is_record_table(table))
             .flat_map(|table| table.rows.iter_mut())
             .filter(|row| same_id(row.key(), &file.id))
             .peekable();
@@ -62,7 +63,7 @@ impl RowVisitor for ApplyRow<'_> {
                 if matching.peek().is_none() {
                     return Err(file_error(Problem::UnknownId));
                 }
-                for table in list.iter_mut() {
+                for table in list.iter_mut().filter(|table| is_record_table(table)) {
                     table.rows.retain(|row| !same_id(row.key(), &file.id));
                 }
                 Ok(())
@@ -75,6 +76,7 @@ impl RowVisitor for ApplyRow<'_> {
                     Some(base) => {
                         let base_row = list
                             .iter()
+                            .filter(|table| is_record_table(table))
                             .flat_map(|table| &table.rows)
                             .find(|row| same_id(row.key(), base))
                             .ok_or_else(|| file_error(Problem::UnknownBase))?;
@@ -91,7 +93,17 @@ impl RowVisitor for ApplyRow<'_> {
                     }
                 };
                 row.set_key(file.id.clone());
-                design_table(list, file).rows.push(row);
+                match T::OWN_TABLE {
+                    // The sims name a variant by its row in its own table, so an added look goes at
+                    // the end of that table, as it does in the client's copy.
+                    Some(_) => list
+                        .iter_mut()
+                        .find(|table| is_record_table(table))
+                        .ok_or_else(|| file_error(Problem::NoTable))?
+                        .rows
+                        .push(row),
+                    None => design_table(list, file).rows.push(row),
+                }
                 Ok(())
             }
         }

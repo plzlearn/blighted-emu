@@ -1,0 +1,9 @@
+schema = 1
+kind = "npc"
+action = "add"
+id = "NPC_NP_SilasVey"
+base = "NPC_28010"
+generic_name = "Silas Vey"
+title = "Curio Keeper"
+shop_id = "NP_SilasVeyShop"
+conversation_state_id = { "1" = "NP_SilasVey_00" }

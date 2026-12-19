@@ -26,6 +26,7 @@ pub mod level_script;
 pub mod map_tiles;
 pub mod metadata;
 pub mod outpost_rush_maps;
+pub mod own_content;
 pub mod position;
 pub mod quest_volumes;
 pub mod quick_courses;

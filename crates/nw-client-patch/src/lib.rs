@@ -5,7 +5,8 @@
 //! player's own paks, with the SHA-256 of that entry as the game shipped it:
 //! - `loc_text`: the text of one localization key;
 //! - `canvas_enabled`, `canvas_offsets`, `canvas_reparent`: one UI canvas element;
-//! - `lua_function`: one function of a compiled Lua script, replaced by our own code.
+//! - `lua_function`: one function of a compiled Lua script, replaced by our own code;
+//! - `datasheet_row`: one more row at the end of a game data table ([`datasheet_rows`]).
 //!
 //! The launcher checks the owner's Ed25519 signature ([`open_bundle`]), then [`apply`] reads each
 //! named entry from the player's paks, checks its hash, applies the edits and writes the changed
@@ -15,8 +16,9 @@
 
 mod apply;
 mod bundle;
-pub mod delta;
 pub mod canvas;
+pub mod datasheet_rows;
+pub mod delta;
 pub mod loc;
 pub mod lua;
 pub mod seasonal;
@@ -26,6 +28,8 @@ mod zip_writer;
 
 #[cfg(feature = "builder")]
 pub mod builder;
+#[cfg(feature = "builder")]
+pub mod design_part;
 #[cfg(feature = "builder")]
 pub mod mods;
 

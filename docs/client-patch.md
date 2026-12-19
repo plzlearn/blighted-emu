@@ -645,8 +645,8 @@ entry = "lyshineui/skills/masterytreewindow.luac"
 
 A **part** is a patch description without `serial` and `title`: `client_build`, `[[new_file]]`
 and `[[file]]` with `[[file.edit]]` (kinds `loc_text`, `canvas_enabled`, `canvas_offsets`,
-`canvas_reparent`, `lua_function`). The `source` and `file` paths of a `[[new_file]]` are
-relative to the part. A new file is a script (`.luac`), a localization file (`.loc.xml`) or a
+`canvas_reparent`, `lua_function`, `datasheet_row`). The `source` and `file` paths of a
+`[[new_file]]` are relative to the part. A new file is a script (`.luac`), a localization file (`.loc.xml`) or a
 texture (`.dds`, checked for a DDS header). The repository tracks no `.dds`
 (`scripts/no-game-data.sh`), so a mod's generator writes its textures from our own images at
 build time (`client-patches/projectnp-logo/logo_image.py` turns a PNG into the layout of the
@@ -659,6 +659,67 @@ disassembled as `projectnp-client-patch lua` prints it: `== function main/29`, t
 instruction per line. The part and the listings go to `local-data/client-patch/mods/<id>/`.
 They hold the game's code, so they never leave `local-data/` (`scripts/no-game-data.sh` fails CI
 on anything tracked there). Only our own Lua, generators and mod metadata are committed.
+
+### Data table rows (`datasheet_row`)
+
+A `datasheet_row` edit appends one row to a game data table (`.datasheet`): an NPC look, an NPC,
+a shop, or another row they name (`docs/content-framework-plan.md`). The row is named by its
+key column, may start as a copy of another row, and sets the cells given; every shipped row stays
+as it is. The build refuses a key that a row already has, an unknown column or base row, and a
+number or boolean cell that is not one.
+
+```toml
+[[file]]
+pak = "SharedDataStrm-part6.pak"
+entry = "sharedassets/springboardentitites/datatables/javelindata_shopdata.datasheet"
+[[file.edit]]
+kind = "datasheet_row"
+key_column = "ShopId"
+key = "ProjectNP_Curios"
+base = "CatacombsShop"          # optional: start from this row's cells
+cells = { ShopName = "Curiosities", WalletDisplayProgression1 = "" }
+```
+
+Rows of one table are appended in edit order, then in mod order, so a row's number is fixed by
+the description. That matters for NPC looks: the sims send a look's row number, so they must
+append the same rows in the same order. Two mods adding the same key conflict.
+
+**Launcher requirement:** a launcher older than this edit kind refuses a whole bundle that uses
+it (bundles accept no unknown kinds). Release the launcher first (0.2.5 has it), and serve a
+bundle with a `datasheet_row` only after players have it.
+
+### Rows from the design files (`[design]`)
+
+Rows are not usually written by hand. A mod with `[design]` instead of `patch` or
+`[generator]` makes its part from the design files (`content/README.md`, "Shops and NPCs"):
+
+```toml
+# client-patches/design-rows/mod.toml
+id = "design-rows"
+title = "Design rows"
+version = "0.1.0"
+description = "The NPC looks, NPCs, conversation states and shops of the design files."
+
+[design]
+dir = "../../content"                              # the design folder, from the mod folder
+# client_build_config = "config/client-build.toml" # default, from the folder the tool runs in
+```
+
+Each `add` of an `npc_look`, `npc`, `conversation_state` or `shop` file becomes a
+`datasheet_row` edit, in the order the design merge appends rows on the servers, so a look gets
+the same row number in the client's table as in the sims'. The other kinds need no client rows.
+
+- A look joins the NPC variation table. Another row joins the sheet of its `base` row, which
+  must be a shipped row. Without `base`, the kind must have only one sheet.
+- Field names go back to the sheet's columns by the rule codegen names fields by
+  (`nw_content::naming`). A numbered field (`conversation_state_id = { 1 = "..." }`) empties
+  the numbers it does not name, as the server merge does.
+- The build needs the content folder (`NW_CONTENT_DIR`), because the retail tables of the
+  pinned build tell which sheet holds a base row. It refuses the design files when
+  `content-tool design --check` would find a problem.
+- `override` and `disable` files change only the servers' copy.
+- Keep this the only mod that adds NPC looks: another mod's look rows would shift the numbers
+  away from the sims'.
 
 ### Shared Lua
 

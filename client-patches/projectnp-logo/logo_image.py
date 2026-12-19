@@ -118,10 +118,14 @@ def _weights(source, target, offset):
     return out
 
 
-def scaled(width, height, rows, size):
-    """The square crop scaled to size x size: rows of (r, g, b, a) floats, colour premultiplied
-    and linear."""
-    left, top, side = square_crop(width, height, rows)
+def scaled(width, height, rows, size, crop=True):
+    """The square crop (or with crop=False the whole image) scaled to size x size: rows of
+    (r, g, b, a) floats, color premultiplied and linear."""
+    if crop:
+        left, top, side = square_crop(width, height, rows)
+    else:
+        side = max(width, height)
+        left, top = (width - side) // 2, (height - side) // 2
     columns = _weights(side, size, left)
     lines = _weights(side, size, top)
     empty = [(0.0, 0.0, 0.0, 0.0)] * size
@@ -327,11 +331,13 @@ def bc3_dds(pixels):
     return bytes(out)
 
 
-def convert(png, size):
+def convert(png, size, crop=True):
+    """A DDS of the PNG at size x size: cropped to its visible pixels, or with crop=False whole
+    (keeping its transparent margin)."""
     if size % 4 or size <= 0:
         sys.exit(f"size {size} is not a positive multiple of 4")
     width, height, rows = read_png(png)
-    return bc3_dds(to_rgba8(scaled(width, height, rows, size)))
+    return bc3_dds(to_rgba8(scaled(width, height, rows, size, crop)))
 
 
 def main():

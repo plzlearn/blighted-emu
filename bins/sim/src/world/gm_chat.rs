@@ -1090,6 +1090,10 @@ impl SimWorld {
         if let Some(ask) = super::map_markers::read_marker(&line) {
             return Some(self.marker_line(sender, connection, ask));
         }
+        // ProjectNP: `!liveshop` for every player (the live shop client mod sends it).
+        if let Some(ask) = super::live_shop::read_live_shop(&line) {
+            return Some(self.live_shop_line(sender, connection, ask));
+        }
         // ProjectNP: `!route` for every player (the map routes client mod sends it).
         if let Some(ask) = super::map_routes::read_route(&line) {
             return Some(self.route_line(sender, connection, ask));

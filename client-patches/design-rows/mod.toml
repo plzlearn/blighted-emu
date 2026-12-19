@@ -1,0 +1,8 @@
+id = "design-rows"
+title = "Design rows"
+version = "0.1.0"
+description = "The NPC looks, NPCs, conversation states and shops that the design files (content/) add, as rows of the client's own tables."
+
+# docs/client-patch.md, "Rows from the design files". Needs launcher 0.2.5 or later.
+[design]
+dir = "../../content"

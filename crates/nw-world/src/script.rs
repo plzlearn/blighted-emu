@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use nw_content::layout::{ContentLayout, DESIGN};
 use serde::{Deserialize, Serialize};
 
+use crate::own_content::{NpcSpawn, ShopStock};
+
 /// The output of a block that goes on.
 pub const NEXT: &str = "next";
 /// The output of a condition that holds.
@@ -544,20 +546,26 @@ pub struct GameEvent {
     pub end_when_cleared: bool,
 }
 
-/// The scripts and events of one level.
+/// The scripts, events and placed NPCs of one level.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LevelDesign {
     /// The scripts by id.
     pub scripts: BTreeMap<String, ScriptGraph>,
     /// The events by id.
     pub events: BTreeMap<String, GameEvent>,
+    /// The NPCs the sims place (`npc_spawn`), by id.
+    #[serde(default)]
+    pub npc_spawns: BTreeMap<String, NpcSpawn>,
 }
 
-/// The scripts and events of every level, as the design step writes them.
+/// The scripts and events of every level and the shop stocks, as the design step writes them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DesignData {
     /// The levels by name.
     pub levels: BTreeMap<String, LevelDesign>,
+    /// The shop stocks (`shop_stock`), by shop id.
+    #[serde(default)]
+    pub shops: BTreeMap<String, ShopStock>,
 }
 
 /// Why the design data cannot be read or written.
@@ -781,8 +789,17 @@ mod tests {
                             end_when_cleared: true,
                         },
                     )]),
+                    npc_spawns: BTreeMap::from([(
+                        "vendor".to_owned(),
+                        crate::own_content::NpcSpawn {
+                            look: "NP_Look".to_owned(),
+                            position: [1.0, 2.0, 3.0],
+                            yaw: 90.0,
+                        },
+                    )]),
                 },
             )]),
+            shops: BTreeMap::new(),
         };
         nw_content::layout::write_atomic(&path, data.to_json(&path).expect("json").as_bytes())
             .expect("write");

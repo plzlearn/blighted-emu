@@ -301,7 +301,7 @@ impl ItemRolls {
         let Some(row) = self.item(item_id) else {
             return Vec::new();
         };
-        let mut perks = self.fixed_perks(item_id);
+        let perks = self.fixed_perks(item_id);
         if !row.can_have_perks {
             return perks;
         }
@@ -317,6 +317,41 @@ impl ItemRolls {
             .settle(by_gear_score, below)
             .max(usize::try_from(forced_floor).unwrap_or(PERK_SLOTS))
             .min(PERK_SLOTS);
+        self.fill_perks(row, perks, forced, target, below)
+    }
+
+    /// An `item_id` made to order (a shop's rolled item): at `gear_score` whatever its range,
+    /// with its fixed perks and then perks drawn from its perk buckets until `perks` slots are
+    /// filled (each bucket once, whatever its chance), in slot order. `None` for an unknown
+    /// item.
+    pub fn roll_to_order(
+        &self,
+        item_id: &str,
+        gear_score: u32,
+        perks: usize,
+        below: &mut impl FnMut(u32) -> u32,
+    ) -> Option<RolledItem> {
+        let row = self.item(item_id)?;
+        let fixed = self.fixed_perks(item_id);
+        let perks = if row.can_have_perks {
+            self.fill_perks(row, fixed, &[], perks.min(PERK_SLOTS), below)
+        } else {
+            fixed
+        };
+        Some(RolledItem { gear_score, perks })
+    }
+
+    /// `perks` (an item's fixed perks) with the `forced` perks that fit and then perks drawn
+    /// from `row`'s free perk buckets, by their chance, until `target` slots are filled or no
+    /// bucket is left; in slot order.
+    fn fill_perks(
+        &self,
+        row: &ItemRollRow,
+        mut perks: Vec<String>,
+        forced: &[String],
+        target: usize,
+        below: &mut impl FnMut(u32) -> u32,
+    ) -> Vec<String> {
         for perk_id in forced {
             let perk_id = self.perks.swapped(&row.item_id, &row.classes, perk_id);
             let fits = self
@@ -638,6 +673,34 @@ mod tests {
         );
         assert_eq!(forced.perks.len(), 4);
         assert!(forced.perks.contains(&"PerkID_Forced".to_owned()));
+    }
+
+    /// An item made to order keeps its gear score over the item maximum and fills the perk slots
+    /// it asks for, whatever the gear score's own count; never more than its buckets give.
+    #[test]
+    fn an_item_made_to_order_fills_the_slots_it_asks_for_at_its_gear_score() {
+        let rolls = rolls(true);
+        let mut zero = |_: u32| 0_u32;
+        let made = rolls
+            .roll_to_order(SWORD, 700, 3, &mut zero)
+            .expect("sword");
+        assert_eq!(made.gear_score, 700, "over the item's maximum of 500");
+        assert_eq!(made.perks.len(), 3);
+        assert!(made.perks.contains(&"PerkID_Fixed".to_owned()));
+        assert_eq!(made.perks, PerkTable::ordered(made.perks.clone()));
+        let all = rolls
+            .roll_to_order(SWORD, 700, 9, &mut zero)
+            .expect("sword");
+        assert!(all.perks.len() <= PERK_SLOTS);
+        let few = rolls
+            .roll_to_order(SWORD, 100, 1, &mut zero)
+            .expect("sword");
+        assert_eq!(
+            few.perks,
+            ["PerkID_Fixed"],
+            "the fixed perk fills the one slot"
+        );
+        assert_eq!(rolls.roll_to_order("Unknown", 700, 3, &mut zero), None);
     }
 
     /// A lower epic share rolls a tier 4 item at 450 (4 perks, epic) one rarity lower (3 perks,

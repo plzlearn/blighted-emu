@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bundle::{BundleError, Edit, FilePatch, Manifest, PUBLIC_KEY_LEN, open_bundle};
 use crate::zip_writer::{StoredEntry, write_stored_zip};
-use crate::{PATCH_PAK_NAME, canvas, loc, lua, sha256_hex};
+use crate::{PATCH_PAK_NAME, canvas, datasheet_rows, loc, lua, sha256_hex};
 
 /// What the launcher keeps next to the override pak: the serial applied and how to tell that
 /// nothing changed since.
@@ -434,6 +434,12 @@ pub(crate) fn apply_edits(mut bytes: Vec<u8>, edits: &[Edit]) -> Result<Vec<u8>,
                 code,
             } => lua::replace_function(&bytes, function, sha256, *max_stack, code)
                 .map_err(|e| e.to_string()),
+            Edit::DatasheetRow {
+                key_column,
+                key,
+                base,
+                cells,
+            } => datasheet_rows::append(&bytes, key_column, key, base.as_deref(), cells),
         };
         bytes = result.map_err(|reason| format!("edit {}: {reason}", at + 1))?;
     }

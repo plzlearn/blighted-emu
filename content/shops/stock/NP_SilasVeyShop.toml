@@ -1,0 +1,434 @@
+schema = 1
+kind = "shop_stock"
+action = "add"
+id = "NP_SilasVeyShop"
+# Silas Vey's endgame stock: every item, every week, on the game's daily and weekly resets.
+rotation = "weekly"
+seed = 1
+
+# Endgame materials: one of each matrix a week, three gypsum orbs a day.
+[[items]]
+item = "Matrix_Weapon"
+price = 10000
+limit = "weekly"
+
+[[items]]
+item = "Matrix_Armor"
+price = 10000
+limit = "weekly"
+
+[[items]]
+item = "Matrix_Trinket"
+price = 10000
+limit = "weekly"
+
+[[items]]
+item = "GypsumOrb"
+quantity = 3
+price = 10000
+limit = "daily"
+
+# Rolled gear: one piece of each a week, rolled the same for everyone, at gear score 700 with the
+# attribute, three PvE perks and a gem slot (shields have no gem slot), bound on pickup. Each
+# week picks one of its bases.
+
+[[items]]
+roll = "NP_HeavyHead"
+bases = ["HeavyHead_PlateDropT5", "HeavyHead_FurPlateDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_HeavyChest"
+bases = ["HeavyChest_PlateDropT5", "HeavyChest_FurPlateDropT5", "HeavyChest_HeavyDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_HeavyHands"
+bases = ["HeavyHands_PlateDropT5", "HeavyHands_FurPlateDropT5", "HeavyHands_HeavyDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_HeavyLegs"
+bases = ["HeavyLegs_PlateDropT5", "HeavyLegs_FurPlateDropT5", "HeavyLegs_HeavyDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_HeavyFeet"
+bases = ["HeavyFeet_PlateDropT5", "HeavyFeet_FurPlateDropT5", "HeavyFeet_HeavyDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_MediumHead"
+bases = ["MediumHead_LeatherDropT5", "MediumHead_FurDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_MediumChest"
+bases = ["MediumChest_LeatherDropT5", "MediumChest_FurDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_MediumHands"
+bases = ["MediumHands_LeatherDropT5", "MediumHands_FurDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_MediumLegs"
+bases = ["MediumLegs_LeatherDropT5", "MediumLegs_FurDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_MediumFeet"
+bases = ["MediumFeet_LeatherDropT5", "MediumFeet_FurDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_LightHead"
+bases = ["LightHead_ClothDropT5", "LightHead_RobeDropT5", "LightHead_DressDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_LightChest"
+bases = ["LightChest_ClothDropT5", "LightChest_RobeDropT5", "LightChest_DressDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_LightHands"
+bases = ["LightHands_ClothDropT5", "LightHands_RobeDropT5", "LightHands_DressDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_LightLegs"
+bases = ["LightLegs_ClothDropT5", "LightLegs_RobeDropT5", "LightLegs_DressDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_LightFeet"
+bases = ["LightFeet_ClothDropT5", "LightFeet_RobeDropT5", "LightFeet_DressDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 25000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Sword"
+bases = ["1hLongswordDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Rapier"
+bases = ["1hRapierDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Hatchet"
+bases = ["1hThrowingAxeDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Flail"
+bases = ["1hFlailDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+# Four perks, not five: no attribute perk of the dagger's buckets fits a dagger.
+roll = "NP_Dagger"
+bases = ["1hDaggerDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Spear"
+bases = ["2hSpearDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_GreatAxe"
+bases = ["2hGreatAxeDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_WarHammer"
+bases = ["2hWarhammerDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Greatsword"
+bases = ["2hGreatSwordDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Bow"
+bases = ["2hBowDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Musket"
+bases = ["2hMusketDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Blunderbuss"
+bases = ["2hBlunderbussDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_FireStaff"
+bases = ["2hStaffFireDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_LifeStaff"
+bases = ["2hStaffLifeDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_IceGauntlet"
+bases = ["1hGauntletIceDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_VoidGauntlet"
+bases = ["1hGauntletVoidDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_RoundShield"
+bases = ["1hRoundShieldDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_KiteShield"
+bases = ["1hKiteShieldDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_TowerShield"
+bases = ["1hTowerShieldDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 35000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Amulet"
+bases = ["AmuletDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 30000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Ring"
+bases = ["RingDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 30000
+limit = "weekly"
+
+[[items]]
+roll = "NP_Earring"
+bases = ["EarringDropT5"]
+gear_score = 700
+perks = 5
+bind_on_pickup = true
+price = 30000
+limit = "weekly"
+
+# A rare find: one week in ten, one piece of furniture or one furnishing schematic that players
+# otherwise get only from rare drops, epic crafting or past events. Last, so the other listings
+# keep their places.
+[[items]]
+pick = "NP_RareFurnishing"
+# Weights follow how rare each is in the game's loot tables, gently: the game's own gap between the
+# first two groups is nine times.
+one_of = [
+    # Rarest: the top furniture roll of elite chests (0.05%) or the rabbit event chest (0.25%);
+    # the finished Golden Steel chest is only crafted, so it goes with its schematic.
+    # Golden Steel Storage Chest
+    "House_HousingItem_Storage_T4_ChestSteel",
+    # Defiled Storage Chest of the Hare
+    "House_HousingItem_Storage_T4_ChestRabbit",
+    # Bonsai Centerpiece
+    "House_HousingItem_Dynasty_Decor_Table_Plant01",
+    # Goldfish in Porcelain Bowl
+    "House_HousingItem_Dynasty_Decor_Table_Fishbowl01",
+    # Golden Steel Storage Chest (schematic)
+    "Schematic_House_HousingItem_Storage_T4_ChestSteel",
+    # Carved Statue of Jupiter (schematic)
+    "Schematic_House_HousingItem_Legion_Decor_ThroneGod01_A",
+    # Large Stone Brazier (schematic)
+    "Schematic_House_HousingItem_Legion_Decor_Brazier01_A",
+    # Burnt Copper Lounge Bed (schematic)
+    "Schematic_House_HousingItem_Bed_Legion_Bed01_B",
+    # White Oak Wood Armoire (schematic)
+    "Schematic_House_HousingItem_Legion_Armoire01_B",
+    # Lazulite Marble Dining Table (schematic)
+    "Schematic_House_HousingItem_Table_Legion_Table01_B",
+    # White Oak Family Shrine (schematic)
+    "Schematic_House_HousingItem_Legion_Cabinet01_B",
+    # Rare: the next roll of those chests (0.45%), or the arenas.
+    # Polished Marble Storage Chest
+    { item = "House_HousingItem_Storage_T4_ChestAncient", weight = 2 },
+    # Cursed Storage Chest
+    { item = "House_HousingItem_Storage_T4_ChestMacab", weight = 2 },
+    # Dryad Grove Sapling
+    { item = "House_HousingItem_PVE_Arena_Dryad01", weight = 2 },
+    # Siren Queen's Spear
+    { item = "House_HousingItem_PVE_Arena_Siren01", weight = 2 },
+    # Severed Spriggan's Claw
+    { item = "House_HousingItem_PVE_Arena_Spriggan01", weight = 2 },
+    # Riches from the Arenas
+    { item = "House_HousingItem_PVP_Arena_Riches_Pile01", weight = 2 },
+    # Jade Carved Canopy Bed (schematic)
+    { item = "Schematic_House_HousingItem_Bed_Dynasty_Bed01_D", weight = 2 },
+    # White Gold Silk Daybed (schematic)
+    { item = "Schematic_House_HousingItem_Bed_Dynasty_Bed02_D", weight = 2 },
+    # Large Jade Bookcase (schematic)
+    { item = "Schematic_House_HousingItem_Dynasty_Bookcase01_D", weight = 2 },
+    # Jade Dining Table (schematic)
+    { item = "Schematic_House_HousingItem_Table_Dynasty_Table01_D", weight = 2 },
+    # Eight-tasseled Hanging Lantern (schematic)
+    { item = "Schematic_House_HousingItem_Lighting_Dynasty_LightCeiling01_B", weight = 2 },
+    # Event: the season event bosses (2 to 5%).
+    # Cyclops Decimus Statuette
+    { item = "House_HousingItem_Season4_Statue_Cyclops_Statue_A", weight = 3 },
+    # Cyclops Lucanus Statuette
+    { item = "House_HousingItem_Season4_Statue_Cyclops_Statue_B", weight = 3 },
+    # Spriggan Flame Brazier (schematic)
+    { item = "Schematic_House_HousingItem_Season1_SprigganFlameBrazier", weight = 3 },
+]
+chance_percent = 10
+price = 50000
+limit = "weekly"

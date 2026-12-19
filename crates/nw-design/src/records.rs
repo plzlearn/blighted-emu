@@ -5,7 +5,7 @@
 use nw_content::Tables;
 use serde_json::{Map, Value};
 
-use crate::file::{Kind, Row, RowVisitor, struct_fields};
+use crate::file::{Kind, Row, RowVisitor, is_record_table, struct_fields};
 
 /// One client record: its id and every field by its design file name.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +37,7 @@ impl RowVisitor for ReadRecords<'_> {
     fn visit<T: Row>(self) -> Vec<ClientRecord> {
         T::tables(self.tables)
             .iter()
+            .filter(|table| is_record_table(table))
             .flat_map(|table| &table.rows)
             .filter_map(|row| {
                 let Ok(Value::Object(mut fields)) = serde_json::to_value(row) else {

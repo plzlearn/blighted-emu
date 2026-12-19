@@ -1,0 +1,12 @@
+schema = 1
+kind = "shop"
+action = "add"
+id = "NP_SilasVeyShop"
+base = "CatacombsShop"
+shop_name = "Silas Vey's Curios"
+shop_icon_small = 'lyshineui/projectnp/liveshop/vendoricon.dds'   # live-shop mod (art/vendor-icon.png)
+map_tooltip_name = "Silas Vey's Curios"
+wallet_display_progression1 = ""
+wallet_display_progression2 = ""
+# Hides the progress panel (standing and ranks) the Catacombs shop shows.
+display_progress_panel = false

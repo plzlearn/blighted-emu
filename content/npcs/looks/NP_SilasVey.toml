@@ -1,0 +1,8 @@
+schema = 1
+kind = "npc_look"
+action = "add"
+id = "NP_SilasVey"
+base = "28010_CatacombStore"         # the Catacombs vendor
+npc_id = "NPC_NP_SilasVey"
+name = "Silas Vey"
+character_definition = "Objects/Characters/npc/supernatural/Merchant/Merchant.cdf"

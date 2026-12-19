@@ -6,7 +6,8 @@
 //!   14 = body offset;
 //! - meta: 32 bytes; byte 8 = column count (`u32`), byte 12 = row count (`u32`);
 //! - column index: 12 bytes per column = name CRC32, name offset, kind code;
-//! - cell index: 8 bytes per cell, row by row = text offset + 4 value bytes (not read);
+//! - cell index: 8 bytes per cell, row by row = text offset + 4 value bytes (the text offset
+//!   again for text, the `f32` for a number, 1 or 0 for a boolean; parsing keeps the text only);
 //! - strings: NUL-terminated UTF-8. Every offset is relative to `HEADER_SIZE + body offset`.
 //!
 //! Many cells can point at the same string. Each string is decoded once, and the total text of
@@ -281,11 +282,139 @@ impl ByteReader<'_> {
     }
 }
 
+/// Header word holding the size of the string area.
+const HEADER_STRINGS_SIZE_INDEX: usize = 6;
+
+/// Why a row cannot be appended.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AppendError {
+    /// The file does not parse.
+    #[error(transparent)]
+    Parse(#[from] DatasheetError),
+    /// The file's counts do not describe the layout this writer knows (the cell index ends
+    /// where the strings start, the strings run to the end).
+    #[error("datasheet layout is not the observed one: {0}")]
+    Layout(&'static str),
+    /// The row does not have one text per column.
+    #[error("the row has {got} cells, the datasheet {columns} columns")]
+    CellCount {
+        /// Cells given.
+        got: usize,
+        /// Columns of the sheet.
+        columns: usize,
+    },
+    /// A number or boolean cell's text is not one.
+    #[error("column `{column}`: `{text}` is not a {kind}")]
+    BadValue {
+        /// Column name.
+        column: String,
+        /// The text.
+        text: String,
+        /// `number` or `boolean`.
+        kind: &'static str,
+    },
+    /// A text holds a NUL, which ends strings in the file.
+    #[error("column `{column}`: text holds a NUL")]
+    Nul {
+        /// Column name.
+        column: String,
+    },
+    /// The file would pass the 32-bit offsets.
+    #[error("datasheet would be larger than 4 GiB")]
+    TooLarge,
+}
+
+/// The 4 value bytes of a cell (**Observed** on the pinned client, `docs/content-framework-plan.md`,
+/// "Spike results"): a text cell's are its string offset, a number's its `f32`, a boolean's 1 or 0.
+fn cell_value(column: &Column, text: &str, offset: u32) -> Result<[u8; U32_SIZE], AppendError> {
+    let bad = |kind| AppendError::BadValue {
+        column: column.name.clone(),
+        text: text.to_owned(),
+        kind,
+    };
+    Ok(match column.kind {
+        ColumnKind::String => offset.to_le_bytes(),
+        ColumnKind::Number if text.is_empty() => [0; U32_SIZE],
+        // The file keeps single precision; the text keeps what was written.
+        ColumnKind::Number => {
+            (text.trim().parse::<f64>().map_err(|_| bad("number"))? as f32).to_le_bytes()
+        }
+        ColumnKind::Boolean => {
+            let value = match text.trim().to_ascii_lowercase().as_str() {
+                "" | "0" | "false" => 0u32,
+                "1" | "true" => 1,
+                _ => return Err(bad("boolean")),
+            };
+            value.to_le_bytes()
+        }
+    })
+}
+
+/// `bytes` (a `.datasheet`) with one more row at the end: `row` holds one text per column, in
+/// column order, as [`Datasheet::rows`] gives them. Every other byte of the existing rows,
+/// columns and strings stays as it is: the new cells and their strings go after the old ones,
+/// and the body offset, the string area size and the row count grow.
+pub fn append_row(bytes: &[u8], row: &[String]) -> Result<Vec<u8>, AppendError> {
+    let sheet = Datasheet::parse(bytes)?;
+    let columns = sheet.columns.len();
+    if row.len() != columns {
+        return Err(AppendError::CellCount {
+            got: row.len(),
+            columns,
+        });
+    }
+    let word = |index: usize| -> Result<usize, AppendError> {
+        let at = index * U32_SIZE;
+        let slice = bytes
+            .get(at..at + U32_SIZE)
+            .ok_or(AppendError::Layout("short header"))?;
+        Ok(u32::from_le_bytes(slice.try_into().unwrap_or_default()) as usize)
+    };
+    let strings_start = HEADER_SIZE + word(HEADER_BODY_OFFSET_INDEX)?;
+    let cell_index = HEADER_SIZE + META_SIZE + columns * COLUMN_ENTRY_SIZE;
+    if cell_index + sheet.rows.len() * columns * CELL_ENTRY_SIZE != strings_start {
+        return Err(AppendError::Layout(
+            "the cell index does not end at the strings",
+        ));
+    }
+    if strings_start + word(HEADER_STRINGS_SIZE_INDEX)? != bytes.len() {
+        return Err(AppendError::Layout("the strings do not run to the end"));
+    }
+    let mut strings = bytes[strings_start..].to_vec();
+    let mut cells = Vec::with_capacity(columns * CELL_ENTRY_SIZE);
+    for (column, text) in sheet.columns.iter().zip(row) {
+        if text.as_bytes().contains(&STRING_TERMINATOR) {
+            return Err(AppendError::Nul {
+                column: column.name.clone(),
+            });
+        }
+        let offset = u32::try_from(strings.len()).map_err(|_| AppendError::TooLarge)?;
+        strings.extend_from_slice(text.as_bytes());
+        strings.push(STRING_TERMINATOR);
+        cells.extend_from_slice(&offset.to_le_bytes());
+        cells.extend_from_slice(&cell_value(column, text, offset)?);
+    }
+    let to_word = |value: usize| u32::try_from(value).map_err(|_| AppendError::TooLarge);
+    let mut out = Vec::with_capacity(strings_start + cells.len() + strings.len());
+    out.extend_from_slice(&bytes[..strings_start]);
+    out.extend_from_slice(&cells);
+    let body = to_word(strings_start + cells.len() - HEADER_SIZE)?;
+    out[HEADER_BODY_OFFSET_INDEX * U32_SIZE..][..U32_SIZE].copy_from_slice(&body.to_le_bytes());
+    let size = to_word(strings.len())?;
+    out[HEADER_STRINGS_SIZE_INDEX * U32_SIZE..][..U32_SIZE].copy_from_slice(&size.to_le_bytes());
+    let rows = to_word(sheet.rows.len() + 1)?;
+    out[HEADER_SIZE + META_ROW_COUNT_OFFSET..][..U32_SIZE].copy_from_slice(&rows.to_le_bytes());
+    out.extend_from_slice(&strings);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SIGNATURE: u32 = 0x12;
+    /// Byte of a cell entry where its 4 value bytes start.
+    const CELL_VALUE_OFFSET: usize = 4;
     const HEADER_WORDS: usize = 15;
     const META_WORDS: usize = 8;
     const META_COLUMN_COUNT_WORD: usize = 2;
@@ -321,16 +450,21 @@ mod tests {
         }
         let mut cells = Vec::new();
         for row in rows {
-            for value in *row {
+            for (value, (name, code)) in row.iter().zip(columns) {
                 let text_offset = add_string(&mut strings, value);
-                for word in [text_offset, 0] {
-                    cells.extend_from_slice(&word.to_le_bytes());
-                }
+                cells.extend_from_slice(&text_offset.to_le_bytes());
+                let column = Column {
+                    name: (*name).to_owned(),
+                    kind: ColumnKind::from_code(*code).unwrap_or(ColumnKind::String),
+                };
+                let value = cell_value(&column, value, text_offset).unwrap_or_default();
+                cells.extend_from_slice(&value);
             }
         }
         let body_offset = META_SIZE + column_entries.len() + cells.len();
         let mut header = [0u32; HEADER_WORDS];
         header[0] = SIGNATURE;
+        header[HEADER_STRINGS_SIZE_INDEX] = u32::try_from(strings.len()).unwrap();
         header[HEADER_UNIQUE_ID_OFFSET_INDEX] = unique_id_offset;
         header[HEADER_TYPE_OFFSET_INDEX] = type_offset;
         header[HEADER_BODY_OFFSET_INDEX] = u32::try_from(body_offset).unwrap();
@@ -501,6 +635,76 @@ mod tests {
         assert!(matches!(
             Datasheet::parse(&bytes),
             Err(DatasheetError::Truncated { .. })
+        ));
+    }
+
+    fn texts(row: &[&str]) -> Vec<String> {
+        row.iter().map(|text| (*text).to_owned()).collect()
+    }
+
+    /// The 4 value bytes of cell `column` of row `row`.
+    fn value_of(bytes: &[u8], columns: usize, row: usize, column: usize) -> [u8; U32_SIZE] {
+        let at = HEADER_SIZE
+            + META_SIZE
+            + columns * COLUMN_ENTRY_SIZE
+            + (row * columns + column) * CELL_ENTRY_SIZE
+            + CELL_VALUE_OFFSET;
+        bytes[at..at + U32_SIZE].try_into().unwrap()
+    }
+
+    #[test]
+    fn an_appended_row_parses_after_the_old_rows_with_its_values() {
+        let before = sample();
+        let after = append_row(&before, &texts(&["helm_t3", "2.5", "true"])).unwrap();
+        let sheet = Datasheet::parse(&after).unwrap();
+        assert_eq!(sheet.rows.len(), 3);
+        assert_eq!(sheet.rows[..2], Datasheet::parse(&before).unwrap().rows[..]);
+        assert_eq!(sheet.rows[2], vec!["helm_t3", "2.5", "true"]);
+        assert_eq!(value_of(&after, 3, 2, 1), 2.5f32.to_le_bytes());
+        assert_eq!(value_of(&after, 3, 2, 2), 1u32.to_le_bytes());
+        let text_offset = &after
+            [HEADER_SIZE + META_SIZE + 3 * COLUMN_ENTRY_SIZE + 6 * CELL_ENTRY_SIZE..][..U32_SIZE];
+        assert_eq!(
+            &value_of(&after, 3, 2, 0)[..],
+            text_offset,
+            "a text's value is its offset"
+        );
+        // The old cells and strings are unchanged, and a second row appends again.
+        assert_eq!(value_of(&after, 3, 0, 1), value_of(&before, 3, 0, 1));
+        let twice = append_row(&after, &texts(&["ring_t1", "", "0"])).unwrap();
+        assert_eq!(
+            Datasheet::parse(&twice).unwrap().rows[3],
+            vec!["ring_t1", "", "0"]
+        );
+    }
+
+    #[test]
+    fn rows_that_do_not_fit_are_refused() {
+        let bytes = sample();
+        assert_eq!(
+            append_row(&bytes, &texts(&["x", "1"])),
+            Err(AppendError::CellCount { got: 2, columns: 3 })
+        );
+        assert!(matches!(
+            append_row(&bytes, &texts(&["x", "many", "1"])),
+            Err(AppendError::BadValue { kind: "number", .. })
+        ));
+        assert!(matches!(
+            append_row(&bytes, &texts(&["x", "1", "yes"])),
+            Err(AppendError::BadValue {
+                kind: "boolean",
+                ..
+            })
+        ));
+        assert!(matches!(
+            append_row(&bytes, &texts(&["x\0y", "1", "1"])),
+            Err(AppendError::Nul { .. })
+        ));
+        let mut short_strings = bytes.clone();
+        put_u32(&mut short_strings, HEADER_STRINGS_SIZE_INDEX * U32_SIZE, 1);
+        assert!(matches!(
+            append_row(&short_strings, &texts(&["x", "1", "1"])),
+            Err(AppendError::Layout(_))
         ));
     }
 
