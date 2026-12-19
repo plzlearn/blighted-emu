@@ -185,9 +185,10 @@ pub const SWIM_DEPTH_M: f32 = 1.41;
 /// The speed while the block key is held and a key goes forward, m/s
 /// (`playeractions_nav.actionlist` `Block_Nav_Speed` `Speed` 2.0; retail newchar: 5 of the 11
 /// steady forward block windows at 1.98 m/s, the others still ramping, and 3 of 3 forward and
-/// right at 1.96 m/s).
+/// right at 1.96 m/s). A sideways key alone gives it too: the row's `Speed` is 2 on each axis and
+/// live 2026-12-19 18:27 UTC the client blocked sideways at 1.99 m/s in 18 of 18 steady records.
 pub const BLOCK_SPEED_MPS: f32 = 2.0;
-/// The speed while the block key is held and no key goes forward, m/s (`playeractions_nav.
+/// The speed while the block key is held and a key goes back, m/s (`playeractions_nav.
 /// actionlist` `Nav` `Speed` 1.65 in every direction; retail newchar: back 1.647 m/s, median of 87
 /// steady block windows with quartiles 1.647 and 1.674, back and right 1.58 of 19).
 pub const BLOCK_BACK_SPEED_MPS: f32 = 1.65;
@@ -1472,6 +1473,8 @@ pub struct Character {
     /// Right-click is a shield/weapon block rather than a ranged/throw aim
     /// ([`Character::set_blocks_not_aims`]).
     blocks_not_aims: bool,
+    /// The runner's block is still up ([`Character::set_block_up`]).
+    block_up: bool,
     /// The player's runner plays `Idle` on its base layer ([`Character::set_base_idle`]).
     base_idle: bool,
     /// The block key was held on the previous `key_step` record.
@@ -2562,6 +2565,7 @@ impl Character {
             combat_s: 0.0,
             faces_camera: false,
             blocks_not_aims: false,
+            block_up: false,
             base_idle: false,
             was_blocking: false,
             keys_moved: false,
@@ -2826,6 +2830,16 @@ impl Character {
     /// `live-20261205i` c=586, c=640, c=696, c=780).
     pub const fn set_blocks_not_aims(&mut self, blocks_not_aims: bool) {
         self.blocks_not_aims = blocks_not_aims;
+    }
+
+    /// The runner's block is up (its `Blocking` tag, set by the `BlockActive` marker): the body
+    /// keeps the block pace until the block lowers, the key held or not, as the client's
+    /// `Block_Nav_Speed` row reads the tag. Observed (live 2026-12-19 18:27 UTC, client state log,
+    /// records 2696 to 2704): the key went up in record 2698 and the client walked on at 2.0 m/s
+    /// to record 2704, where its block lowered, then started `Sprint_Start`; ours sped up from
+    /// the release on.
+    pub const fn set_block_up(&mut self, block_up: bool) {
+        self.block_up = block_up;
     }
 
     /// The player's runner plays `Idle` on its base layer: with no movement key the body stands
@@ -3494,6 +3508,11 @@ impl Character {
         dashing: bool,
         wading: bool,
     ) -> f32 {
+        // A block that is still up paces the body as its held key does.
+        let intent = Intent {
+            block: intent.block || self.blocks_not_aims && self.block_up,
+            ..intent
+        };
         const BACK_TURN_ACCEL_MPS2: f32 = 25.0;
         const DODGE_REVERSE_DECEL_MPS2: f32 = 25.0;
         const FULL_STOP_DECEL_MPS2: f32 = 18.5;
@@ -4132,7 +4151,7 @@ impl Character {
             };
         }
         if intent.block {
-            let speed = if intent.forward > 0 {
+            let speed = if intent.forward >= 0 {
                 BLOCK_SPEED_MPS
             } else {
                 BLOCK_BACK_SPEED_MPS
@@ -5445,7 +5464,26 @@ mod tests {
         for _ in 0..30 {
             character.step(moving(0, 1, true, false), &Flat, SEA);
         }
-        assert!((character.velocity()[0] - BLOCK_BACK_SPEED_MPS).abs() < CLOSE);
+        assert!((character.velocity()[0] - BLOCK_SPEED_MPS).abs() < CLOSE);
+    }
+
+    /// The block pace holds after the key went up until the block lowers (live 2026-12-19,
+    /// records 2698 to 2704), then the body speeds up.
+    #[test]
+    fn a_block_still_up_keeps_the_block_pace_after_its_key() {
+        let mut character = Character::new(origin());
+        character.set_blocks_not_aims(true);
+        character.set_block_up(true);
+        for _ in 0..30 {
+            character.step(moving(1, 0, true, false), &Flat, SEA);
+        }
+        for _ in 0..6 {
+            character.step(moving(1, 0, false, false), &Flat, SEA);
+            assert!((character.velocity()[1] - BLOCK_SPEED_MPS).abs() < CLOSE);
+        }
+        character.set_block_up(false);
+        character.step(moving(1, 0, false, false), &Flat, SEA);
+        assert!(character.velocity()[1] > BLOCK_SPEED_MPS + CLOSE);
     }
 
     /// Water 5 m deep everywhere, the sea at the tutorial's 20 m.

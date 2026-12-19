@@ -14,7 +14,7 @@ use nw_formats::mannequin::{
     CageWorld, CooldownTest, EmoteRequest, EngineTest, ManaCompare, StatusTest, ValueCompare,
 };
 use nw_formats::objectstream::lowercase_crc32;
-use nw_messages::client_input::{GAMEPAD_FLAG_BIT, PLAY_INTERACTION_ANIMATION_KIND};
+use nw_messages::client_input::PLAY_INTERACTION_ANIMATION_KIND;
 use nw_messages::paperdoll::slot;
 use nw_messages::{InputRecord, MAX_MAPPED_SLOTS};
 use nw_sim_core::cage_body::{
@@ -253,8 +253,8 @@ fn weapon_classes(data: &CombatData, gear: Option<&Gear>, item: Option<&str>) ->
 
 /// The yaw (the camera yaw convention) that the script runner of `player` reads as its body's
 /// facing in `record`: its character-relative stick and key tests and its velocity direction
-/// tests read it. A game pad's record reads the server body's own yaw
-/// ([`nw_sim_core::TrackedBody::body_yaw`]), which the facing entries turn at their rates.
+/// tests read it. It is the server body's own yaw ([`nw_sim_core::TrackedBody::body_yaw`]),
+/// which the facing entries turn at their rates.
 /// Observed (sweep, `FUN_142bf50e0`, the `IfAnalogInput` test): with
 /// `UseCharacterRelativeAngle` (field `+0x3d`) the client turns the stick by the record's view
 /// rotation (state `+0xd0`) and measures it against the entity's own rotation (slot `0x50`, then
@@ -262,16 +262,14 @@ fn weapon_classes(data: &CombatData, gear: Option<&Gear>, item: Option<&str>) ->
 /// way at once: read by the runner, every stick lay ahead of the body. Observed (VM 2026-12-14,
 /// build e6d07e79, a pad player's records 18718 and 18719): the runner's body turn went from 173
 /// to 12 degrees in one record while the server body still ran the other way, and
-/// `Sprint_180_Turn` ran in none of 2,415 pad records with a tilted stick. A keyboard's record
-/// keeps the facing other players see (findings `2026-12-10-client-movement-combat-sweep.md`,
-/// pass 15: not changed for the keys).
-pub(super) fn runner_facing_yaw(player: &Player, record: &InputRecord) -> Option<f32> {
-    let pad = record.bit_0.unwrap_or_default() >> GAMEPAD_FLAG_BIT & 1 == 1;
-    if pad {
-        player.tracked.body_yaw().or(player.facing.yaw)
-    } else {
-        player.facing.yaw
-    }
+/// `Sprint_180_Turn` ran in none of 2,415 pad records with a tilted stick. The keys read it too.
+/// Observed (live 2026-12-19 18:26 UTC, keys, client state log): the camera turned about in the
+/// rolls of records 1320 and 2294; the client's `Dodge` turns its body only while the keys point
+/// within 89 degrees of it (`ApplyRotation_PostDodge`), and rolled straight on, then played
+/// `Sprint_180_Turn`. Ours read the facing others see, which had turned with the camera: it bent
+/// the roll after the camera, 1.0 and 1.4 m off the client, and played `Sprint`.
+pub(super) fn runner_facing_yaw(player: &Player) -> Option<f32> {
+    player.tracked.body_yaw().or(player.facing.yaw)
 }
 
 /// Notes the capsule sizes `fits` that fit where a player's body stands in `noted`: whether they
@@ -389,7 +387,7 @@ pub(super) fn step(
         },
         velocity: [f64::from(right), f64::from(forward), 0.0],
         // Before its first input it faces yaw 0, as its body turn reads it.
-        facing_yaw: runner_facing_yaw(player, record).unwrap_or_default(),
+        facing_yaw: runner_facing_yaw(player).unwrap_or_default(),
         mount: health.mount,
         belong: health.belong,
         trading: health.trading,

@@ -387,6 +387,8 @@ const MAX_INPUT_FRAME_S: f32 = 0.05;
 /// holds it on. While one runs, the right-click is a block and the body takes the block pace
 /// ([`nw_sim_core::Character::set_blocks_not_aims`]).
 const BLOCK_ACTIONS: [&str; 2] = ["Block_UpperBody", "Block_Continue_UpperBody"];
+/// The tag those actions hold while the block is up (their `BlockActive` marker).
+const BLOCKING_TAG: &str = "Blocking";
 /// The unstuck's kneel (`playeractions_cheat.actionlist`): the move keys do not move the body
 /// while it runs. Retail (capture `unstuck`, own ledger): the player held the four move keys from
 /// 2.8 s to 8.5 s after the request, the body moved 0.3 m, and the move came at 10.09 s; no
@@ -2932,7 +2934,7 @@ impl SimWorld {
             }
             // The runner reads the tick's input before the body moves (eliminating the
             // one-record lag between body speed/state and ActionList transitions).
-            let body_turn_deg = cage::runner_facing_yaw(&player, record)
+            let body_turn_deg = cage::runner_facing_yaw(&player)
                 .zip(seen.view)
                 .map_or(0.0, |(facing, view)| {
                     (view.yaw - facing).to_degrees().rem_euclid(FULL_TURN_DEG)
@@ -2944,6 +2946,7 @@ impl SimWorld {
             // record showed the new weapon for 967 of 1,274 first weapon keys, 837 of 1,276
             // second weapon keys and 328 of 508 swap weapon keys pressed out of a hit reaction.
             let actions_started = Instant::now();
+            let block_was_up = player.slayer.tag_on(BLOCKING_TAG);
             let (plays, hand_move) = cage::step(
                 &self.cage_runner,
                 (&combat, &self.content),
@@ -3049,6 +3052,8 @@ impl SimWorld {
                 .iter()
                 .any(|action| self.cage_runner.runs(player.slayer.cage_state(), action));
             player.tracked.set_blocks_not_aims(blocking);
+            // The body keeps the block pace through the record the block lowers in.
+            player.tracked.set_block_up(block_was_up);
             // The base layer's `Idle` stands a body with no movement key.
             let base_idle = self
                 .cage_runner
@@ -20064,6 +20069,9 @@ mod tests {
             pitch: 0.0,
         };
         const JOIN_X: f32 = 5.0;
+        /// The client's frame time, s: the sixth record of the roll, the one of the side key,
+        /// starts at 167 ms, where `ApplyRotation_PostDodge` does.
+        const CLIENT_FRAME_S: f32 = 1.0 / 30.0;
         const LIVE_SETTINGS: u32 = 38_857;
         const LEFT_UNTIL: u16 = 5;
         const DODGE: u16 = 6;
@@ -20110,7 +20118,8 @@ mod tests {
             let controls = ClientControls::new(device)
                 .with_keys(keys)
                 .with_stick(stick);
-            let record = camera_record(counter, last, VIEW, [0.0; 2], &controls, &before);
+            let mut record = camera_record(counter, last, VIEW, [0.0; 2], &controls, &before);
+            record.bit_5 = Some(CLIENT_FRAME_S);
             before = controls;
             let at = NOW + u64::from(counter) * u64::from(attack::INPUT_RECORD_MS);
             let _ = world.move_from_input(&connection(1), &[record], at);

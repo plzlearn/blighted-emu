@@ -2371,7 +2371,10 @@ impl CageRunner {
         frame: &CageFrame<'_>,
         index: usize,
     ) -> Option<KeyMotion> {
-        self.motion_entry(state, frame, index, |entry| match entry {
+        let world = RunnerWorld::of(self, state, frame)
+            .of_running(index)
+            .with_clips_now();
+        self.motion_entry(&world, index, |entry| match entry {
             BodyMotion::Keys(keys) => Some(*keys),
             _ => None,
         })
@@ -2381,24 +2384,20 @@ impl CageRunner {
     /// The first body motion activity of running action `index` whose branches hold after the
     /// record `frame`, and whose entry `pick` takes, with its place in the action: the entry is
     /// its first `<Conditional>` that holds, else its `<Default>`
-    /// ([`nw_formats::mannequin::MotionActivity::case_in`]). The activities see the clips of
-    /// this record ([`RunnerWorld::with_clips_now`]).
+    /// ([`nw_formats::mannequin::MotionActivity::case_in`]). The caller's `world` says which
+    /// clips they see ([`RunnerWorld::clips_us`]).
     fn motion_entry<T>(
         &self,
-        state: &RunnerState,
-        frame: &CageFrame<'_>,
+        world: &RunnerWorld<'_>,
         index: usize,
         pick: impl Fn(&BodyMotion) -> Option<T>,
     ) -> Option<(usize, T)> {
-        let world = RunnerWorld::of(self, state, frame)
-            .of_running(index)
-            .with_clips_now();
-        self.action(state.running[index].entry)
+        self.action(world.state.running[index].entry)
             .motion_activities
             .iter()
             .enumerate()
-            .filter(|(_, activity)| activity.condition.holds_in(&world))
-            .find_map(|(at, activity)| Some((at, pick(activity.case_in(&world)?)?)))
+            .filter(|(_, activity)| activity.condition.holds_in(world))
+            .find_map(|(at, activity)| Some((at, pick(activity.case_in(world)?)?)))
     }
 
     /// The facing of running action `index` after the record `frame` ([`BodyFacing`]): its
@@ -2410,15 +2409,20 @@ impl CageRunner {
     /// ([`crate::character::MountFacing`], `FUN_142b27320`, Observed). Not read: the closest
     /// target (`UseClosestTarget`, which no player facing entry sets) and the right stick (the
     /// record has none).
+    ///
+    /// The entry sees the clips installed by the record's start. Observed (live 2026-12-19 18:26
+    /// UTC, client state log): `Dodge_Roll_Fast` has `ApplyRotation` from 0 to 67 ms and
+    /// `ApplyRotation_PostDodge` from 167 ms, and the client turned its body in the roll's first
+    /// two records (2294: 144.5 to 150.1, then to 169.2 degrees as the camera turned) and by the
+    /// second marker from the sixth (1687, 2116 and 4922 still held in the fifth). Read at the
+    /// record's end, both came one record early, and roll 2294 went 19 degrees off.
     fn facing_of(
         &self,
         state: &RunnerState,
         frame: &CageFrame<'_>,
         index: usize,
     ) -> Option<BodyFacing> {
-        let world = RunnerWorld::of(self, state, frame)
-            .of_running(index)
-            .with_clips_now();
+        let world = RunnerWorld::of(self, state, frame).of_running(index);
         let on = |input: &str| {
             let held = !input.is_empty()
                 && self.virtual_input(input).map_or_else(
@@ -2429,7 +2433,7 @@ impl CageRunner {
         };
         let running = &state.running[index];
         let (at, (turn_rate, exponential, aim)) =
-            self.motion_entry(state, frame, index, |entry| match entry {
+            self.motion_entry(&world, index, |entry| match entry {
                 BodyMotion::InputFacing(facing) => {
                     let keys = [
                         on(&facing.inputs.right) - on(&facing.inputs.left),
@@ -2501,7 +2505,10 @@ impl CageRunner {
         frame: &CageFrame<'_>,
         index: usize,
     ) -> Option<DrivenStep> {
-        let (_, row) = self.motion_entry(state, frame, index, |entry| match entry {
+        let world = RunnerWorld::of(self, state, frame)
+            .of_running(index)
+            .with_clips_now();
+        let (_, row) = self.motion_entry(&world, index, |entry| match entry {
             BodyMotion::Driven(row) => Some(*row),
             _ => None,
         })?;
@@ -2509,7 +2516,7 @@ impl CageRunner {
             return None;
         }
         let keys = self
-            .motion_entry(state, frame, index, |entry| {
+            .motion_entry(&world, index, |entry| {
                 matches!(entry, BodyMotion::Keys(_)).then_some(())
             })
             .is_some();
@@ -11840,6 +11847,9 @@ mod tests {
         /// The plain case's way: the input itself, right of the camera.
         const PLAIN_WAY: [f32; 2] = [1.0, 0.0];
         const TURNED_CLOCKWISE_DEG: f32 = 1.0;
+        /// The client's frame of 1/30 s: record 1915 starts at 167 ms of the roll, where
+        /// `ApplyRotation_PostDodge` does.
+        const FRAME_US: u64 = 33_333;
         let layout = nw_content::layout::repo_layout();
         let runner = CageRunner::new(
             Arc::new(PlayerCage::load(&layout).expect("player cage")),
@@ -11860,7 +11870,7 @@ mod tests {
                     _ => {}
                 }
                 let frame = CageFrame {
-                    frame_us: FRAME_MS * US_PER_MS,
+                    frame_us: FRAME_US,
                     inputs: inputs.iter().map(|name| (*name).to_owned()).collect(),
                     weapon_classes: Vec::new(),
                     tags: HAND_TAGS.iter().map(|tag| (*tag).to_owned()).collect(),

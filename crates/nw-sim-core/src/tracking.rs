@@ -684,6 +684,11 @@ impl TrackedBody {
         self.character.set_blocks_not_aims(blocks_not_aims);
     }
 
+    /// The runner's block is still up ([`Character::set_block_up`]).
+    pub const fn set_block_up(&mut self, block_up: bool) {
+        self.character.set_block_up(block_up);
+    }
+
     /// The player's runner plays `Idle` on its base layer ([`Character::set_base_idle`]).
     pub const fn set_base_idle(&mut self, base_idle: bool) {
         self.character.set_base_idle(base_idle);

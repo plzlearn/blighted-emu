@@ -659,6 +659,13 @@ impl SlayerTrack {
         self.cage.state.tags()
     }
 
+    /// The Mannequin tag `tag` (any case) is on.
+    pub(super) fn tag_on(&self, tag: &str) -> bool {
+        self.cage_tags()
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(tag))
+    }
+
     /// The frame time of the newest record the script runner read, s: the client's, cut to the
     /// longest input frame ([`super::MAX_INPUT_FRAME_S`]); 0 before the first.
     pub(super) const fn newest_frame_s(&self) -> f32 {

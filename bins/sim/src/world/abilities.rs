@@ -10245,6 +10245,154 @@ mod tests {
                 }
             }
 
+            /// The player settings (message 2515) of a client whose strafe camera is off
+            /// (`LockedStrafeMovement`, bit 8 of the default settings): the keys turn the body
+            /// and move it along its own facing (live 2026-12-19, the settings a client sent).
+            const STRAFE_CAMERA_OFF: u32 = 0x96c9;
+
+            /// `driven` with the strafe camera off, at the client's frame time, running on
+            /// `device` until it sprints.
+            fn sprints_with_the_strafe_camera_off(
+                mut driven: Driven,
+                device: InputDevice,
+            ) -> Driven {
+                const SPRINT_RECORDS: usize = 60;
+                driven.device = device;
+                driven.frame_s = CLIENT_FRAME_S;
+                driven
+                    .world
+                    .world
+                    .get_mut::<Player>(driven.entity)
+                    .expect("player")
+                    .slayer
+                    .set_settings(STRAFE_CAMERA_OFF);
+                match device {
+                    InputDevice::Keys => driven.hold(ClientKey::Forward),
+                    InputDevice::Pad => driven.tilt([0.0, 1.0]),
+                }
+                for _ in 0..SPRINT_RECORDS {
+                    driven.read(&[]);
+                }
+                driven
+            }
+
+            /// Whether action `name` runs.
+            fn runs(driven: &Driven, name: &str) -> bool {
+                driven
+                    .running()
+                    .iter()
+                    .any(|action| action.split(':').next() == Some(name))
+            }
+
+            /// A roll with the strafe camera off turns toward the camera in its first two
+            /// records, then goes straight on however far the camera turns, and a sprint turned
+            /// about follows it (`Sprint_180_Turn`). Observed (live 2026-12-19 18:26 UTC, client
+            /// state log, roll 2294 and 11 like it): the body turned from 144.5 to 150.1 and to
+            /// 169.2 degrees in the roll's first two records (0.8 of the way each) and kept that
+            /// facing to its end. Ours turned in the first record only, then after the camera:
+            /// the roll bent up to 1.4 m away, `Sprint` followed it, and the client was pulled
+            /// over after each roll.
+            #[test]
+            fn a_roll_keeps_its_way_as_the_camera_turns_about_with_keyboard_and_controller() {
+                use crate::combat::test_support::RAPIER;
+                /// `TurnRate` of the roll's `ApplyRotation` facing, a record of 1/30 s.
+                const ROLL_TURN_SHARE: f32 = 0.8;
+                /// The camera's turn in the roll's second record, then in each one after it.
+                const FIRST_TURN: f32 = 0.4;
+                const NEXT_TURN: f32 = 0.9;
+                const NEXT_TURNS: usize = 3;
+                const ROLL_RECORDS: usize = 25;
+                const YAW_SLACK: f32 = 0.01;
+                for device in [InputDevice::Keys, InputDevice::Pad] {
+                    let mut driven = sprints_with_the_strafe_camera_off(
+                        Driven::new(RETAIL, &[Armed::of(RAPIER, &[])]),
+                        device,
+                    );
+                    let yaw = |driven: &Driven| driven.player().tracked.body_yaw().expect("yaw");
+                    driven.read(&[ClientKey::Dodge]);
+                    assert!(runs(&driven, "Dodge"), "{device:?}: it rolls");
+                    let first = yaw(&driven);
+                    driven.view.yaw += FIRST_TURN;
+                    driven.read(&[]);
+                    let way = yaw(&driven);
+                    let turned = (driven.view.yaw - first) * ROLL_TURN_SHARE;
+                    assert!(
+                        (way - first - turned).abs() < YAW_SLACK,
+                        "{device:?}: the second record turns it {turned} rad: {first} to {way}"
+                    );
+                    let mut after = None;
+                    for record in 0..ROLL_RECORDS {
+                        if record < NEXT_TURNS {
+                            driven.view.yaw += NEXT_TURN;
+                        }
+                        driven.read(&[]);
+                        if !runs(&driven, "Dodge") {
+                            after = Some(driven.running());
+                            break;
+                        }
+                        assert!(
+                            (yaw(&driven) - way).abs() < YAW_SLACK,
+                            "{device:?}: straight on in record {record}: {way} to {}",
+                            yaw(&driven)
+                        );
+                    }
+                    let after = after.expect("the roll ends");
+                    assert!(
+                        after
+                            .iter()
+                            .any(|action| action.starts_with("Sprint_180_Turn:")),
+                        "{device:?}: the turn about after the roll: {after:?}"
+                    );
+                }
+            }
+
+            /// A block let go while moving with the strafe camera off goes back to the sprint as
+            /// the block lowers. Observed (live 2026-12-19 18:27 UTC, client state log, records
+            /// 2698 to 2705): the client walked on at the block pace until its block lowered and
+            /// then played `Sprint_Start`. Ours sped up from the release on, so it was over
+            /// 5 m/s in `Nav_Start`, which set `Sprint` with neither sprint started, and it stayed
+            /// in the strafe for as long as the keys were held.
+            #[test]
+            fn a_block_let_go_while_moving_sprints_again_with_keyboard_and_controller() {
+                use crate::combat::test_support::RAPIER;
+                const BLOCKING_TAG: &str = "Blocking";
+                const BLOCK_RECORDS: usize = 30;
+                /// The block's lowering at most.
+                const LOWER_RECORDS: usize = 20;
+                /// The client's sprint start, records after its block was down.
+                const SPRINT_WITHIN_RECORDS: usize = 2;
+                for device in [InputDevice::Keys, InputDevice::Pad] {
+                    let mut driven = sprints_with_the_strafe_camera_off(
+                        Driven::new(RETAIL, &[Armed::of(RAPIER, &[])]),
+                        device,
+                    );
+                    let blocks = |driven: &Driven| driven.player().slayer.tag_on(BLOCKING_TAG);
+                    driven.hold(RIGHT_BUTTON);
+                    for _ in 0..BLOCK_RECORDS {
+                        driven.read(&[]);
+                    }
+                    assert!(blocks(&driven), "{device:?}: it blocks");
+                    driven.let_go(RIGHT_BUTTON);
+                    let mut lowers = 0;
+                    while blocks(&driven) {
+                        driven.read(&[]);
+                        lowers += 1;
+                        assert!(lowers <= LOWER_RECORDS, "{device:?}: the block lowers");
+                    }
+                    let mut seen = Vec::new();
+                    for _ in 0..SPRINT_WITHIN_RECORDS {
+                        driven.read(&[]);
+                        seen.push(driven.running());
+                    }
+                    assert!(
+                        seen.iter()
+                            .flatten()
+                            .any(|action| action.starts_with("Sprint_Start:")),
+                        "{device:?}: the sprint starts once the block is down: {seen:?}"
+                    );
+                }
+            }
+
             /// A bow aim let go with forward held sprints again within 3 records. Observed
             /// (retail client trace 2026-12-16 d): `Sprint_Start_Bow` 3 records after the release
             /// in 2 of 2. Live 2026-12-17 records 3861, 3934 and 4149: ours kept `Strafe_Bow` to

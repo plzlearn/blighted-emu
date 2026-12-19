@@ -31,8 +31,8 @@ use nw_sim_core::Intent;
 /// `IfAnalogInput AnalogInput="LeftAnalog" MinInputMagnitude="0.10"`).
 pub(super) const NAV_STICK_MIN_TILT: f32 = 0.10;
 
-/// Where a player faces, as other players see it. A game pad player's script runner reads the
-/// body's own yaw instead ([`super::cage::runner_facing_yaw`]).
+/// Where a player faces, as other players see it. The player's script runner reads the body's
+/// own yaw instead ([`super::cage::runner_facing_yaw`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct Facing {
     /// The yaw it faces (the camera yaw convention); `None` before its first view.
