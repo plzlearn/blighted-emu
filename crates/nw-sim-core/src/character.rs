@@ -131,7 +131,30 @@ pub const FALL_GRAVITY_MPS2: f32 = 9.76;
 const MOVING_JUMP_PULL: AirPull = AirPull {
     rising_mps2: GRAVITY_MPS2,
     falling_mps2: FALL_GRAVITY_MPS2,
+    settles: true,
 };
+/// How much faster than its pull alone makes it a plain moving jump goes down in the record its
+/// rise ends in, m/s, and how fast that dies out, per m/s of the fall's own speed
+/// ([`top_settle_mps`]). Observed (client log of the native extension, live 2026-12-19, the
+/// heights of 22 running jumps, equal to the millimeter from jump to jump): the client's body
+/// went down 17, 30, 35, 42, 51, 59, 69, 79, 89, 98 and 108 mm in the records 14 to 24 after the
+/// jump key, where the pull alone gave -5, 8, 19, 29, 40, 51, 62, 73, 84, 94 and 105 mm: 0.12 m
+/// lower at the end, a record of the fall. Inferred: the jump clip's root motion, which ends at
+/// `Enable_Gravity` (400 ms), blends out downward.
+const TOP_SETTLE_MPS: f32 = 0.72;
+/// See [`TOP_SETTLE_MPS`].
+const TOP_SETTLE_FADE_S_PER_M: f32 = 0.61;
+
+/// The speed down a plain moving jump has on top of its pull's, in a record after which the
+/// pull alone moves it at `rise_mps` (below 0: down), m/s ([`TOP_SETTLE_MPS`]).
+fn top_settle_mps(rise_mps: f32) -> f32 {
+    if rise_mps < 0.0 {
+        TOP_SETTLE_MPS * (rise_mps * TOP_SETTLE_FADE_S_PER_M).exp()
+    } else {
+        0.0
+    }
+}
+
 /// The scales of a pad jump's rise for each `JumpModType`, along the ground plane and up
 /// (Observed: `FUN_1418cb800` builds the client's jump table, keyed by the CRC-32 of the lowercase
 /// type name; `FUN_1423f5430` reads its first vector through `FUN_142150ae0` each update, times
@@ -1385,6 +1408,8 @@ enum Vertical {
 struct AirPull {
     rising_mps2: f32,
     falling_mps2: f32,
+    /// The body settles from its top ([`top_settle_mps`]).
+    settles: bool,
 }
 
 impl AirPull {
@@ -1393,6 +1418,7 @@ impl AirPull {
         Self {
             rising_mps2: pull_mps2,
             falling_mps2: pull_mps2,
+            settles: false,
         }
     }
 }
@@ -4636,13 +4662,17 @@ impl Character {
         next.z += rise * rising_s - pull.rising_mps2 * rising_s * rising_s / 2.0
             + rise_at_top * falling_s
             - pull.falling_mps2 * falling_s * falling_s / 2.0;
+        let rise_after = rise_at_top - pull.falling_mps2 * falling_s;
+        if pull.settles {
+            next.z -= top_settle_mps(rise_after) * dt_s;
+        }
         let feet_m = self.position.z.max(next.z);
         match ground.floor_at(next.x, next.y, feet_m + STEP_UP_M - FLOOR_SEARCH_ABOVE_M) {
             Some(floor) if next.z <= floor => {
                 next.z = floor;
                 None
             }
-            Some(_) => Some(rise_at_top - pull.falling_mps2 * falling_s),
+            Some(_) => Some(rise_after),
             None => {
                 next.z = self.position.z;
                 None
@@ -6336,8 +6366,8 @@ mod tests {
             .collect()
     }
 
-    /// A moving jump rises with the jump's pull and falls from its top as from an edge
-    /// ([`FALL_GRAVITY_MPS2`]); a standing jump keeps the jump's pull ([`GRAVITY_MPS2`]) to its
+    /// A moving jump rises with the jump's pull and falls from its top as the client's does: as
+    /// from an edge ([`FALL_GRAVITY_MPS2`]) with a settle at first ([`top_settle_mps`]); a standing jump keeps the jump's pull ([`GRAVITY_MPS2`]) to its
     /// landing. Observed: the retail moving jumps of the own ledgers fell from their top at a
     /// median 9.71 m/s²; live 2026-12-18 02:30 UTC (records 3853 and 4076), the server kept the
     /// rise's pull, landed a record early and took the client over into its landing roll in the
@@ -6347,6 +6377,15 @@ mod tests {
         const RUN_RECORDS: usize = 30;
         /// The pull's room for the float steps of the heights, m/s².
         const PULL_ROOM_MPS2: f32 = 0.05;
+        /// How far the client's body went down in each record from
+        /// [`FIRST_DOWN_RECORD`] on, mm ([`TOP_SETTLE_MPS`]).
+        const CLIENT_DOWN_MM: [f32; 11] = [
+            17.0, 30.0, 35.0, 42.0, 51.0, 59.0, 69.0, 79.0, 89.0, 98.0, 108.0,
+        ];
+        /// The record after the jump key's in which the client first went down.
+        const FIRST_DOWN_RECORD: usize = 14;
+        /// The room for the log's millimeters and the fit.
+        const DOWN_ROOM_MM: f32 = 4.0;
         for (run_keys, jump_keys) in devices(1, 0, |_| ())
             .into_iter()
             .zip(devices(1, 0, |keys| keys.jump = true))
@@ -6355,12 +6394,13 @@ mod tests {
             for _ in 0..RUN_RECORDS {
                 character.step(run_keys, &Flat, SEA);
             }
-            let pulls = pulls_after_top(&jump_heights(&mut character, jump_keys));
-            assert!(!pulls.is_empty());
-            for pull in pulls {
+            let heights = jump_heights(&mut character, jump_keys);
+            for (after, down_mm) in CLIENT_DOWN_MM.into_iter().enumerate() {
+                let record = FIRST_DOWN_RECORD + after;
+                let ours_mm = (heights[record] - heights[record + 1]) * 1_000.0;
                 assert!(
-                    (pull - FALL_GRAVITY_MPS2).abs() < PULL_ROOM_MPS2,
-                    "moving: {pull}"
+                    (ours_mm - down_mm).abs() < DOWN_ROOM_MM,
+                    "record {record}: {ours_mm} mm, the client {down_mm} mm"
                 );
             }
         }

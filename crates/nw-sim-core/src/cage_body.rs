@@ -135,8 +135,9 @@ const IMMOBILIZED_SCALE: f64 = 1.5;
 /// client function is Unknown. Observed (live 2026-12-08 10:44:12 UTC, records 720 to 731): the
 /// body stepped 0.28 m up onto a ledge and dropped about 0.45 m; the client sprinted on with no
 /// `Fall`, ours played `Fall` (2582) for nine records because it answered "off the floor" alone.
-const HEIGHT_TO_GROUND_TEST: &str = "HeightToGround";
-const ACTIVATION_HEIGHT_ATTRIBUTE: &str = "ActivationHeight";
+pub(crate) const HEIGHT_TO_GROUND_TEST: &str = "HeightToGround";
+/// See [`HEIGHT_TO_GROUND_TEST`].
+pub(crate) const ACTIVATION_HEIGHT_ATTRIBUTE: &str = "ActivationHeight";
 /// `IfWaterDepth WaterDepth Comparison`: the water's depth at the body against a depth class.
 const WATER_DEPTH_TEST: &str = "IfWaterDepth";
 const WATER_DEPTH_ATTRIBUTE: &str = "WaterDepth";

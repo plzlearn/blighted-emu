@@ -10284,6 +10284,117 @@ mod tests {
                     .any(|action| action.split(':').next() == Some(name))
             }
 
+            /// The fragment the upper-body layer plays.
+            fn upper_fragment(driven: &Driven) -> Option<String> {
+                const UPPER_LAYER: u8 = 1;
+                driven
+                    .player()
+                    .slayer
+                    .cage_plays()
+                    .iter()
+                    .find(|play| play.layer == UPPER_LAYER)
+                    .map(|play| play.fragment.clone())
+            }
+
+            /// A tapped block stays up for 9 records after its start and ends in the tenth with no
+            /// lower, whatever time the server runs at, with keyboard and controller. Observed
+            /// (live 2026-12-19, client log of the native extension, 30 and more taps of 1 to 4
+            /// records): the client played `Block_UpperBody` to record 9 and nothing in record 10;
+            /// ours played `Block_UpperBody_Lower` from record 9 or 10 and took the client over
+            /// twice at each tap.
+            #[test]
+            fn a_tapped_block_ends_in_the_client_s_record_with_no_lower_with_keyboard_and_controller()
+             {
+                const BLOCK: &str = "Block_UpperBody";
+                const LOWER: &str = "Block_UpperBody_Lower";
+                const HELD_RECORDS: usize = 9;
+                const LATER_RECORDS: usize = 5;
+                for device in [InputDevice::Keys, InputDevice::Pad] {
+                    for tap_records in 1..=4 {
+                        // The world ticks at any time in the record.
+                        for tick_after_ms in [0, 16, 33] {
+                            let case =
+                                format!("{device:?} {tap_records} records, {tick_after_ms} ms");
+                            let mut driven = sprints_with_the_strafe_camera_off(
+                                Driven::new(
+                                    RETAIL,
+                                    &[Armed::of(crate::combat::test_support::RAPIER, &[])],
+                                ),
+                                device,
+                            );
+                            driven.tick_after_ms = tick_after_ms;
+                            driven.hold(RIGHT_BUTTON);
+                            let mut seen = Vec::new();
+                            for record in 0..HELD_RECORDS + LATER_RECORDS {
+                                if record == tap_records {
+                                    driven.let_go(RIGHT_BUTTON);
+                                }
+                                driven.read(&[]);
+                                seen.push(upper_fragment(&driven));
+                            }
+                            let start = seen
+                                .iter()
+                                .position(|play| {
+                                    play.as_deref().is_some_and(|play| play.starts_with(BLOCK))
+                                })
+                                .unwrap_or_else(|| panic!("{case}: the block plays: {seen:?}"));
+                            assert_eq!(
+                                seen.get(start + HELD_RECORDS).cloned().flatten().as_deref(),
+                                Some(BLOCK),
+                                "{case}: {seen:?}"
+                            );
+                            assert!(
+                                seen[start + HELD_RECORDS + 1..].iter().all(|play| {
+                                    !play.as_deref().is_some_and(|play| play.starts_with(BLOCK))
+                                }) && !seen.iter().flatten().any(|play| play == LOWER),
+                                "{case}: {seen:?}"
+                            );
+                        }
+                    }
+                }
+            }
+
+            /// A running jump on flat ground lands 26 records after its key, when the feet are
+            /// nearly on the floor, with keyboard and controller. Observed (live 2026-12-19, client
+            /// log of the native extension): 5 of 6 such jumps the server did not correct landed
+            /// so (one at 25); ours landed at record 22 or 23, over half a meter up, and took the
+            /// client over at each running jump. A second jump 34 records after the first lifts off
+            /// too (record 1624 after 1590): ours came down a record late, inside its jump delay,
+            /// and played that jump on the floor.
+            #[test]
+            fn a_running_jump_lands_in_the_client_s_record_with_keyboard_and_controller() {
+                const LANDING_RECORD: usize = 26;
+                const SECOND_JUMP_RECORD: usize = 34;
+                const LIFT_M: f32 = 0.9;
+                for device in [InputDevice::Keys, InputDevice::Pad] {
+                    let mut driven = sprints_with_the_strafe_camera_off(
+                        Driven::new(
+                            RETAIL,
+                            &[Armed::of(crate::combat::test_support::RAPIER, &[])],
+                        ),
+                        device,
+                    );
+                    let floor_m = driven.place().z;
+                    driven.world.ground = Arc::new(nw_sim_core::test_support::FlatGround(floor_m));
+                    for jump in ["first", "second"] {
+                        let case = format!("{device:?} {jump}");
+                        driven.read(&[ClientKey::Jump]);
+                        assert!(runs(&driven, "Jump"), "{case}: {:?}", driven.running());
+                        let mut landing = None;
+                        let mut top_m = floor_m;
+                        for record in 1..SECOND_JUMP_RECORD {
+                            driven.read(&[]);
+                            top_m = top_m.max(driven.place().z);
+                            if landing.is_none() && runs(&driven, "Land_Sprint") {
+                                landing = Some(record);
+                            }
+                        }
+                        assert!(top_m - floor_m > LIFT_M, "{case}: lifts {top_m}");
+                        assert_eq!(landing, Some(LANDING_RECORD), "{case}");
+                    }
+                }
+            }
+
             /// A roll with the strafe camera off turns toward the camera in its first two
             /// records, then goes straight on however far the camera turns, and a sprint turned
             /// about follows it (`Sprint_180_Turn`). Observed (live 2026-12-19 18:26 UTC, client
