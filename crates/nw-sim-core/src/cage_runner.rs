@@ -262,6 +262,8 @@ const POSTURE_FRAGMENT: &str = "Dodge_PostureTransition";
 const BLOCK_HOLD_EFFECT: &str = "Block_ForceBlock_Timer";
 /// See [`BLOCK_HOLD_EFFECT`].
 const BLOCK_HOLD_MS: u64 = 300;
+/// How the block's fragments begin (`playeractions_block.actionlist`).
+const BLOCK_FRAGMENT: &str = "Block_UpperBody";
 /// The status effect that keeps the next jump off after a sprint landing (`Land_Sprint` puts it
 /// on as it starts; the jump's gate takes the press before it only at the `Land_To_Jump`
 /// marker), and its time, ms. The runner counts it on its own clock, from the start of the
@@ -605,19 +607,24 @@ fn landed_fragment(fragment: &str, from: FromJump) -> &str {
 }
 
 /// The `HeightToGround` test `test` as it reads while the body layer shows the jump
-/// ([`JUMP_LANDING_HEIGHT`]): of the height after the record's move, with its activation height,
-/// when it is higher, brought down to that.
+/// ([`JUMP_LANDING_HEIGHT`]): with an activation height over that one, of the height after the
+/// record's move, its activation height brought down to that one; a lower one as it is
+/// written. `Fall` ends at 0.01 m: read after the move, it ended in the record that brought the
+/// feet from over 0.11 m to the floor, took its `Normal` tag off before the landing read it, and
+/// about half of the drops of 0.3 to 2.3 m played no landing.
 fn from_the_jump(test: &EngineTest) -> EngineTest {
     let landing_m = JUMP_LANDING_HEIGHT.parse::<f32>().unwrap_or_default();
     let mut lowered = test.clone();
+    if !test
+        .attribute(ACTIVATION_HEIGHT_ATTRIBUTE)
+        .and_then(|height| height.trim().parse::<f32>().ok())
+        .is_some_and(|height| height > landing_m)
+    {
+        return lowered;
+    }
     HEIGHT_AFTER_MOVE_TEST.clone_into(&mut lowered.name);
     for (name, value) in &mut lowered.attributes {
-        if name == ACTIVATION_HEIGHT_ATTRIBUTE
-            && value
-                .trim()
-                .parse::<f32>()
-                .is_ok_and(|height| height > landing_m)
-        {
+        if name == ACTIVATION_HEIGHT_ATTRIBUTE {
             JUMP_LANDING_HEIGHT.clone_into(value);
         }
     }
@@ -802,6 +809,28 @@ const BOW_HIP_FIRE_FRAGMENT: &str = "Bow_Shoot_HipFire";
 const PREVENT_NAV_MARKER: &str = "PreventNav";
 /// The move keys of the lists (the `Keys` of their `AnalogInput` tests).
 const MOVE_KEY_INPUTS: [&str; 4] = ["ForwardNav", "moveback", "moveleft", "moveright"];
+
+/// The marker of a `Nav_Stop` row in which the move actions start again.
+const RESUME_NAV_MARKER: &str = "ResumeNav";
+/// The keyboard's strafe camera setting (`IfPlayerSetting`).
+pub const STRAFE_SETTING: &str = "LockedStrafeMovement";
+/// The walk's action and the sprint's turn the other way (`playeractions_nav.actionlist`,
+/// `playeractions_sprint.actionlist`).
+const NAV_ACTION: &str = "Nav";
+/// See [`NAV_ACTION`].
+const SPRINT_TURN_ABOUT_ACTION: &str = "Sprint_180_Turn";
+/// How far from straight behind the body the keys may point for the turn, degrees (its
+/// activation's `IfAnalogInput`: 180 and 45).
+const TURNABOUT_TOLERANCE_DEG: f32 = 45.0;
+
+/// The way the move keys point (right and forward) in this record; `None` with none held and
+/// with two that cancel out.
+fn keys_way(state: &RunnerState) -> Option<[f32; 2]> {
+    let [forward, back, left, right] =
+        MOVE_KEY_INPUTS.map(|key| f32::from(u8::from(state.input_in(0, key, false))));
+    let way = [right - left, forward - back];
+    (way != [0.0, 0.0]).then_some(way)
+}
 
 /// A move key ([`MOVE_KEY_INPUTS`]) or the stick is held in this record.
 fn holds_a_move(state: &RunnerState, frame: &CageFrame<'_>) -> bool {
@@ -1439,6 +1468,9 @@ pub struct RunnerState {
     /// fragment started at and the start of the record it gave way in, microseconds.
     #[serde(default)]
     sprint_stop_gave_way: Option<(u64, u64)>,
+    /// The keys' way out of the sprint stop ([`CageRunner::note_turnabout`]).
+    #[serde(default)]
+    turnabout: Option<Turnabout>,
     /// The body layer's clip after the record before ([`CageRunner::layers`]).
     #[serde(default)]
     body_clip: Option<BodyClip>,
@@ -1725,6 +1757,19 @@ impl BlockHold {
     const fn on_at(self, at_us: u64) -> bool {
         span_ms(self.since_us, at_us) < BLOCK_HOLD_MS
     }
+}
+
+/// Where a key that comes back in a sprint's stop is, with the strafe camera off
+/// ([`CageRunner::note_turnabout`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum Turnabout {
+    /// The stop gives way in this record: the strafe plays, and no sprint starts.
+    GivesWay {
+        /// The keys point behind the body: the turn about follows.
+        about: bool,
+    },
+    /// The record after it: the turn about starts.
+    Turns,
 }
 
 /// What a fall right after a jump shows on the full-body layer
@@ -3617,6 +3662,7 @@ impl CageRunner {
         state.body_held = None;
         let (mut asked, mut finished) = self.go_on(state, frame, GoOn::Every);
         self.note_sprint_stop(state, frame);
+        self.note_turnabout(state, frame);
         for _ in 0..RECORD_WALKS {
             let queue = self.queue(state, frame, &asked, &finished);
             let started = self.start(state, frame, &queue, &asked);
@@ -4042,6 +4088,20 @@ impl CageRunner {
         })
     }
 
+    /// Whether a block that ends in this record on the move gives way to the sprint with no
+    /// lower: one whose hold reads over now, and with the strafe camera off also one whose key
+    /// is let go later. Observed (client log of the native extension, live 2026-12-20): 34 of 34
+    /// blocks on the run whose key went up past the hold, after presses in a row or a hold of 31
+    /// or 494 records, ended with no `Block_UpperBody_Lower`; ours played it for one record.
+    fn block_gives_way(&self, state: &RunnerState, frame: &CageFrame<'_>) -> bool {
+        let over = state
+            .block_hold
+            .is_some_and(|hold| !hold.on_at(state.record_start_us));
+        holds_a_move(state, frame)
+            && (Self::block_hold_ends_now(state, frame)
+                || (over && !self.setting_on(frame.settings, STRAFE_SETTING)))
+    }
+
     /// Whether the running action at `index` was installed in this record by a transition
     /// clip's hand-on ([`CageRunner::hand_on`]).
     fn handed_now(state: &RunnerState, index: usize) -> bool {
@@ -4227,8 +4287,8 @@ impl CageRunner {
             // with no move key played `Block_UpperBody_Lower` from that record, 30 and more
             // taps on the run played none.
             let hold_ends_it = deactivated
-                && Self::block_hold_ends_now(state, frame)
-                && holds_a_move(state, frame);
+                && running.fragment.starts_with(BLOCK_FRAGMENT)
+                && self.block_gives_way(state, frame);
             let candidate = row.transitions.iter().enumerate().find(|(at, transition)| {
                 !hold_ends_it
                     && waiting.is_none_or(|exit| exit.transition != *at)
@@ -4513,6 +4573,72 @@ impl CageRunner {
         }
     }
 
+    /// Notes where the move keys are in a sprint's stop with the strafe camera off: our rule,
+    /// from the client's states, not from its code. The stop gives way in the first record, with
+    /// the keys pointing somewhere, whose start is at or past the end of its row's `PreventNav`
+    /// marker: that record plays `Strafe`, and the next one `Sprint_180_Turn` when the keys point
+    /// behind the body, whatever speed the body has left. Observed (client log of the native
+    /// extension, live 2026-12-20, some 40 turns): at a key in the stop's fourth record or later
+    /// (10 of 10) the client played `Strafe` in the key's record, also for the old way's key,
+    /// and the turn after it (at 3 m/s); at a key before that it stayed in the stop. Ours
+    /// turned in the key's record inside the marker, or stayed in the stop for 8 records past
+    /// it, and took the client over at 33 turns. Unknown: which test of the client's holds the
+    /// turn off (its activation has no `PreventNav` test).
+    fn note_turnabout(&self, state: &mut RunnerState, frame: &CageFrame<'_>) {
+        let before = state.turnabout.take();
+        if frame.stick.is_some() || self.setting_on(frame.settings, STRAFE_SETTING) {
+            return;
+        }
+        let Some([right, forward]) = keys_way(state) else {
+            return;
+        };
+        let gives_way = self
+            .sprint_stop(state, frame)
+            .is_some_and(|(stop_us, prevent_end_ms)| {
+                span_ms(stop_us, state.record_start_us) >= prevent_end_ms
+            })
+            && RunnerWorld::of(self, state, frame).marker(RESUME_NAV_MARKER);
+        state.turnabout = if gives_way {
+            let off_deg =
+                (right.atan2(forward).to_degrees() - frame.body_turn_deg - 180.0).rem_euclid(360.0);
+            Some(Turnabout::GivesWay {
+                about: off_deg.min(360.0 - off_deg) <= TURNABOUT_TOLERANCE_DEG,
+            })
+        } else {
+            (before == Some(Turnabout::GivesWay { about: true })).then_some(Turnabout::Turns)
+        };
+    }
+
+    /// Whether the turn out of a sprint stop starts `entry` (`Some(true)`), holds it off
+    /// (`Some(false)`) or leaves it to its activation ([`Self::note_turnabout`]).
+    fn turnabout_starts(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        entry: usize,
+    ) -> Option<bool> {
+        let name = &self.action(entry).name;
+        let turns = name.eq_ignore_ascii_case(SPRINT_TURN_ABOUT_ACTION);
+        match state.turnabout {
+            Some(Turnabout::GivesWay { .. }) => {
+                let sprints = SPRINT_ACTIONS
+                    .iter()
+                    .any(|sprint| sprint.eq_ignore_ascii_case(name));
+                if turns || sprints {
+                    Some(false)
+                } else {
+                    name.eq_ignore_ascii_case(NAV_ACTION).then_some(true)
+                }
+            }
+            Some(Turnabout::Turns) => turns.then_some(true),
+            None => (turns
+                && frame.stick.is_none()
+                && !self.setting_on(frame.settings, STRAFE_SETTING)
+                && self.sprint_stop(state, frame).is_some())
+            .then_some(false),
+        }
+    }
+
     /// The running `Nav_Stop` on a `Sprint` row: the runner clock its fragment started at,
     /// microseconds, and the end of its row's `PreventNav` marker, ms.
     fn sprint_stop(&self, state: &RunnerState, frame: &CageFrame<'_>) -> Option<(u64, u64)> {
@@ -4613,12 +4739,16 @@ impl CageRunner {
             // The actions the queue took before this one wait already
             // (`IfActionStatus Pending`).
             let world = RunnerWorld::of_queue(self, state, frame);
-            let activates = state.kept.contains(&entry)
-                || self
-                    .action(entry)
-                    .activation
-                    .as_ref()
-                    .is_some_and(|condition| condition.holds_in(&world));
+            let activates = self
+                .turnabout_starts(state, frame, entry)
+                .unwrap_or_else(|| {
+                    state.kept.contains(&entry)
+                        || self
+                            .action(entry)
+                            .activation
+                            .as_ref()
+                            .is_some_and(|condition| condition.holds_in(&world))
+                });
             if activates && self.grid_lets(state, frame, entry) {
                 queue.push(entry);
                 Self::wait(state, entry);
@@ -5527,7 +5657,7 @@ impl CageRunner {
                     state.jump_delay_since_us = Some(state.record_start_us);
                 }
                 if holds_block(removes) {
-                    if Self::block_hold_ends_now(state, frame) && holds_a_move(state, frame) {
+                    if self.block_gives_way(state, frame) {
                         state.sprint_waits_us = Some(state.clock_us);
                     }
                     state.block_hold = None;

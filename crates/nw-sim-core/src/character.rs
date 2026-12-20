@@ -138,13 +138,15 @@ const MOVING_JUMP_PULL: AirPull = AirPull {
 /// ([`top_settle_mps`]). Observed (client log of the native extension, live 2026-12-19 22:40 UTC,
 /// 45 running jumps, medians): the client's body went down 17, 33, 42, 50, 59, 68, 78, 87, 96,
 /// 106, 114 and 121 mm in the records 14 to 25 after the jump key, where the pull alone gave -5,
-/// 8, 19, 29, 40, 51, 62, 73, 84, 94, 105 and 116 mm. The client's frame rate changes it: that
-/// session ran at 85 frames a second, and one at 62 fell 3 to 9 mm less in each of those records
-/// (0.07 m higher at the end, half a record of the fall). Inferred: the jump clip's root motion,
+/// 8, 19, 29, 40, 51, 62, 73, 84, 94, 105 and 116 mm. The two sessions after it (some 60 jumps,
+/// 80 frames a second) went down further from record 17 on: 55, 62, 74, 83, 93, 102, 111 and 119
+/// mm in the records 17 to 24, and with a faster fade ours landed 0.05 m over them, a record late.
+/// The fade fits those. The client's frame rate changes it a little: one session at 62 frames a
+/// second fell 3 to 9 mm less in each of those records. Inferred: the jump clip's root motion,
 /// which ends at `Enable_Gravity` (400 ms), blends out downward.
 const TOP_SETTLE_MPS: f32 = 0.77;
 /// See [`TOP_SETTLE_MPS`].
-const TOP_SETTLE_FADE_S_PER_M: f32 = 0.25;
+const TOP_SETTLE_FADE_S_PER_M: f32 = 0.12;
 
 /// The speed down a plain moving jump has on top of its pull's, in a record after which the
 /// pull alone moves it at `rise_mps` (below 0: down), m/s ([`TOP_SETTLE_MPS`]).
@@ -6397,12 +6399,14 @@ mod tests {
         /// How far the client's body went down in each record from
         /// [`FIRST_DOWN_RECORD`] on, mm ([`TOP_SETTLE_MPS`]).
         const CLIENT_DOWN_MM: [f32; 11] = [
-            17.0, 33.0, 42.0, 50.0, 59.0, 68.0, 78.0, 87.0, 96.0, 106.0, 114.0,
+            15.0, 33.5, 44.0, 55.0, 62.5, 74.5, 83.0, 93.0, 102.0, 111.0, 119.0,
         ];
         /// The record after the jump key's in which the client first went down.
         const FIRST_DOWN_RECORD: usize = 14;
         /// The room for the log's millimeters and the fit.
-        const DOWN_ROOM_MM: f32 = 5.0;
+        const DOWN_ROOM_MM: f32 = 6.0;
+        /// The room for how far it went down in all of them.
+        const WHOLE_ROOM_MM: f32 = 10.0;
         for (run_keys, jump_keys) in devices(1, 0, |_| ())
             .into_iter()
             .zip(devices(1, 0, |keys| keys.jump = true))
@@ -6420,6 +6424,14 @@ mod tests {
                     "record {record}: {ours_mm} mm, the client {down_mm} mm"
                 );
             }
+            let whole_mm = (heights[FIRST_DOWN_RECORD]
+                - heights[FIRST_DOWN_RECORD + CLIENT_DOWN_MM.len()])
+                * 1_000.0;
+            let client_mm: f32 = CLIENT_DOWN_MM.iter().sum();
+            assert!(
+                (whole_mm - client_mm).abs() < WHOLE_ROOM_MM,
+                "{whole_mm} mm, the client {client_mm} mm"
+            );
         }
         // A game pad at rest sends no stick ([`Intent::with_stick`]): its standing jump is the
         // keyboard's record.

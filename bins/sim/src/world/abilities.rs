@@ -10418,6 +10418,139 @@ mod tests {
                 }
             }
 
+            /// A sprint turned about by the keys with the strafe camera off stays in its stop to
+            /// the end of the stop's `PreventNav` marker, plays `Strafe` for the record the stop
+            /// gives way in, then turns; a key back the old way plays the same `Strafe` and no
+            /// turn. Observed (live 2026-12-20, client log of the native extension, some 40
+            /// turns): ours turned inside the marker or stayed in the stop for 8 records.
+            #[test]
+            fn keys_turned_about_in_a_sprint_stop_strafe_for_a_record_then_turn() {
+                use crate::combat::test_support::RAPIER;
+                const STOP: &str = "Nav_Stop";
+                const STRAFE: &str = "Strafe";
+                const TURN: &str = "Sprint_180_Turn";
+                /// The stop's records before it gives way (`PreventNav`, 100 ms).
+                const STOP_RECORDS: usize = 3;
+                const TURN_RECORDS: usize = 3;
+                for (old, new) in [
+                    (ClientKey::Forward, ClientKey::Back),
+                    (ClientKey::Left, ClientKey::Right),
+                ] {
+                    for both_held in [false, true] {
+                        for stopped in 1..=STOP_RECORDS + 2 {
+                            for key in [new, old] {
+                                if both_held && key == old {
+                                    continue;
+                                }
+                                let case = format!("{old:?} to {key:?}, {both_held} {stopped}");
+                                let mut driven = sprints_with_the_strafe_camera_off(
+                                    Driven::new(RETAIL, &[Armed::of(RAPIER, &[])]),
+                                    InputDevice::Keys,
+                                );
+                                if old != ClientKey::Forward {
+                                    driven.let_go(ClientKey::Forward);
+                                    driven.hold(old);
+                                    for _ in 0..2 * STOP_RECORDS * STOP_RECORDS {
+                                        driven.read(&[]);
+                                    }
+                                }
+                                let mut plays = Vec::new();
+                                let mut read = |driven: &mut Driven, records: usize| {
+                                    for _ in 0..records {
+                                        driven.read(&[]);
+                                        plays.push(body_fragment(driven).unwrap_or_default());
+                                    }
+                                };
+                                if both_held {
+                                    driven.hold(new);
+                                } else {
+                                    driven.let_go(old);
+                                }
+                                read(&mut driven, stopped);
+                                if both_held {
+                                    driven.let_go(old);
+                                } else {
+                                    driven.hold(key);
+                                }
+                                let gives_way = stopped.max(STOP_RECORDS);
+                                read(&mut driven, gives_way - stopped + 1 + TURN_RECORDS);
+                                assert!(
+                                    plays[..gives_way].iter().all(|play| play == STOP)
+                                        && plays[gives_way] == STRAFE,
+                                    "{case}: {plays:?}"
+                                );
+                                assert!(
+                                    plays[gives_way + 1..]
+                                        .iter()
+                                        .all(|play| (play == TURN) == (key == new)),
+                                    "{case}: {plays:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// A block held on the run past its least time ends with no lower when its key goes
+            /// up, with the strafe camera off. Observed (live 2026-12-20, client log of the
+            /// native extension, 34 of 34).
+            #[test]
+            fn a_block_held_on_the_run_ends_with_no_lower_with_keyboard_and_controller() {
+                use crate::combat::test_support::RAPIER;
+                const LATER_RECORDS: usize = 5;
+                for device in [InputDevice::Keys, InputDevice::Pad] {
+                    for held_records in [11, 14, 31] {
+                        let mut driven = sprints_with_the_strafe_camera_off(
+                            Driven::new(RETAIL, &[Armed::of(RAPIER, &[])]),
+                            device,
+                        );
+                        driven.hold(RIGHT_BUTTON);
+                        for _ in 0..held_records {
+                            driven.read(&[]);
+                        }
+                        driven.let_go(RIGHT_BUTTON);
+                        let mut plays = Vec::new();
+                        for _ in 0..LATER_RECORDS {
+                            driven.read(&[]);
+                            assert_eq!(
+                                upper_fragment(&driven).unwrap_or_default(),
+                                "",
+                                "{device:?} {held_records}"
+                            );
+                            plays.push(body_fragment(&driven).unwrap_or_default());
+                        }
+                        assert_eq!(
+                            plays[..2],
+                            ["Strafe", "Sprint_Start"],
+                            "{device:?} {held_records}: {plays:?}"
+                        );
+                    }
+                }
+            }
+
+            /// The facing the server sends of a player who runs back by the keys with the strafe
+            /// camera off is the body's, not the camera's. Observed (live 2026-12-20, client log
+            /// of the native extension): the client took the camera's yaw over with each
+            /// correction and ran on that way.
+            #[test]
+            fn the_sent_facing_is_the_body_s_with_the_strafe_camera_off() {
+                use crate::combat::test_support::RAPIER;
+                const TURN_RECORDS: usize = 40;
+                const CLOSE: f32 = 0.05;
+                let mut driven = sprints_with_the_strafe_camera_off(
+                    Driven::new(RETAIL, &[Armed::of(RAPIER, &[])]),
+                    InputDevice::Keys,
+                );
+                driven.let_go(ClientKey::Forward);
+                driven.hold(ClientKey::Back);
+                for _ in 0..TURN_RECORDS {
+                    driven.read(&[]);
+                }
+                let sent = driven.player().facing.yaw.expect("a facing");
+                let off = (sent - driven.view.yaw).rem_euclid(std::f32::consts::TAU);
+                assert!((off - std::f32::consts::PI).abs() < CLOSE, "{off}");
+            }
+
             /// A running jump on flat ground lands 25 records after its key, in the record that
             /// brings the feet nearly onto the floor, with keyboard and controller. Observed (live
             /// 2026-12-19, client log of the native extension, 11 such jumps at 85 frames a
@@ -10528,6 +10661,36 @@ mod tests {
                         Some("Land_Roll"),
                         "{device:?}: it runs on after {ROLL_RECORDS} records"
                     );
+                }
+            }
+
+            /// A running jump lands with a landing whatever the drop, also where one record brings
+            /// the feet from over the landing's height to the floor, with keyboard and controller.
+            #[test]
+            fn a_running_jump_lands_at_every_drop_with_keyboard_and_controller() {
+                const DEEPEST_CM: u16 = 300;
+                const STEP_CM: usize = 10;
+                for device in [InputDevice::Keys, InputDevice::Pad] {
+                    let mut before = 0;
+                    for drop_cm in (0..=DEEPEST_CM).step_by(STEP_CM) {
+                        let mut driven = sprints_with_the_strafe_camera_off(
+                            Driven::new(
+                                RETAIL,
+                                &[Armed::of(crate::combat::test_support::RAPIER, &[])],
+                            ),
+                            device,
+                        );
+                        let (record, landing) = jumps_down(&mut driven, f32::from(drop_cm) / 100.0);
+                        assert!(
+                            ["Land_Sprint", "Land_Roll"].contains(&landing),
+                            "{device:?} {drop_cm} cm: {landing}"
+                        );
+                        assert!(
+                            record >= before && record <= before.max(25) + 1,
+                            "{device:?} {drop_cm} cm: record {record} after {before}"
+                        );
+                        before = record;
+                    }
                 }
             }
 

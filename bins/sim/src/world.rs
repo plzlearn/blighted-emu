@@ -3127,6 +3127,24 @@ impl SimWorld {
                     seen.view.map(|view| view.yaw),
                     player.tracked.attack_yaw(),
                 );
+                // With the strafe camera off the keys run the body where they point, and it
+                // stands as it ran: its own yaw, not the camera's. The client takes this facing
+                // over with a correction. Observed (client log of the native extension, live
+                // 2026-12-20): ours sent the camera's yaw in all of 5,448 states; the client's
+                // body faced over 7 degrees off it in 3,099 of them, and after a
+                // correction it turned to the camera and went on in that direction.
+                let strafe_camera = self.cage_runner.setting_on(
+                    player.slayer.settings(),
+                    nw_sim_core::cage_runner::STRAFE_SETTING,
+                );
+                if input.character.intent.stick.is_none()
+                    && !player.facing.held
+                    && !strafe_camera
+                    && player.tracked.attack_yaw().is_none()
+                    && let Some(yaw) = player.tracked.body_yaw()
+                {
+                    player.facing.yaw = Some(yaw);
+                }
                 player.camera = seen.camera;
             }
             if let Some(aim) = record.row_3_position {
