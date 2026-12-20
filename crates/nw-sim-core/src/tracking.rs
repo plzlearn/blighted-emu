@@ -694,6 +694,11 @@ impl TrackedBody {
         self.character.set_blocks_not_aims(blocks_not_aims);
     }
 
+    /// The runner's aim is still up ([`Character::set_aim_up`]).
+    pub const fn set_aim_up(&mut self, aim_up: bool) {
+        self.character.set_aim_up(aim_up);
+    }
+
     /// The runner's block is still up ([`Character::set_block_up`]).
     pub const fn set_block_up(&mut self, block_up: bool) {
         self.character.set_block_up(block_up);

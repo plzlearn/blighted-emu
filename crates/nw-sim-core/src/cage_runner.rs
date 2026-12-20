@@ -388,8 +388,11 @@ const SPRINT_ALIAS: &str = "Sprint";
 const AIM_DOWN_SIGHTS_TAG: &str = "AimDownSights";
 /// The aim tags under which the walk's stop ends in its install record
 /// ([`CageRunner::aimed_stop_ends_at_install`]): the tags of `Nav_Stop`'s deactivation that the
-/// bow's and the guns' aims set.
-const AIMED_STOP_END_TAGS: [&str; 2] = ["Aim", AIM_DOWN_SIGHTS_TAG];
+/// bow's and the guns' aims set, and a block's. Observed (client log of the native extension,
+/// live 2026-12-19 and 2026-12-20, 16 of 16 block walks whose keys came up or whose opposite key
+/// went down): the client went to `Idle_Blocking` in that record; ours played
+/// `Nav_Stop_*_Blocking` in it.
+const AIMED_STOP_END_TAGS: [&str; 3] = ["Aim", AIM_DOWN_SIGHTS_TAG, BLOCK_UP_TAG];
 /// The upper-body state of an attack, a shot or a cast: no sprint while it plays, to one of
 /// [`UPPER_ATTACK_FREE_MARKERS`] ([`CAN_SPRINT_TEST`]).
 const UPPER_ATTACK_STATE: u8 = 32;
@@ -503,6 +506,31 @@ fn transition_on(fragment: &str, transition: &FragmentTransition, elapsed: u64) 
             || transition.on_at(elapsed),
             |(_, from_ms)| transition.on_from(*from_ms, elapsed),
         )
+}
+
+/// Whether transition `transition` of fragment `fragment` is the jump's fall and takes a body
+/// that stands on a floor in `world` to its landing `elapsed` ms into the jump: from the client's
+/// `AllowLand` marker on ([`JUMP_V2_ALLOW_LAND_MS`]), as its `Jump` row has no landing of its own
+/// for a body with no key held. Observed (client log of the native extension, live 2026-12-20,
+/// records 21580 to 21605): a jump up a step with the forward key let go landed in the client
+/// (`Land_Normal`) 0.57 s in; the server's body stood on the step from then on, showed the jump
+/// to 0.8 s and took the client back into it three times.
+fn lands_in_the_jump(
+    fragment: &str,
+    transition: &FragmentTransition,
+    elapsed: u64,
+    world: &RunnerWorld<'_>,
+) -> bool {
+    matches!(&transition.to, TransitionTo::Action(to) if to.eq_ignore_ascii_case(JUMP_FALL_ACTION))
+        && played_fragment(fragment) == JUMP_V2_FRAGMENT
+        && transition.on_from(JUMP_V2_ALLOW_LAND_MS, elapsed)
+        && !world.other(&EngineTest {
+            name: HEIGHT_AFTER_MOVE_TEST.to_owned(),
+            attributes: vec![(
+                ACTIVATION_HEIGHT_ATTRIBUTE.to_owned(),
+                JUMP_LANDING_HEIGHT.to_owned(),
+            )],
+        })
 }
 
 /// The jump's sprint landings, and the landing the runner plays in place of the straight one
@@ -787,6 +815,18 @@ const BACK_NAV_TAG: &str = "BackNav";
 const SPRINT_180_TURN_FRAGMENT: &str = "Sprint_LeftToRight_180";
 /// The side sprint's turns the other way (`playeractions_sprint.actionlist`).
 pub const SIDE_SPRINT_180_ACTIONS: [&str; 2] = ["Sprint_RightToLeft_180", "Sprint_LeftToRight_180"];
+/// The fragment of a jump on the spot (`playeractions_traversal.actionlist`).
+const STANDING_JUMP_FRAGMENT: &str = "Jump_Standing";
+/// The marker of [`STANDING_JUMP_FRAGMENT`] that keeps the next such jump off.
+const STANDING_JUMP_MARKER: &str = "JumpStanding";
+/// The base layer's rest.
+const IDLE_ACTION: &str = "Idle";
+/// The fragment in which a firearm comes up to the eye (`playeractions_firearms.actionlist`).
+const FIREARM_AIM_FRAGMENT: &str = "Firearm_Aim_UpperBody";
+/// The tag of an aim that brings the weapon to the eye.
+const AIM_TAG: &str = "Aim";
+/// The fragment in which a firearm comes down again.
+const FIREARM_LOWER_FRAGMENT: &str = "Firearm_LowerWeapon_UpperBody";
 /// The stop of a walk, a run or a sprint (`playeractions_nav.actionlist`).
 const NAV_STOP_FRAGMENT: &str = "Nav_Stop";
 /// How fast a `Nav_Stop` that holds the move keys brakes the body, m/s²: our rule, the client's
@@ -819,6 +859,8 @@ pub const STRAFE_SETTING: &str = "LockedStrafeMovement";
 /// The walk's action and the sprint's turn the other way (`playeractions_nav.actionlist`,
 /// `playeractions_sprint.actionlist`).
 const NAV_ACTION: &str = "Nav";
+/// The walk's first action, which plays the same `Strafe`.
+const WALK_START_ACTION: &str = "Nav_Start";
 /// See [`NAV_ACTION`].
 const SPRINT_TURN_ABOUT_ACTION: &str = "Sprint_180_Turn";
 /// How far from straight behind the body the keys may point for the turn, degrees (its
@@ -1606,6 +1648,20 @@ pub struct RunnerState {
     /// sprint starts in that record ([`SPRINT_ACTIONS`]).
     #[serde(default)]
     sprint_waits_us: Option<u64>,
+    /// A turn about ([`SPRINT_TURN_ABOUT_ACTION`]) ran at the start of the record, and at the
+    /// start of the one before.
+    #[serde(default)]
+    turns: bool,
+    #[serde(default)]
+    turned: bool,
+    /// The aim layer played at the start of the record.
+    #[serde(default)]
+    aimed: bool,
+    /// A firearm that comes down dropped its `Aim` in this record: the layers still show it.
+    /// Observed (client log of the native extension, live 2026-12-20, 9 of 9 aims): the client
+    /// played `Strafe` with `Aim` in the record after the release and without it in the next.
+    #[serde(default)]
+    aim_shows: bool,
     /// The start of the record of the newest sprint landing, runner clock microseconds
     /// ([`JUMP_DELAY_EFFECT`]).
     #[serde(default)]
@@ -2851,6 +2907,15 @@ impl CageRunner {
             .collect()
     }
 
+    /// An action named `action` (any case, in any list) started in the newest record of `state`.
+    #[must_use]
+    pub fn starts(&self, state: &RunnerState, action: &str) -> bool {
+        state.running.iter().any(|running| {
+            running.installed_us == state.clock_us
+                && self.action(running.entry).name.eq_ignore_ascii_case(action)
+        })
+    }
+
     /// An action named `action` (any case, in any list) runs in `state`.
     #[must_use]
     pub fn runs(&self, state: &RunnerState, action: &str) -> bool {
@@ -3645,6 +3710,13 @@ impl CageRunner {
     pub fn step(&self, state: &mut RunnerState, frame: &CageFrame<'_>) -> Vec<LayerPlay> {
         state.record_start_us = state.clock_us;
         state.clock_us = state.clock_us.saturating_add(frame.frame_us);
+        state.aim_shows = false;
+        state.turned = state.turns;
+        state.turns = self.runs(state, SPRINT_TURN_ABOUT_ACTION);
+        state.aimed = state.running.iter().any(|running| {
+            self.slayer_state(running)
+                .is_some_and(|(layer, _)| layer == AIM_LAYER)
+        });
         // An ended request holds only while the records name it ([`EMOTE_ENABLED_TEST`]).
         if state.emote_ended != frame.engine.emote().map(|emote| emote.id) {
             state.emote_ended = None;
@@ -4125,13 +4197,18 @@ impl CageRunner {
     /// is let go later. Observed (client log of the native extension, live 2026-12-20): 34 of 34
     /// blocks on the run whose key went up past the hold, after presses in a row or a hold of 31
     /// or 494 records, ended with no `Block_UpperBody_Lower`; ours played it for one record.
+    /// Two opposite keys stand the body: the client lowered (record 31870).
     fn block_gives_way(&self, state: &RunnerState, frame: &CageFrame<'_>) -> bool {
         let over = state
             .block_hold
             .is_some_and(|hold| !hold.on_at(state.record_start_us));
-        holds_a_move(state, frame)
-            && (Self::block_hold_ends_now(state, frame)
-                || (over && !self.setting_on(frame.settings, STRAFE_SETTING)))
+        let goes = if frame.stick.is_some() {
+            holds_a_move(state, frame)
+        } else {
+            keys_way(state).is_some()
+        };
+        goes && (Self::block_hold_ends_now(state, frame)
+            || (over && !self.setting_on(frame.settings, STRAFE_SETTING)))
     }
 
     /// Whether the running action at `index` was installed in this record by a transition
@@ -4224,6 +4301,7 @@ impl CageRunner {
             }
             // An action installed in this record does not ask to start again in it.
             let reinstall = match which {
+                GoOn::Every if self.jumps_again(state, frame, index) => Reinstall::Restart,
                 GoOn::Every => self.reinstall_of(state, frame, index),
                 GoOn::InstalledNow => Reinstall::Leave,
             };
@@ -4329,6 +4407,11 @@ impl CageRunner {
                         || newly_buffered.contains(at)
                         || holds(transition, instant_world(transition)))
             });
+            let candidate = candidate.or_else(|| {
+                row.transitions.iter().enumerate().find(|(_, transition)| {
+                    lands_in_the_jump(&running.fragment, transition, elapsed, &clip_world)
+                })
+            });
             let elapsed_before = running.fragment_elapsed_ms(state.record_start_us);
             let (switched, buffered_exit) = match (waiting, candidate) {
                 (Some(exit), _) if exit.records_left <= 1 => {
@@ -4378,7 +4461,17 @@ impl CageRunner {
                 && row.done_at(running.fragment_time(state), 0, running.fragment_end);
             let layer = self.slayer_state(&running).map(|(layer, _)| layer);
             let done = switch.is_none() && played_out && layer != Some(AIM_LAYER);
-            if which == GoOn::InstalledNow && !ends_at_install {
+            // A tap on the aim key lowers the firearm in the release's record. Observed (client
+            // logs of the native extension, live 2026-12-20, some 30 taps): the client played
+            // `Firearm_LowerWeapon_UpperBody` from that record on; ours played
+            // `Firearm_Aim_UpperBody` in it.
+            let lowers_at_once = running.fragment.eq_ignore_ascii_case(FIREARM_AIM_FRAGMENT)
+                && matches!(
+                    switch,
+                    Some(TransitionTo::Fragment(next))
+                        if next.eq_ignore_ascii_case(FIREARM_LOWER_FRAGMENT)
+                );
+            if which == GoOn::InstalledNow && !ends_at_install && !lowers_at_once {
                 // The pass in the install record only shows an asked action
                 // ([`GoOn::InstalledNow`]), and ends an aimed walk's stop
                 // ([`Self::aimed_stop_ends_at_install`]).
@@ -4672,6 +4765,33 @@ impl CageRunner {
                 .eq_ignore_ascii_case(NAV_STOP_FRAGMENT)
     }
 
+    /// Whether a block that came up in a turn about starts `entry` (`Some(true)`) or holds it off
+    /// (`Some(false)`), with the strafe camera off: the body rests for the record the turn ends
+    /// in and walks from the next. Our rule, from the client's states, not from its code.
+    /// Observed (client log of the native extension, live 2026-12-19 and 2026-12-20, 6 of 6):
+    /// the client played `Idle_Blocking`, standing, in the record after the press, and in the 3
+    /// of them that no correction cut `Strafe_Blocking` from the next; ours walked at once.
+    fn block_stops_turn(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        entry: usize,
+    ) -> Option<bool> {
+        // The press was in the record before, and ended the turn there.
+        if !state.input_in(1, BLOCK_HOLD_INPUT, false)
+            || frame.stick.is_some()
+            || self.setting_on(frame.settings, STRAFE_SETTING)
+            || !state.turned
+        {
+            return None;
+        }
+        let name = &self.action(entry).name;
+        if name.eq_ignore_ascii_case(NAV_ACTION) || name.eq_ignore_ascii_case(WALK_START_ACTION) {
+            return Some(false);
+        }
+        name.eq_ignore_ascii_case(IDLE_ACTION).then_some(true)
+    }
+
     /// Whether the turn out of a sprint stop starts `entry` (`Some(true)`), holds it off
     /// (`Some(false)`) or leaves it to its activation ([`Self::note_turnabout`]).
     fn turnabout_starts(
@@ -4700,6 +4820,93 @@ impl CageRunner {
                 && self.sprint_stop(state, frame).is_some())
             .then_some(false),
         }
+    }
+
+    /// The time since the start of the jump on the spot that runs at `index`, as of the record's
+    /// start, ms, and its row.
+    fn standing_jump(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        index: usize,
+    ) -> Option<(u64, &FragmentRow)> {
+        let running = state.running.get(index)?;
+        if !running
+            .fragment
+            .eq_ignore_ascii_case(STANDING_JUMP_FRAGMENT)
+        {
+            return None;
+        }
+        let tags = self.tag_state(&state.tags, &state.frame_tags_out, frame);
+        let row = self.row(running.entry, &running.fragment, &tags, running.row)?;
+        Some((span_ms(running.fragment_us, state.record_start_us), row))
+    }
+
+    /// Whether the jump on the spot that runs at `index` starts again in this record: its
+    /// [`STANDING_JUMP_MARKER`] is over (1 s), the jump key was pressed since its
+    /// `CanTransition` (933 ms), and its activation holds but for that press and its own
+    /// fragment. Our rule, from the client's states, not from its code. Observed (client log of
+    /// the native extension, live 2026-12-20, 14 jumps in a row on the spot): pressed in the
+    /// jump's record 27, 28, 29 or 30 the client started the next one in record 30, and pressed
+    /// in 24 or 25 only at the next press.
+    fn jumps_again(&self, state: &RunnerState, frame: &CageFrame<'_>, index: usize) -> bool {
+        let Some((elapsed_ms, row)) = self.standing_jump(state, frame, index) else {
+            return false;
+        };
+        let marker = |name: &str| {
+            row.markers
+                .iter()
+                .find(|marker| marker.name.eq_ignore_ascii_case(name))
+        };
+        let (Some(stands_ms), Some(gives_way_ms)) = (
+            marker(STANDING_JUMP_MARKER).and_then(|marker| marker.end_ms),
+            marker(CAN_TRANSITION_MARKER).map(|marker| marker.start_ms),
+        ) else {
+            return false;
+        };
+        if elapsed_ms < stands_ms {
+            return false;
+        }
+        let record_ms = span_ms(state.record_start_us, state.clock_us).max(1);
+        // The press's record ended at or after the marker's start.
+        let back = (elapsed_ms + record_ms).saturating_sub(gives_way_ms) / record_ms;
+        let pressed = (0..=usize::try_from(back).unwrap_or(usize::MAX))
+            .take(state.history.len())
+            .any(|back| state.input_in(back, JUMP_INPUT, false));
+        if !pressed {
+            return false;
+        }
+        let entry = state.running[index].entry;
+        let mut pressed_now = state.clone();
+        pressed_now.running.remove(index);
+        if let Some(inputs) = pressed_now.history.front_mut() {
+            inputs.push(JUMP_INPUT.to_owned());
+        }
+        self.action(entry)
+            .activation
+            .as_ref()
+            .is_some_and(|condition| {
+                condition.holds_in(&RunnerWorld::of_queue(self, &pressed_now, frame))
+            })
+    }
+
+    /// Whether `entry` is the rest that a jump on the spot still keeps off. Observed (client logs
+    /// of the native extension, live 2026-12-19 and 2026-12-20, 28 of 28 jumps with no key after
+    /// them): the client still played `Jump_Standing` in the two records after its
+    /// [`STANDING_JUMP_MARKER`] ended, where ours had gone to `Idle`. Inferred: it plays out (1.7
+    /// s), as the action has no deactivation; the logs end with ours's correction, so the
+    /// client's own end is Unknown.
+    fn standing_jump_stays(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        entry: usize,
+    ) -> bool {
+        self.action(entry).name.eq_ignore_ascii_case(IDLE_ACTION)
+            && (0..state.running.len()).any(|index| {
+                self.standing_jump(state, frame, index)
+                    .is_some_and(|(elapsed_ms, row)| elapsed_ms < row.length_ms)
+            })
     }
 
     /// The running `Nav_Stop` on a `Sprint` row ([`Self::stop_row`]).
@@ -4813,6 +5020,11 @@ impl CageRunner {
             let activates = self
                 .turnabout_starts(state, frame, entry)
                 .or_else(|| self.block_walks_on(state, frame, entry).then_some(false))
+                .or_else(|| self.block_stops_turn(state, frame, entry))
+                .or_else(|| {
+                    self.standing_jump_stays(state, frame, entry)
+                        .then_some(false)
+                })
                 .unwrap_or_else(|| {
                     state.kept.contains(&entry)
                         || self
@@ -5211,6 +5423,11 @@ impl CageRunner {
         for (case, enter) in tag_changes {
             let change = if enter { case.on_enter } else { case.on_exit };
             self.change_tag(&mut tags_after, &case.tag, change);
+            state.aim_shows |= change == TagChange::Unset
+                && case.tag.eq_ignore_ascii_case(AIM_TAG)
+                && state.running[index]
+                    .fragment
+                    .eq_ignore_ascii_case(FIREARM_LOWER_FRAGMENT);
             if change != TagChange::Keep {
                 entered_tags.push(case.tag.clone());
             }
@@ -5967,7 +6184,10 @@ impl CageRunner {
     fn layers(&self, state: &mut RunnerState, frame: &CageFrame<'_>) -> Vec<LayerPlay> {
         let drawn_frame = Self::drawn_hand_frame(state, frame);
         let frame = drawn_frame.as_ref().unwrap_or(frame);
-        let all_tags = self.tag_state(&state.tags, &state.frame_tags_out, frame);
+        let mut all_tags = self.tag_state(&state.tags, &state.frame_tags_out, frame);
+        if state.aim_shows {
+            all_tags.push(AIM_TAG);
+        }
         let body_tags = self.body_row_tags(&state.running, &all_tags);
         let mut plays: Vec<LayerPlay> = Vec::new();
         let mut body_clip = None;
@@ -6750,6 +6970,13 @@ impl CageWorld for RunnerWorld<'_> {
         // `IfCanSprint` stops it. Inferred: the client's `IfCanSprint` (`FUN_142bfb390`, its test
         // body not read) is false while one of these plays; the attack's free markers are the
         // ones the sprint lists read for an `UpperBodyAttack`.
+        // The aim layer counts as of the record's start: no sprint starts in the record the aim
+        // ends in. Observed (client log of the native extension, live 2026-12-20, two musket
+        // aims with no mismatch before it): the client's aim ended in the second record after
+        // the release and its sprint started in the third.
+        if test.name == CAN_SPRINT_TEST && self.state.aimed {
+            return false;
+        }
         if test.name == CAN_SPRINT_TEST
             && self.state.running.iter().any(|running| {
                 self.runner

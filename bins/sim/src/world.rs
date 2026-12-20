@@ -389,6 +389,8 @@ const MAX_INPUT_FRAME_S: f32 = 0.05;
 const BLOCK_ACTIONS: [&str; 2] = ["Block_UpperBody", "Block_Continue_UpperBody"];
 /// The tag those actions hold while the block is up (their `BlockActive` marker).
 const BLOCKING_TAG: &str = "Blocking";
+/// The tag a right-click aim holds until the weapon comes down.
+const AIM_TAG: &str = "Aim";
 /// The unstuck's kneel (`playeractions_cheat.actionlist`): the move keys do not move the body
 /// while it runs. Retail (capture `unstuck`, own ledger): the player held the four move keys from
 /// 2.8 s to 8.5 s after the request, the body moved 0.3 m, and the move came at 10.09 s; no
@@ -2952,6 +2954,7 @@ impl SimWorld {
             // second weapon keys and 328 of 508 swap weapon keys pressed out of a hit reaction.
             let actions_started = Instant::now();
             let block_was_up = player.slayer.tag_on(BLOCKING_TAG);
+            let aim_was_up = player.slayer.tag_on(AIM_TAG);
             let (plays, hand_move) = cage::step(
                 &self.cage_runner,
                 (&combat, &self.content),
@@ -3042,10 +3045,14 @@ impl SimWorld {
                 .character
                 .intent
                 .toward_posture(player.tracked.posture(), player.slayer.desired_posture());
-            // The body jumps when the lists' jump action runs, not on the key ([`JUMP_ACTIONS`]).
-            input.character.intent.jump &= JUMP_ACTIONS
+            // The body jumps when the lists' jump action starts, not on the key
+            // ([`JUMP_ACTIONS`]): a key pressed again while the jump still plays lifts nothing.
+            // Observed (client log of the native extension, live 2026-12-20, 10 jumps in a row on
+            // the spot): ours lifted the body at a press 33 to 100 ms before the client's next
+            // jump, read itself in the air there, and fell and landed.
+            input.character.intent.jump = JUMP_ACTIONS
                 .iter()
-                .any(|action| self.cage_runner.runs(player.slayer.cage_state(), action));
+                .any(|action| self.cage_runner.starts(player.slayer.cage_state(), action));
             // A drawn weapon faces the camera: the body strafes, and the automatic step-up
             // climbs only what it moves into facing it ([`nw_sim_core::Character::set_faces_camera`]).
             player
@@ -3070,6 +3077,7 @@ impl SimWorld {
             // 2.65 m/s in it and played `Sprint`.
             player.tracked.set_blocks_not_aims(blocking || block_was_up);
             player.tracked.set_block_up(block_was_up);
+            player.tracked.set_aim_up(aim_was_up);
             // The base layer's `Idle` stands a body with no movement key.
             let base_idle = self
                 .cage_runner

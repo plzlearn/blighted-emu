@@ -391,6 +391,12 @@ const FALL_TURN_RATE_RAD_S: f32 = 50.0 * std::f32::consts::PI / 180.0;
 const AIR_CTRL_FWD_SHARE: f32 = 3.0 / SPRINT_SPEED_MPS;
 const AIR_CTRL_SIDE_SHARE: f32 = 1.8 / SPRINT_SPEED_MPS;
 const AIR_CTRL_BACK_SHARE: f32 = 1.8 / SPRINT_SPEED_MPS;
+/// The share of its speed at the liftoff that a body in a jump keeps with no move key held.
+/// Measured (client log of the native extension, two live plays, 2026-12-20, places over 6 to 11
+/// records of three sprint jumps whose forward key came up in the air): 4.87, 4.93 and 4.95 m/s
+/// after 5.5 m/s with the key. Ours went on at 5.5 m/s, 0.2 to 0.35 m ahead by the landing, which
+/// on stairs came in another record.
+const AIR_NO_KEYS_SHARE: f32 = 0.9;
 /// The cosine between a record's key way and the body's heading under which the keys turn the
 /// body (the velocity steps toward the new way at a turn's rate).
 const TURN_DOT_MAX: f32 = 0.999;
@@ -1521,6 +1527,12 @@ pub struct Character {
     /// Right-click is a shield/weapon block rather than a ranged/throw aim
     /// ([`Character::set_blocks_not_aims`]).
     blocks_not_aims: bool,
+    /// The runner's aim is still up ([`Character::set_aim_up`]).
+    #[serde(default)]
+    aim_up: bool,
+    /// The runner's aim was up in the record before ([`Character::set_aim_up`]).
+    #[serde(default)]
+    aim_was_up: bool,
     /// The runner's block is still up ([`Character::set_block_up`]).
     block_up: bool,
     /// The player's runner plays `Idle` on its base layer ([`Character::set_base_idle`]).
@@ -2613,6 +2625,8 @@ impl Character {
             faces_camera: false,
             turns_to_keys: false,
             blocks_not_aims: false,
+            aim_up: false,
+            aim_was_up: false,
             block_up: false,
             base_idle: false,
             was_blocking: false,
@@ -2892,6 +2906,18 @@ impl Character {
     /// `live-20261205i` c=586, c=640, c=696, c=780).
     pub const fn set_blocks_not_aims(&mut self, blocks_not_aims: bool) {
         self.blocks_not_aims = blocks_not_aims;
+    }
+
+    /// The runner's aim is up (its `Aim` tag): the body keeps the aim's pace until the weapon
+    /// lowers, the key held or not. Observed (client log of the native extension, live
+    /// 2026-12-20): a musket's aim tapped after a roll went on at 1.65 m/s until the sprint
+    /// started again; ours sped up from the release on, passed 5 m/s in `Strafe`, whose `Sprint`
+    /// tag then kept both sprint actions off for the 9 s the key was held. The pace lasts one
+    /// record more than the tag: in an aim with no mismatch before it the client still went on at
+    /// 1.65 m/s in the record after, and sped up in the sprint's first (records 25567 to 25570).
+    pub const fn set_aim_up(&mut self, aim_up: bool) {
+        self.aim_was_up = self.aim_up;
+        self.aim_up = aim_up;
     }
 
     /// The runner's block is up (its `Blocking` tag, set by the `BlockActive` marker): the body
@@ -3563,7 +3589,12 @@ impl Character {
     ) -> f32 {
         // A block that is still up paces the body as its held key does.
         let intent = Intent {
-            block: intent.block || self.blocks_not_aims && self.block_up,
+            block: intent.block
+                || if self.blocks_not_aims {
+                    self.block_up
+                } else {
+                    self.aim_up || self.aim_was_up
+                },
             ..intent
         };
         const BACK_TURN_ACCEL_MPS2: f32 = 25.0;
@@ -3630,7 +3661,7 @@ impl Character {
                     let keep = (1.0 - cmag / self.jump_speed_mps).max(0.0);
                     (v0[0] * keep + cx, v0[1] * keep + cy)
                 } else {
-                    (v0[0], v0[1])
+                    (v0[0] * AIR_NO_KEYS_SHARE, v0[1] * AIR_NO_KEYS_SHARE)
                 };
                 let nspd = vx.hypot(vy);
                 if nspd > f32::EPSILON {

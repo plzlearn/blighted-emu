@@ -10744,6 +10744,298 @@ mod tests {
                 }
             }
 
+            /// `armed`, sprinting forward with the keys and the strafe camera off.
+            fn sprints_with_keys(armed: Armed) -> Driven {
+                const SPRINT_RECORDS: usize = 20;
+                let mut driven = sprints_with_the_strafe_camera_off(
+                    Driven::new(RETAIL, &[armed]),
+                    InputDevice::Keys,
+                );
+                for _ in 0..SPRINT_RECORDS {
+                    driven.read(&[]);
+                }
+                driven
+            }
+
+            /// Its speed over the ground, m/s.
+            fn ground_mps(driven: &Driven) -> f32 {
+                let [x, y] = driven.player().tracked.velocity();
+                x.hypot(y)
+            }
+
+            /// An aim let go, tapped or held, lowers the musket in that record, shows its aim for
+            /// one more, walks at the aim's pace for three, and sprints from the fourth. Observed
+            /// (client log of the native extension, live 2026-12-20, 9 aims): the client did so;
+            /// ours sped up from the release on, and after a tap behind a roll it passed the
+            /// sprint's speed in `Strafe` and stayed there with the key held for 9 s.
+            #[test]
+            fn an_aim_let_go_keeps_its_pace_until_the_sprint_starts_again() {
+                const AIM_PACE_MPS: f32 = 1.7;
+                const SHOWN: [(&str, bool, bool); 3] = [
+                    ("Strafe", true, true),
+                    ("Strafe", true, true),
+                    ("Strafe", true, false),
+                ];
+                for hold in [4, 8, 12, 17] {
+                    let mut driven = sprints_with_keys(Armed::of(MUSKET, &[]));
+                    driven.hold(RIGHT_BUTTON);
+                    for _ in 0..hold {
+                        driven.read(&[]);
+                    }
+                    driven.let_go(RIGHT_BUTTON);
+                    for (record, (body, lowers, aims)) in SHOWN.into_iter().enumerate() {
+                        driven.read(&[]);
+                        let case = format!("hold {hold} record {record}");
+                        assert_eq!(body_fragment(&driven).as_deref(), Some(body), "{case}");
+                        assert_eq!(
+                            layer_fragment(&driven, 1).as_deref()
+                                == Some("Firearm_LowerWeapon_UpperBody"),
+                            lowers,
+                            "{case}"
+                        );
+                        assert_eq!(layer_fragment(&driven, 2).is_some(), aims, "{case}");
+                        assert!(
+                            ground_mps(&driven) < AIM_PACE_MPS,
+                            "{case}: {}",
+                            ground_mps(&driven)
+                        );
+                    }
+                    driven.read(&[]);
+                    assert_eq!(
+                        body_fragment(&driven).as_deref(),
+                        Some("Sprint_Start"),
+                        "hold {hold}"
+                    );
+                }
+            }
+
+            /// An aim tapped behind a roll, the forward key held, sprints again ([`MUSKET`]):
+            /// ours kept `Strafe` at a run's speed until the key came up.
+            #[test]
+            fn an_aim_tapped_behind_a_roll_sprints_again() {
+                const ROLL_RECORDS: [usize; 5] = [10, 14, 15, 16, 18];
+                const TAP_RECORDS: usize = 3;
+                const LATER_RECORDS: usize = 10;
+                for roll_records in ROLL_RECORDS {
+                    let mut driven = sprints_with_keys(Armed::of(MUSKET, &[]));
+                    driven.read(&[ClientKey::Dodge]);
+                    for _ in 0..roll_records {
+                        driven.read(&[]);
+                    }
+                    driven.hold(RIGHT_BUTTON);
+                    for _ in 0..TAP_RECORDS {
+                        driven.read(&[]);
+                    }
+                    driven.let_go(RIGHT_BUTTON);
+                    for _ in 0..LATER_RECORDS {
+                        driven.read(&[]);
+                    }
+                    let body = body_fragment(&driven).unwrap_or_default();
+                    assert!(
+                        ["Sprint_Start", "Sprint"].contains(&body.as_str()),
+                        "{roll_records}: {body}"
+                    );
+                }
+            }
+
+            /// The jump key pressed again and again on the spot jumps every 30 records, also for a
+            /// press up to 3 records early, and the body leaves the floor once a jump; one press
+            /// plays its jump past record 30. Observed (client log of the native extension, live
+            /// 2026-12-20): 14 of 14 jumps; ours lifted the body at a press in the jump's last
+            /// records, then fell and landed.
+            #[test]
+            fn a_jump_key_hammered_on_the_spot_jumps_every_thirty_records() {
+                const JUMP_RECORDS: usize = 30;
+                const JUMPS: usize = 4;
+                const OFF_THE_FLOOR_M: f32 = 0.02;
+                for period in [5, 6, 7, 27, 28, 29, 30] {
+                    let mut driven =
+                        sprints_with_keys(Armed::of(crate::combat::test_support::RAPIER, &[]));
+                    let floor_m = driven.place().z;
+                    driven.world.ground = Arc::new(nw_sim_core::test_support::FlatGround(floor_m));
+                    driven.let_go(ClientKey::Forward);
+                    for _ in 0..JUMP_RECORDS {
+                        driven.read(&[]);
+                    }
+                    let mut lifts = Vec::new();
+                    let mut up = false;
+                    // The press that jumps again is the last one of a jump, `period` after the jump.
+                    for record in 0..JUMPS * JUMP_RECORDS {
+                        let into = record % JUMP_RECORDS;
+                        if into.is_multiple_of(period)
+                            && (record == 0 || into > 0 || period == JUMP_RECORDS || period < 8)
+                        {
+                            driven.read(&[ClientKey::Jump]);
+                        } else {
+                            driven.read(&[]);
+                        }
+                        assert_eq!(
+                            body_fragment(&driven).as_deref(),
+                            Some("Jump_Standing"),
+                            "{period}: {record}"
+                        );
+                        let now = driven.place().z - floor_m > OFF_THE_FLOOR_M;
+                        if now && !up {
+                            lifts.push(record);
+                        }
+                        up = now;
+                    }
+                    assert_eq!(lifts.len(), JUMPS, "{period}: {lifts:?}");
+                    assert!(
+                        lifts
+                            .windows(2)
+                            .all(|pair| pair[1] - pair[0] == JUMP_RECORDS),
+                        "{period}: {lifts:?}"
+                    );
+                }
+            }
+
+            /// A running jump up a step lands when its feet meet it, the forward key held or let
+            /// go. Observed (client log of the native extension, live 2026-12-20, records 21580 to
+            /// 21605): the client landed 0.57 s in with the key let go; ours stood on the step in
+            /// its jump to 0.8 s.
+            #[test]
+            fn a_jump_up_a_step_lands_on_it_with_the_key_let_go() {
+                const KEY_UP_RECORD: usize = 5;
+                const IN_THE_AIR_RECORD: usize = 11;
+                const MOST_RECORDS: usize = 40;
+                for step_cm in [30_u16, 50, 70, 90] {
+                    let landing = |lets_go: bool| {
+                        let mut driven =
+                            sprints_with_keys(Armed::of(crate::combat::test_support::RAPIER, &[]));
+                        let floor_m = driven.place().z;
+                        driven.world.ground =
+                            Arc::new(nw_sim_core::test_support::FlatGround(floor_m));
+                        driven.read(&[ClientKey::Jump]);
+                        (1..MOST_RECORDS).find(|&record| {
+                            if record == KEY_UP_RECORD && lets_go {
+                                driven.let_go(ClientKey::Forward);
+                            }
+                            if record == IN_THE_AIR_RECORD {
+                                driven.world.ground =
+                                    Arc::new(nw_sim_core::test_support::FlatGround(
+                                        floor_m + f32::from(step_cm) / 100.0,
+                                    ));
+                            }
+                            driven.read(&[]);
+                            ["Land_Sprint", "Land_Normal"]
+                                .iter()
+                                .any(|land| runs(&driven, land))
+                        })
+                    };
+                    let held = landing(false);
+                    assert!(held.is_some(), "{step_cm} cm");
+                    assert_eq!(landing(true), held, "{step_cm} cm");
+                }
+            }
+
+            /// A running jump goes on at 0.9 of its speed once the forward key is let go. Observed
+            /// (client log of the native extension, live 2026-12-20, 3 jumps): 4.9 m/s after 5.5.
+            #[test]
+            fn a_jump_slows_once_the_key_is_let_go() {
+                const KEY_UP_RECORD: usize = 8;
+                const LAST_RECORD: usize = 18;
+                let mut driven =
+                    sprints_with_keys(Armed::of(crate::combat::test_support::RAPIER, &[]));
+                let floor_m = driven.place().z;
+                driven.world.ground = Arc::new(nw_sim_core::test_support::FlatGround(floor_m));
+                driven.read(&[ClientKey::Jump]);
+                for record in 1..=LAST_RECORD {
+                    if record == KEY_UP_RECORD {
+                        assert!(
+                            (ground_mps(&driven) - 5.5).abs() < 0.05,
+                            "{}",
+                            ground_mps(&driven)
+                        );
+                        driven.let_go(ClientKey::Forward);
+                    }
+                    driven.read(&[]);
+                }
+                assert!(
+                    (ground_mps(&driven) - 4.95).abs() < 0.05,
+                    "{}",
+                    ground_mps(&driven)
+                );
+            }
+
+            /// A block's walk stands in the record its key comes up or the opposite key goes down,
+            /// with no stop, the block held or tapped. Observed (client log of the native
+            /// extension, live 2026-12-19 and 2026-12-20): 16 of 16; ours played `Nav_Stop` first.
+            #[test]
+            fn a_block_s_walk_stands_at_once_when_its_keys_end() {
+                const HELD_RECORDS: usize = 3;
+                const TAP_RECORDS: usize = 5;
+                for (tapped, opposite) in
+                    [(false, false), (false, true), (true, false), (true, true)]
+                {
+                    let mut driven =
+                        sprints_with_keys(Armed::of(crate::combat::test_support::RAPIER, &[]));
+                    driven.hold(RIGHT_BUTTON);
+                    for _ in 0..HELD_RECORDS {
+                        driven.read(&[]);
+                    }
+                    if tapped {
+                        driven.let_go(RIGHT_BUTTON);
+                    }
+                    for _ in 0..TAP_RECORDS {
+                        driven.read(&[]);
+                    }
+                    assert_eq!(body_fragment(&driven).as_deref(), Some("Strafe"));
+                    if opposite {
+                        driven.hold(ClientKey::Back);
+                    } else {
+                        driven.let_go(ClientKey::Forward);
+                    }
+                    driven.read(&[]);
+                    assert_eq!(
+                        body_fragment(&driven).as_deref(),
+                        Some("Idle"),
+                        "tapped {tapped} opposite {opposite}"
+                    );
+                    if tapped {
+                        driven.read(&[]);
+                        driven.read(&[]);
+                        assert_eq!(
+                            layer_fragment(&driven, 1).as_deref(),
+                            Some("Block_UpperBody_Lower"),
+                            "opposite {opposite}"
+                        );
+                    }
+                }
+            }
+
+            /// A block pressed in a turn about stands the body for the record after the press and
+            /// walks from the next. Observed (client log of the native extension, live 2026-12-19
+            /// and 2026-12-20): 6 of 6; ours walked at once.
+            #[test]
+            fn a_block_in_a_turn_about_stands_for_a_record_first() {
+                const STOP_RECORDS: usize = 4;
+                for turn_records in [2, 4, 6] {
+                    let mut driven =
+                        sprints_with_keys(Armed::of(crate::combat::test_support::RAPIER, &[]));
+                    driven.let_go(ClientKey::Forward);
+                    for _ in 0..STOP_RECORDS {
+                        driven.read(&[]);
+                    }
+                    driven.hold(ClientKey::Back);
+                    for _ in 0..turn_records {
+                        driven.read(&[]);
+                    }
+                    driven.hold(RIGHT_BUTTON);
+                    let plays: Vec<_> = (0..3)
+                        .map(|_| {
+                            driven.read(&[]);
+                            body_fragment(&driven).unwrap_or_default()
+                        })
+                        .collect();
+                    assert_eq!(
+                        plays,
+                        ["Sprint_180_Turn", "Idle", "Strafe"],
+                        "{turn_records}"
+                    );
+                }
+            }
+
             /// `driven`, sprinting, jumps and the floor sinks by `drop_m` under it: the records
             /// to its landing and the action it lands with.
             fn jumps_down(driven: &mut Driven, drop_m: f32) -> (usize, &'static str) {
