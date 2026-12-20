@@ -1,0 +1,31 @@
+# The native client extension. Its own workspace: it builds only for Windows x64 and needs
+# `unsafe`, which the main workspace forbids.
+[workspace]
+members = [".", "installer"]
+
+[package]
+name = "projectnp-native"
+version = "0.2.1"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "projectnp_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The packet format, shared with the sim.
+nw-extension = { path = "../crates/nw-extension" }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+# Unwinding stays on: a panic is caught at each hook and never reaches the game.
+[profile.release]
+panic = "unwind"

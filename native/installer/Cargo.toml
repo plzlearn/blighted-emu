@@ -1,0 +1,9 @@
+[package]
+name = "projectnp-native-installer"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Puts the native extension into the patched game copy for a test, and takes it out again."
+
+[dependencies]
