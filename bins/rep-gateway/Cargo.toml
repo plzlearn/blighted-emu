@@ -19,6 +19,7 @@ nw-carrier.workspace = true
 nw-common.workspace = true
 nw-dtls.workspace = true
 nw-login.workspace = true
+nw-extension.workspace = true
 nw-reflect.workspace = true
 serde.workspace = true
 thiserror.workspace = true

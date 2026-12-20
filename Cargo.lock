@@ -3606,6 +3606,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nw-extension"
+version = "0.1.0"
+
+[[package]]
 name = "nw-formats"
 version = "0.1.0"
 dependencies = [
@@ -4859,6 +4863,7 @@ dependencies = [
  "nw-content",
  "nw-db",
  "nw-dtls",
+ "nw-extension",
  "nw-login",
  "nw-messages",
  "nw-reflect",
@@ -5540,6 +5545,7 @@ dependencies = [
  "nw-common",
  "nw-content",
  "nw-db",
+ "nw-extension",
  "nw-formats",
  "nw-login",
  "nw-messages",

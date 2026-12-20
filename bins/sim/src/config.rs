@@ -325,6 +325,10 @@ pub struct SimConfig {
     /// its own player to the server's place.
     #[serde(default)]
     pub own_state_lead: Option<u16>,
+    /// Whether the sim answers ProjectNP's native client extension ([`crate::world::extension`]).
+    /// On by default: it sends nothing to a game without it. `false` turns it off.
+    #[serde(default = "default_extension")]
+    pub extension: bool,
     /// The beach a new character goes to after the tutorial (a tutorial sim reads it). Left
     /// out, each character gets a random one.
     #[serde(default)]
@@ -462,6 +466,10 @@ const DEFAULT_MOB_WALK_MAP: bool = true;
 
 const fn default_mob_walk_map() -> bool {
     DEFAULT_MOB_WALK_MAP
+}
+
+const fn default_extension() -> bool {
+    true
 }
 
 /// The maintenance marks when the file does not say. Our choice (the retail warning is Unknown,
@@ -697,6 +705,7 @@ impl SimConfig {
             start_beach: self.start_beach.beach(),
             world_id: self.world_id,
             own_state_lead: self.own_state_lead_records(),
+            extension: self.extension,
         })
     }
 

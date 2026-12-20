@@ -305,6 +305,14 @@ impl Peer {
     fn message(&mut self, now_ms: u64, message: &Message) -> Result<Option<PeerEvent>, PeerError> {
         let client = decode_client_message(&message.payload)?;
         let envelope = Envelope::decode(client.envelope)?;
+        if self.phase == Phase::Registered
+            && envelope.type_id == TypeId::InlineUuid(nw_extension::PACKET_UUID)
+        {
+            return Ok(Some(PeerEvent::ClientMessage {
+                envelope: client.envelope.to_vec(),
+                reliable: message.reliable,
+            }));
+        }
         match (self.phase, envelope.type_index()) {
             (Phase::AwaitingRegistration, Some(REGISTRATION_REQUEST_V3_MSG_TYPE_INDEX)) => {
                 let request = RegistrationRequestV3Msg::decode(&envelope.body)?;
@@ -796,6 +804,51 @@ mod tests {
             })
             .collect();
         assert_eq!(forwarded, vec![Some(INPUT_TYPE_INDEX)]);
+    }
+
+    /// Packets of the native client extension go on as they are; any other UUID type still ends
+    /// the connection.
+    #[test]
+    fn extension_packets_are_forwarded_and_other_uuids_are_not() {
+        let (mut client, mut peer) = sides(SETTINGS);
+        let entry = record();
+        let (_, _, now) = run(&mut client, &mut peer, START_MS, Ok(entry), |events| {
+            events.contains(&RepEvent::Pinged)
+        });
+        let envelope = nw_extension::Packet {
+            channel: nw_extension::CHANNEL_CONTROL,
+            kind: nw_extension::Kind::Request,
+            sequence: 1,
+            payload: b"0.2.0",
+        }
+        .envelope();
+        client
+            .send_raw(0, true, &nw_extension::client_frame(&envelope))
+            .expect("send");
+        let (_, peer_events, now) = run(&mut client, &mut peer, now, Ok(entry), |_| false);
+        let forwarded: Vec<&Vec<u8>> = peer_events
+            .iter()
+            .filter_map(|event| match event {
+                PeerEvent::ClientMessage { envelope, .. } => Some(envelope),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(forwarded, [&envelope]);
+
+        let mut other = envelope;
+        other[3] ^= 1;
+        client
+            .send_raw(0, true, &nw_extension::client_frame(&other))
+            .expect("send");
+        let refused = client
+            .poll(now + STEP_MS)
+            .expect("client poll")
+            .iter()
+            .find_map(|datagram| peer.receive(now + STEP_MS, datagram).err());
+        assert!(matches!(
+            refused,
+            Some(PeerError::UnexpectedMessage { type_index: None })
+        ));
     }
 
     /// The join of a player who owns every appearance (2026-12-19): nine messages of 142 KB at

@@ -76,7 +76,7 @@ use nw_messages::{
     WarSignupClientMsg,
     turrets::{BuildDefensiveStructureMsg, TurretClientMsg},
 };
-use nw_reflect::Envelope;
+use nw_reflect::{Envelope, TypeId};
 use nw_sim_core::{Ground, GroundCheck, Position, TickClock};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
@@ -2547,6 +2547,9 @@ pub fn client_message(
         Some(RECEIVE_INPUT_FROM_CLIENT_TYPE_INDEX) => {
             calls.extend(client_input(world, connection, &envelope.body, &now_ms));
         }
+        None if envelope.type_id == TypeId::InlineUuid(nw_extension::PACKET_UUID) => {
+            world.extension_packet(connection, &envelope.body, now_ms());
+        }
         Some(REQUEST_RESPAWN_TYPE_INDEX) => {
             respawn_request(world, connection, &envelope.body, &now_ms)
         }
@@ -3666,7 +3669,6 @@ mod tests {
         GDE_METADATA_TYPE_INDEX, InputPosition, LOCAL_PLAYER_INTEREST, LOGIN_MESSAGE_TYPES,
         ServerMessage, SlotRead,
     };
-    use nw_reflect::TypeId;
     use nw_sim_core::test_support::NoGround;
     use nw_sim_core::{CellBounds, CellGrid, CellOwners};
     use tokio::sync::oneshot;

@@ -21,6 +21,7 @@ nw-bus.workspace = true
 nw-common.workspace = true
 nw-content.workspace = true
 nw-db.workspace = true
+nw-extension.workspace = true
 nw-formats.workspace = true
 nw-login.workspace = true
 nw-messages.workspace = true

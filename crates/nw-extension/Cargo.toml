@@ -1,0 +1,11 @@
+[package]
+name = "nw-extension"
+version = "0.1.0"
+description = "The packets between ProjectNP's native client extension and the sim."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

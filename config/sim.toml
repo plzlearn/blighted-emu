@@ -61,6 +61,9 @@ instance_request_timeout_ms = 65000
 # records. Keep it 0 (the default): the client then corrects its own player to the server's place
 # and animation, as on retail.
 own_state_lead = 0
+# Whether the sim answers the native client extension of ProjectNP. Left out, it does; it sends
+# nothing to a game without it.
+# extension = false
 # The beach a new character goes to after the tutorial: "monarchs_bluffs" or "windsward". A
 # tutorial sim reads it. Left out (or "random"), each new character gets one of the two with
 # the same chance.

@@ -105,6 +105,7 @@ mod encounter_roots;
 mod events;
 mod expedition_mode;
 mod expedition_scripts;
+pub mod extension;
 mod facing;
 mod faction;
 mod faction_board;
@@ -693,6 +694,8 @@ pub struct WorldSettings {
     /// whole process let a test that built a sim world from the config renumber the players of
     /// the other tests' worlds in the middle of their runs.
     pub own_state_lead: u16,
+    /// Whether the sim answers the native client extension ([`extension`]).
+    pub extension: bool,
 }
 
 /// Players for each thread of the bundle step: one more thread for every this many players, at
@@ -1060,6 +1063,8 @@ struct Player {
     /// Its input throttle bit: what its own states sent and its client reported
     /// ([`input_throttle`]).
     throttle: input_throttle::OwnThrottle,
+    /// Its native client extension ([`extension`]).
+    extension: extension::Link,
     /// The floor bit its own states sent ([`own_floor`]).
     own_floor: own_floor::OwnFloorBit,
     /// The client still auto-pins a new quest (2709). A mask of all zeros turns it off.
@@ -6534,6 +6539,7 @@ impl SimWorld {
                     slayer: slayer::SlayerTrack::default(),
                     remote_plan: replica::RemotePlan::default(),
                     throttle: input_throttle::OwnThrottle::default(),
+                    extension: extension::Link::default(),
                     own_floor: own_floor::OwnFloorBit::default(),
                     auto_pin: arrival.auto_pin,
                     holds: arrival.holds,
@@ -8621,6 +8627,7 @@ mod tests {
             closed_queues: crate::config::ClosedQueues::default(),
             start_beach: Some(StartBeach::MonarchsBluffs),
             own_state_lead: TEST_OWN_STATE_LEAD,
+            extension: true,
         }
     }
 
