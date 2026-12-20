@@ -3,8 +3,9 @@
 //! the client and the sim exchange beside the game's own messages.
 //!
 //! The client says hello every few seconds, so a sim that takes a player over learns of its
-//! extension without help from the sim before. Until then, and for every game without the
-//! extension, the sim sends nothing. What a client sends is never trusted: sizes and rates are
+//! extension without help from the sim before. Requests are answered before that, since a request
+//! proves the extension; messages of the sim's own accord wait for a hello, so a game without the
+//! extension never gets one. What a client sends is never trusted: sizes and rates are
 //! limited here, and each channel checks its own payload.
 
 use nw_bus::ConnectionRef;
@@ -90,7 +91,8 @@ impl SimWorld {
                 }
                 &[PROTOCOL]
             }
-            (CHANNEL_ECHO, Kind::Request) if player.extension.version.is_some() => packet.payload,
+            // No hello needed: after a move to this sim, the next hello may be ten seconds away.
+            (CHANNEL_ECHO, Kind::Request) => packet.payload,
             (channel, kind) => {
                 tracing::debug!(
                     player = player.number,
@@ -219,13 +221,17 @@ mod tests {
     }
 
     #[test]
-    fn a_hello_opens_the_link_and_an_echo_comes_back() {
+    fn a_hello_opens_the_link_and_echoes_need_none() {
         let mut world = world();
         assert!(!world.send_to_extension(PLAYER, SCORES, Kind::State, b"x"));
         assert_eq!(
             exchange(&mut world, &request(CHANNEL_ECHO, 1, b"early"), NOW),
-            [],
-            "nothing before the hello"
+            [(CHANNEL_ECHO, Kind::Reply, 1, b"early".to_vec())],
+            "a request needs no hello: it may come right after a move"
+        );
+        assert!(
+            !world.send_to_extension(PLAYER, SCORES, Kind::State, b"x"),
+            "the sim's own messages wait for one"
         );
         assert_eq!(
             exchange(&mut world, &request(CHANNEL_CONTROL, 2, b"0.2.0"), NOW),
