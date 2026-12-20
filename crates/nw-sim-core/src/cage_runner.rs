@@ -314,6 +314,27 @@ const CROUCH_TAG: &str = "Crouch";
 /// ([`CageRunner::roll_stands_up`]).
 const STAND_UP_ACTION: &str = "IdlePoseTransition_CrouchToStand";
 const LIGHT_LOAD_ACTION: &str = "EquipLoad_Bonuses_Light";
+/// The fragment of the sprint, and what the names of the mantles' fragments begin with.
+const SPRINT_FRAGMENT: &str = "Sprint";
+const MANTLE_FRAGMENTS: &str = "Mantle";
+/// How long before its clip's end a posture change on the run ends, ms (its lists' `FragmentDone`),
+/// with 1 ms for the records' rounding.
+const POSTURE_END_ROOM_MS: u64 = 201;
+/// The action that starts a move from rest.
+const NAV_START_ACTION: &str = "Nav_Start";
+/// The fragment that raises a gun for an aim.
+const FIREARM_READY_FRAGMENT: &str = "Firearm_ReadyWeapon_UpperBody";
+/// The input of the walk toggle.
+const WALK_INPUT: &str = "walk";
+/// The tag a fall sets for its landing's rows.
+const FALL_LANDING_TAG: &str = "Variant1";
+/// The tag of a body out of stamina.
+const EXHAUSTED_TAG: &str = "Exhausted";
+/// The marker from which an upper-body action gives way.
+const CAN_TRANSITION_UPPER_MARKER: &str = "CanTransition_UpperBody";
+/// The action that stands a crouched body up on the run; its list names no end for it
+/// ([`CageRunner::stood_up`]).
+const SPRINT_STAND_UP_ACTION: &str = "SprintPoseTransition_CrouchToStand";
 /// The input of the record the aim key goes down in.
 const AIM_PRESS_INPUT: &str = "aim_draw_press_virtual";
 /// The tag of a musket or a blunderbuss in the hand.
@@ -1702,6 +1723,13 @@ pub struct RunnerState {
     /// played `Strafe` with `Aim` in the record after the release and without it in the next.
     #[serde(default)]
     aim_shows: bool,
+    /// The crouch on the run that plays gives way to the stand-up in this record
+    /// ([`CageRunner::stand_up_in_crouch`]).
+    #[serde(default)]
+    stands_up: bool,
+    /// The start of the stop that followed a turn about ([`CageRunner::note_turnabout`]).
+    #[serde(default)]
+    turn_stop_us: Option<u64>,
     /// The start of the record of the newest sprint landing, runner clock microseconds
     /// ([`JUMP_DELAY_EFFECT`]).
     #[serde(default)]
@@ -2505,8 +2533,30 @@ impl CageRunner {
                     .max_by_key(|(_, row)| row.tags.len())
                     .map(|(at, _)| at)
             })
+            .map(|at| match kept {
+                Some(kept) if Self::exhausted_stop(fragment, &rows[at], &rows[kept]) => kept,
+                _ => at,
+            })
             .or(kept)
             .or_else(|| named.clone().next().map(|(at, _)| at))
+    }
+
+    /// Whether `row` is only the stop row of an exhausted body, for a stop that plays `kept`: the
+    /// stop goes on with the row it began with. Our rule, from the client's states, not from its
+    /// code. Observed (client logs of the native extension, live 2026-12-19 and 2026-12-20): 5
+    /// of 5 stops of a body out of stamina played their `Stand_Sprint` or `Stand_Run` row past
+    /// `ResumeNav` (267 ms), which takes the move's tags off; ours went to the row of
+    /// `Exhausted`, whose `NavStop_Exit` ended the stop at 333 ms.
+    fn exhausted_stop(fragment: &str, row: &FragmentRow, kept: &FragmentRow) -> bool {
+        let exhausted = |row: &FragmentRow| {
+            row.tags
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(EXHAUSTED_TAG))
+        };
+        fragment.eq_ignore_ascii_case(NAV_STOP_FRAGMENT)
+            && kept.name.eq_ignore_ascii_case(fragment)
+            && exhausted(row)
+            && !exhausted(kept)
     }
 
     /// The tags of the entry of `fragment` that the client plays and times its off-hand
@@ -3794,6 +3844,7 @@ impl CageRunner {
         state.record_start_us = state.clock_us;
         state.clock_us = state.clock_us.saturating_add(frame.frame_us);
         state.aim_shows = false;
+        state.stands_up = false;
         state.turned = state.turns;
         state.turns = self.runs(state, SPRINT_TURN_ABOUT_ACTION);
         state.aimed = state.running.iter().any(|running| {
@@ -3878,6 +3929,7 @@ impl CageRunner {
             }
         }
         self.stop_played_out(state, frame);
+        self.stand_up_in_crouch(state, frame);
         state.damage = None;
         if !first_hand {
             Self::follow_frame_hand_after_walk(state, frame);
@@ -4411,6 +4463,7 @@ impl CageRunner {
                 RunnerWorld::of(self, unpressed, frame).of_running(index)
             });
             let deactivated = ends_at_install
+                || self.stood_up(state, index)
                 || action
                     .deactivation
                     .as_ref()
@@ -4805,29 +4858,42 @@ impl CageRunner {
     /// client played `Strafe` in the key's record, also for the old way's key, with its facing
     /// and its way unchanged (4.3 to 3.7 m/s), and the turn after it; at a key before that it
     /// stayed in the stop. Ours turned the body by 54 degrees in that record, so that the turn
-    /// slid off its way and the next turn back found the keys no longer behind the body.
+    /// slid off its way and the next turn back found the keys no longer behind the body. A key
+    /// up to the stop's end, long past its `ResumeNav`, did the same (10 of 10, records 8 to 37
+    /// of the stop). A stop right out of a turn about turns again too, on its `Run` row (record
+    /// 6215 of the same day, 1 of 1). Unknown: whether a key after `ResumeNav` also turns about;
+    /// ours does not.
     /// Unknown: which test of the client's holds the turn off (its activation has no
     /// `PreventNav` test).
     fn note_turnabout(&self, state: &mut RunnerState, frame: &CageFrame<'_>) {
         let before = state.turnabout.take();
+        let stop_us = self
+            .stop_row(state, frame, |_| true)
+            .map(|(stop_us, _)| stop_us);
+        if state.turned && !state.turns {
+            state.turn_stop_us = stop_us;
+        }
         if frame.stick.is_some() || self.setting_on(frame.settings, STRAFE_SETTING) {
             return;
         }
         let Some([right, forward]) = keys_way(state) else {
             return;
         };
-        let sprint = self.sprint_stop(state, frame).is_some();
         let gives_way =
             self.stop_row(state, frame, |_| true)
                 .is_some_and(|(stop_us, prevent_end_ms)| {
                     span_ms(stop_us, state.record_start_us) >= prevent_end_ms
-                })
-                && RunnerWorld::of(self, state, frame).marker(RESUME_NAV_MARKER);
+                });
+        let early = RunnerWorld::of(self, state, frame).marker(RESUME_NAV_MARKER);
+        let sprint = self.sprint_stop(state, frame).is_some();
+        let turned = stop_us.is_some() && state.turn_stop_us == stop_us;
         state.turnabout = if gives_way {
             let off_deg =
                 (right.atan2(forward).to_degrees() - frame.body_turn_deg - 180.0).rem_euclid(360.0);
             Some(Turnabout::GivesWay {
-                about: sprint && off_deg.min(360.0 - off_deg) <= TURNABOUT_TOLERANCE_DEG,
+                about: early
+                    && (sprint || turned)
+                    && off_deg.min(360.0 - off_deg) <= TURNABOUT_TOLERANCE_DEG,
             })
         } else {
             (before == Some(Turnabout::GivesWay { about: true })).then_some(Turnabout::Turns)
@@ -4921,6 +4987,124 @@ impl CageRunner {
                     .is_some_and(|condition| {
                         condition.holds_in(&RunnerWorld::of_queue(self, &unpressed, frame))
                     })
+            })
+    }
+
+    /// Whether the running action at `index` is the stand-up from a crouch on the run and the body
+    /// stands. Its list names no end for it, where its sibling for a walk
+    /// (`StrafePoseTransition_CrouchToStand`) ends on `Stand`. Our rule, from the client's
+    /// states, not from its code. Observed (client logs of the native extension, live
+    /// 2026-12-20): the client stood up in 11 of 11 presses; ours played on, so the second press
+    /// started nothing, the body stood with the `Crouch` tag on (6 of 6), and the presses after
+    /// it did nothing until a roll ended the action.
+    fn stood_up(&self, state: &RunnerState, index: usize) -> bool {
+        let running = &state.running[index];
+        running.installed_us != state.clock_us
+            && self
+                .action(running.entry)
+                .name
+                .eq_ignore_ascii_case(SPRINT_STAND_UP_ACTION)
+            && state
+                .tags
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(STAND_TAG))
+    }
+
+    /// A crouch on the run whose key was pressed again before its end stands up in its last
+    /// record, which already shows `Sprint` on the crouch's clock. Our rule, from the client's
+    /// states, not from its code. Observed (client log of the native extension, live 2026-12-20,
+    /// 4 of 4 presses 11 to 15 records after the first): the client showed `Sprint` at 0.53 s of
+    /// the crouch, and `Sprint` anew from the next record; ours stood up 2 records later.
+    fn stand_up_in_crouch(&self, state: &mut RunnerState, frame: &CageFrame<'_>) {
+        if !self.runs_to_keys(frame) {
+            return;
+        }
+        let ends = RunnerWorld::of(self, state, frame)
+            .rows()
+            .any(|(running, row)| {
+                running
+                    .fragment
+                    .eq_ignore_ascii_case(SPRINT_POSTURE_FRAGMENT)
+                    && row.is_some_and(|row| {
+                        running.fragment_elapsed_ms(state.clock_us) + POSTURE_END_ROOM_MS
+                            >= row.length_ms
+                    })
+            });
+        let stands = ends && {
+            let world = RunnerWorld::of(self, state, frame);
+            (0..self.order.len())
+                .filter(|entry| {
+                    self.action(*entry)
+                        .name
+                        .eq_ignore_ascii_case(SPRINT_STAND_UP_ACTION)
+                })
+                .any(|entry| {
+                    self.action(entry)
+                        .activation
+                        .as_ref()
+                        .is_some_and(|condition| condition.holds_in(&world))
+                })
+        };
+        if stands {
+            let mut tags = state.tags.clone();
+            self.change_tag(&mut tags, STAND_TAG, TagChange::Set);
+            state.tags = tags;
+            state.stands_up = true;
+        }
+    }
+
+    /// Whether `entry` starts in the record a posture change on the run or a mantle ends in: the
+    /// sprint itself follows it with a key held (`Some(true)` for `Sprint`, `Some(false)` for
+    /// `Sprint_Start` and the walk). Our rule, from the client's states, not from its code.
+    /// Observed (client logs of the native extension, live 2026-12-20): `Sprint` after 5 of 5
+    /// rises from prone and 2 of 2 mantles with the forward key held; ours played
+    /// `Sprint_Start`.
+    fn sprint_resumes(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        entry: usize,
+    ) -> Option<bool> {
+        let name = &self.action(entry).name;
+        let sprints = name.eq_ignore_ascii_case(SPRINT_FRAGMENT);
+        let others = [SPRINT_START_FRAGMENT, NAV_ACTION, NAV_START_ACTION];
+        if !(sprints || others.iter().any(|other| name.eq_ignore_ascii_case(other)))
+            || !self.runs_to_keys(frame)
+        {
+            return None;
+        }
+        let ended = state.exiting.iter().any(|entry| {
+            let fragment = &self.action(*entry).fragment;
+            fragment.eq_ignore_ascii_case(SPRINT_POSTURE_FRAGMENT)
+                || fragment
+                    .get(..MANTLE_FRAGMENTS.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(MANTLE_FRAGMENTS))
+        });
+        // The list lets `Sprint` start from 4 m/s; its other tests hold here as for any sprint.
+        let can_sprint = EngineTest {
+            name: CAN_SPRINT_TEST.to_owned(),
+            attributes: Vec::new(),
+        };
+        (ended
+            && keys_way(state).is_some()
+            && !state.input_in(0, WALK_INPUT, false)
+            && RunnerWorld::of_queue(self, state, frame).other(&can_sprint))
+        .then_some(sprints)
+    }
+
+    /// Whether the roll `entry`, pressed while the gun moved, waits out the first record of the
+    /// gun's next fragment. Our rule, from the client's states, not from its code. Observed
+    /// (client logs of the native extension, live 2026-12-20, 3 of 3): the client showed
+    /// `Firearm_Aim` or `Firearm_LowerWeapon` for a record there, and ours rolled in it. Whether
+    /// the client rolls after it is Unknown (each was corrected).
+    fn roll_waits_for_gun(&self, state: &RunnerState, frame: &CageFrame<'_>, entry: usize) -> bool {
+        self.action(entry).name.eq_ignore_ascii_case(DODGE_ACTION)
+            && state.kept.contains(&entry)
+            && self.runs_to_keys(frame)
+            && state.exiting.iter().any(|entry| {
+                self.action(*entry)
+                    .fragment
+                    .eq_ignore_ascii_case(FIREARM_READY_FRAGMENT)
             })
     }
 
@@ -5155,16 +5339,19 @@ impl CageRunner {
     /// (`Aim` or `AimDownSights` with no `PreventNav`) ended it: live 2026-12-17, 11
     /// take-overs. Why the client's deactivation does not see the new row's `PreventNav` is
     /// Unknown (findings `2026-12-03-cage-engine.md`: which marker reads of an install record
-    /// lag in the client is Unknown).
+    /// lag in the client is Unknown). The record that takes the aim's tags off still counts
+    /// (Observed: client log of the native extension, live 2026-12-20, 3 of 3 walks whose
+    /// opposite key went down in the gun's second record down went to `Idle_2H_Ranged_Aim`).
     fn aimed_stop_ends_at_install(&self, state: &RunnerState, index: usize) -> bool {
         let running = &state.running[index];
         running.installed_us == state.clock_us
             && running.fragment.eq_ignore_ascii_case(NAV_STOP_FRAGMENT)
-            && state.tags.iter().any(|tag| {
-                AIMED_STOP_END_TAGS
-                    .iter()
-                    .any(|aimed| tag.eq_ignore_ascii_case(aimed))
-            })
+            && (state.aim_shows
+                || state.tags.iter().any(|tag| {
+                    AIMED_STOP_END_TAGS
+                        .iter()
+                        .any(|aimed| tag.eq_ignore_ascii_case(aimed))
+                }))
     }
 
     /// Whether `from` is a roll and `to` a block, with the strafe camera off: the roll gives way
@@ -5277,6 +5464,12 @@ impl CageRunner {
             {
                 continue;
             }
+            if self.roll_waits_for_gun(state, frame, entry) {
+                if !state.wishes.contains(&entry) {
+                    state.wishes.push(entry);
+                }
+                continue;
+            }
             // The actions the queue took before this one wait already
             // (`IfActionStatus Pending`).
             let world = RunnerWorld::of_queue(self, state, frame);
@@ -5284,6 +5477,7 @@ impl CageRunner {
                 .turnabout_starts(state, frame, entry)
                 .or_else(|| self.block_walks_on(state, frame, entry).then_some(false))
                 .or_else(|| self.block_stops_turn(state, frame, entry))
+                .or_else(|| self.sprint_resumes(state, frame, entry))
                 .or_else(|| {
                     (self.sprints_before_press(state, frame, entry)
                         || self.roll_stands_up(state, frame, entry))
@@ -5731,7 +5925,10 @@ impl CageRunner {
                 }
                 continue;
             }
-            if change == TagChange::Set && self.aim_keeps_off(state, frame, index, &case.tag) {
+            if change == TagChange::Set
+                && (self.aim_keeps_off(state, frame, index, &case.tag)
+                    || self.hidden_fall_keeps_off(state, frame, index, &case.tag))
+            {
                 continue;
             }
             self.change_tag(&mut tags_after, &case.tag, change);
@@ -5886,12 +6083,11 @@ impl CageRunner {
     }
 
     /// Whether an aim keeps `tag` off, with the strafe camera off: a gun that is all the way up
-    /// does not aim down the sights, and a crouched aim does not walk. Our rule, from the
-    /// client's states, not from its code; the exit of `Firearm_ReadyWeapon`, which comes after
-    /// the enter of the action it hands to, unsets `AimDownSights` ([`Self::exits_after_enter`]).
-    /// Observed (client log of the native extension, live 2026-12-20): the crouched aim went at
-    /// 1.25 m/s, whose row needs `AimDownSights` off, and sprinted ([`RunnerWorld::low_aim_sprints`]);
-    /// in 7 of 7 it picked its rows with no `Walk`, where ours set it under 2 m/s.
+    /// does not aim down the sights. Our rule, from the client's states, not from its code; the
+    /// exit of `Firearm_ReadyWeapon`, which comes after the enter of the action it hands to,
+    /// unsets `AimDownSights` ([`Self::exits_after_enter`]). Observed (client log of the native
+    /// extension, live 2026-12-20): the crouched aim went at 1.25 m/s, whose row needs
+    /// `AimDownSights` off.
     fn aim_keeps_off(
         &self,
         state: &RunnerState,
@@ -5899,14 +6095,37 @@ impl CageRunner {
         index: usize,
         tag: &str,
     ) -> bool {
-        let on = |tag: &str| state.tags.iter().any(|own| own.eq_ignore_ascii_case(tag));
-        frame.stick.is_none()
-            && !self.setting_on(frame.settings, STRAFE_SETTING)
-            && ((tag.eq_ignore_ascii_case(AIM_DOWN_SIGHTS_TAG)
-                && state.running[index]
-                    .fragment
-                    .eq_ignore_ascii_case(FIREARM_AIM_FRAGMENT))
-                || (tag.eq_ignore_ascii_case(WALK_TAG) && on(CROUCH_TAG) && on(AIM_TAG)))
+        self.runs_to_keys(frame)
+            && tag.eq_ignore_ascii_case(AIM_DOWN_SIGHTS_TAG)
+            && state.running[index]
+                .fragment
+                .eq_ignore_ascii_case(FIREARM_AIM_FRAGMENT)
+    }
+
+    /// Whether the fall that the running jump still hides ([`Self::hold_jump_through_fall`]) keeps
+    /// `tag`, its landing's row tag, off; it comes on once the fall shows. Our rule, from the
+    /// client's states, not from its code. Observed (client logs of the native extension, live
+    /// 2026-12-20): 3 of 3 landings of such a jump played `Land_Normal`, ours
+    /// `Land_Variant1_Normal`; no landing with the tag agreed.
+    fn hidden_fall_keeps_off(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        index: usize,
+        tag: &str,
+    ) -> bool {
+        self.runs_to_keys(frame)
+            && tag.eq_ignore_ascii_case(FALL_LANDING_TAG)
+            && matches!(state.jump_hold, JumpHold::Jump(..))
+            && self
+                .action(state.running[index].entry)
+                .name
+                .eq_ignore_ascii_case(JUMP_FALL_ACTION)
+    }
+
+    /// Whether the body runs where the keys point: the strafe camera is off, and no stick moves.
+    fn runs_to_keys(&self, frame: &CageFrame<'_>) -> bool {
+        frame.stick.is_none() && !self.setting_on(frame.settings, STRAFE_SETTING)
     }
 
     /// Another tag of the tag group of `tag` is in the tag state `tags`.
@@ -6567,6 +6786,14 @@ impl CageRunner {
         if state.aim_shows {
             all_tags.push(AIM_TAG);
         }
+        // A crouched aim plays its rows with no `Walk`, with the strafe camera off; the tag
+        // itself is on, and `Nav_Stop` needs it. Observed (client logs of the native extension,
+        // live 2026-12-20): in 7 of 7 the client picked them so, and in 4 of 4 its body stopped
+        // when the keys came up.
+        if self.runs_to_keys(frame) && all_tags.contains(&CROUCH_TAG) && all_tags.contains(&AIM_TAG)
+        {
+            all_tags.retain(|tag| !tag.eq_ignore_ascii_case(WALK_TAG));
+        }
         let body_tags = self.body_row_tags(&state.running, &all_tags);
         let mut plays: Vec<LayerPlay> = Vec::new();
         let mut body_clip = None;
@@ -6604,6 +6831,16 @@ impl CageRunner {
                 .iter()
                 .find(|ask| ask.asker == running.entry)
                 .map_or(&running.fragment, |ask| &ask.fragment);
+            let sprint = SPRINT_FRAGMENT.to_owned();
+            let shown = if state.stands_up
+                && running
+                    .fragment
+                    .eq_ignore_ascii_case(SPRINT_POSTURE_FRAGMENT)
+            {
+                &sprint
+            } else {
+                shown
+            };
             let chosen = self.slayer.sequence_for(
                 jumped_fragment(
                     landed_fragment(shown, running.from_jump),
@@ -6729,6 +6966,13 @@ impl CageRunner {
             JumpHold::Jump(..) => {
                 body.started_ms = now_ms;
                 state.jump_hold = JumpHold::Fall(now_ms);
+                if !state
+                    .tags
+                    .iter()
+                    .any(|tag| tag.eq_ignore_ascii_case(FALL_LANDING_TAG))
+                {
+                    state.tags.push(FALL_LANDING_TAG.to_owned());
+                }
             }
             JumpHold::Fall(started_ms) => body.started_ms = *started_ms,
             JumpHold::None => {}
@@ -7063,29 +7307,6 @@ impl<'r> RunnerWorld<'r> {
         since.is_some_and(|since| time.is_none_or(|time| time.holds(span_ms(since, now))))
     }
 
-    /// Whether a crouched walk with the gun all the way up sprints, with the strafe camera off:
-    /// the sprint cuts the aim, which raises the gun again, whose `ForceWalk` ends the sprint in
-    /// the next record. Our rule, from the client's states, not from its code; the sprint's
-    /// lists let a crouched body start it in an aim at any speed. Observed (client log of the
-    /// native extension, live 2026-12-20): with the forward key held the client played `Sprint`
-    /// and `Firearm_ReadyWeapon_UpperBody` in the record after its walk began, or in the third
-    /// with the gun up, and `Strafe` from the next; with the back key it walked on.
-    fn low_aim_sprints(&self) -> bool {
-        let on = |tag: &str| self.tags.iter().any(|own| own.eq_ignore_ascii_case(tag));
-        let plays = |fragment: &str, records: u64| {
-            self.state.running.iter().any(|running| {
-                running.fragment.eq_ignore_ascii_case(fragment)
-                    && running.fragment_elapsed_ms(self.state.record_start_us) >= records * 33
-            })
-        };
-        self.frame.stick.is_none()
-            && !self.runner.setting_on(self.frame.settings, STRAFE_SETTING)
-            && on(CROUCH_TAG)
-            && !on(BACK_NAV_TAG)
-            && plays(FIREARM_AIM_FRAGMENT, 2)
-            && plays(STRAFE_FRAGMENT, 1)
-    }
-
     fn rows(&self) -> impl Iterator<Item = (&'r Running, Option<&'r FragmentRow>)> + '_ {
         let tags = self
             .runner
@@ -7128,6 +7349,23 @@ impl CageWorld for RunnerWorld<'_> {
         let posture_resumes = marker.eq_ignore_ascii_case(RESUME_SPRINT_MARKER)
             && self.frame.stick.is_none()
             && !self.runner.setting_on(self.frame.settings, STRAFE_SETTING);
+        // Nor does a prone gun on its way down keep the aim off until its own marker. Our rule,
+        // from the client's states, not from its code. Observed (client log of the native
+        // extension, live 2026-12-20, records 1660 and 1801, and 5 more near a rollback): the
+        // client raised the gun again in the press record, 1 or 2 records after the release; the
+        // marker of the prone row is at 133 ms.
+        if marker.eq_ignore_ascii_case(CAN_TRANSITION_UPPER_MARKER)
+            && self.runner.runs_to_keys(self.frame)
+            && self.state.input_in(0, AIM_PRESS_INPUT, false)
+            && self.tag(PRONE_TAG)
+            && self.state.running.iter().any(|running| {
+                running
+                    .fragment
+                    .eq_ignore_ascii_case(FIREARM_LOWER_FRAGMENT)
+            })
+        {
+            return true;
+        }
         self.rows().any(|(running, row)| {
             if stops_start && running.fragment.eq_ignore_ascii_case(SPRINT_START_FRAGMENT) {
                 return false;
@@ -7419,9 +7657,6 @@ impl CageWorld for RunnerWorld<'_> {
         // ends in. Observed (client log of the native extension, live 2026-12-20, two musket
         // aims with no mismatch before it): the client's aim ended in the second record after
         // the release and its sprint started in the third.
-        if test.name == CAN_SPRINT_TEST && self.low_aim_sprints() {
-            return self.frame.engine.other(test);
-        }
         if test.name == CAN_SPRINT_TEST && self.state.aimed {
             return false;
         }

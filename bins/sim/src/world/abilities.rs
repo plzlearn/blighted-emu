@@ -11498,12 +11498,15 @@ mod tests {
                 assert_speeds(&seen, 13, &[2.75, 2.75, 2.08]);
             }
 
-            /// A crouched aim with a key held sprints for one record in the third with the gun
-            /// up, which raises the gun again; with the back key it walks on.
+            fn bodies(seen: &[Played]) -> Vec<&str> {
+                seen.iter().map(|one| one.0[0].as_str()).collect()
+            }
+
+            /// A crouched aim walks on with a key held, and stands when the key comes up.
             #[test]
-            fn a_crouched_aim_sprints_for_a_record_and_raises_the_gun_again() {
-                let walked = |key| {
-                    played(
+            fn a_crouched_aim_walks_and_stops_with_its_key() {
+                for key in [ClientKey::Forward, ClientKey::Back] {
+                    let seen = played(
                         Armed::of(MUSKET, &[]),
                         key,
                         &[
@@ -11511,20 +11514,133 @@ mod tests {
                             (0, '-', key),
                             (30, '+', RIGHT_BUTTON),
                             (46, '+', key),
+                            (66, '-', key),
                         ],
-                        50,
-                    )
-                };
-                let seen = walked(ClientKey::Forward);
-                let bodies: Vec<&str> = seen[46..50].iter().map(|one| one.0[0].as_str()).collect();
-                assert_eq!(bodies, ["Strafe", "Sprint", "Strafe", "Strafe"]);
-                assert_eq!(seen[46].0[1], "Firearm_Aim_UpperBody");
-                assert_eq!(seen[47].0[1], "Firearm_ReadyWeapon_UpperBody");
-                assert!(seen[46..].iter().all(|one| !tagged(one, "Walk")));
-                for one in &walked(ClientKey::Back)[46..] {
-                    assert_eq!(one.0[0], "Strafe");
-                    assert_eq!(one.0[1], "Firearm_Aim_UpperBody");
+                        70,
+                    );
+                    assert!(
+                        seen[46..66]
+                            .iter()
+                            .all(|one| one.0[0] == "Strafe" && one.0[1] == "Firearm_Aim_UpperBody")
+                    );
+                    assert!(seen[66..].iter().all(|one| one.0[0] == "Idle"), "{key:?}");
                 }
+            }
+
+            /// Each crouch press on the run changes the posture, also the second time.
+            #[test]
+            fn every_crouch_press_on_the_run_counts() {
+                let presses = [0, 20, 40, 60, 80].map(|at| (at, '!', ClientKey::Crouch));
+                let seen = played(Armed::of(MUSKET, &[]), ClientKey::Forward, &presses, 82);
+                for (at, stands) in [
+                    (19, false),
+                    (39, true),
+                    (59, false),
+                    (79, true),
+                    (81, false),
+                ] {
+                    assert_eq!(tagged(&seen[at], "Stand"), stands, "record {at}");
+                    assert_eq!(tagged(&seen[at], "Crouch"), !stands, "record {at}");
+                }
+            }
+
+            /// A second press before the crouch's end stands up in its last record.
+            #[test]
+            fn a_press_in_a_crouch_on_the_run_stands_up_at_its_end() {
+                for press in [11, 13, 14, 15] {
+                    let seen = played(
+                        Armed::of(MUSKET, &[]),
+                        ClientKey::Forward,
+                        &[(0, '!', ClientKey::Crouch), (press, '!', ClientKey::Crouch)],
+                        18,
+                    );
+                    assert!(tagged(&seen[14], "Crouch"), "{press}");
+                    assert!(tagged(&seen[15], "Stand"), "{press}");
+                    assert_eq!(
+                        bodies(&seen[14..]),
+                        ["Sprint_PostureTransition", "Sprint", "Sprint", "Sprint"]
+                    );
+                }
+            }
+
+            /// The sprint itself follows a rise from prone.
+            #[test]
+            fn a_rise_from_prone_runs_on() {
+                let seen = played(
+                    Armed::of(MUSKET, &[]),
+                    ClientKey::Forward,
+                    &[(0, '!', ClientKey::Prone), (40, '!', ClientKey::Prone)],
+                    68,
+                );
+                assert_eq!(
+                    bodies(&seen[65..]),
+                    ["Sprint_PostureTransition", "Sprint", "Sprint"]
+                );
+            }
+
+            /// A prone gun goes up again in the record of a new press.
+            #[test]
+            fn a_prone_aim_pressed_again_raises_the_gun_at_once() {
+                for again in [53, 54] {
+                    let seen = played(
+                        Armed::of(MUSKET, &[]),
+                        ClientKey::Forward,
+                        &[
+                            (0, '!', ClientKey::Prone),
+                            (0, '-', ClientKey::Forward),
+                            (40, '+', RIGHT_BUTTON),
+                            (52, '-', RIGHT_BUTTON),
+                            (again, '+', RIGHT_BUTTON),
+                        ],
+                        again + 1,
+                    );
+                    assert_eq!(seen[again - 1].0[1], "Firearm_LowerWeapon_UpperBody");
+                    assert_eq!(seen[again].0[1], "Firearm_ReadyWeapon_UpperBody");
+                }
+            }
+
+            /// The opposite key in the gun's second record down stands the body at once.
+            #[test]
+            fn an_aimed_walk_turned_back_as_the_gun_comes_down_stands() {
+                let seen = played(
+                    Armed::of(MUSKET, &[]),
+                    ClientKey::Back,
+                    &[
+                        (20, '+', RIGHT_BUTTON),
+                        (40, '-', RIGHT_BUTTON),
+                        (41, '+', ClientKey::Forward),
+                    ],
+                    42,
+                );
+                assert_eq!(bodies(&seen[40..]), ["Strafe", "Idle"]);
+            }
+
+            /// A key late in a stop walks for a record first.
+            #[test]
+            fn a_key_late_in_a_stop_walks_first() {
+                let late = played(
+                    Armed::of(MUSKET, &[]),
+                    ClientKey::Forward,
+                    &[(0, '-', ClientKey::Forward), (15, '+', ClientKey::Forward)],
+                    17,
+                );
+                assert_eq!(bodies(&late[14..]), ["Nav_Stop", "Strafe", "Sprint_Start"]);
+            }
+
+            /// A roll pressed as the gun comes up waits out the first record of the aim.
+            #[test]
+            fn a_roll_waits_for_the_gun() {
+                let seen = played(
+                    Armed::of(MUSKET, &[]),
+                    ClientKey::Forward,
+                    &[(0, '+', RIGHT_BUTTON), (4, '!', ClientKey::Dodge)],
+                    12,
+                );
+                let up = seen
+                    .iter()
+                    .position(|one| one.0[1] == "Firearm_Aim_UpperBody")
+                    .expect("the gun is up before the roll");
+                assert!(seen[up + 1].0[0].starts_with("Dodge_Roll"));
             }
 
             /// A jump between two keys goes the body's way.
