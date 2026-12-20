@@ -366,22 +366,27 @@ pub const ROAD_COMBAT_S: f32 = 5.0;
 /// to 0.3 m/s in 20 records, 1.96 m, a least squares slope of 8.0 m/s²; the crouch press at
 /// record 927 slowed it from 5.5 m/s to 1.5 to 2.0 m/s at 0.5 s, then the crouch speed held).
 pub const POSTURE_CHANGE_DECELERATION_MPS2: f32 = 8.0;
-/// How long a posture change holds the body before its keys move it again, s
-/// (`player.adb` `Sprint_PostureTransition` fragments: the `ResumeSprint` marker of
-/// `Crouch+FromStand` at 0.433 s, `Prone+FromStand` and `Prone+FromCrouch` at 0.667 s,
-/// `Stand+FromProne` at 0.767 s, `Crouch+FromProne` at 0.8 s; standing up from a crouch has no
-/// transition fragment. Retail: a prone press with the forward key held moved the body again
-/// after 0.70 s, `walk_running_crouch_prone_2` record 1328).
+/// How long a posture change holds the body before its keys move it again, s. A crouch: the
+/// `CanTransition` marker of its `player.adb` `Sprint_PostureTransition` fragment (Observed: the
+/// same log; it held its speed up to 0.5 s and braked in the next record). The others: a record
+/// after the `ResumeSprint` marker (Retail: a prone press with the forward key held moved the
+/// body again after 0.70 s, `walk_running_crouch_prone_2` record 1328; the rest Inferred).
+/// Standing up from a crouch has no such fragment.
 const POSTURE_CHANGE_S: [(Posture, Posture, f32); 5] = [
-    (Posture::Stand, Posture::Crouch, 0.433_333_34),
-    (Posture::Stand, Posture::Prone, 0.666_666_7),
-    (Posture::Crouch, Posture::Prone, 0.666_666_7),
-    (Posture::Prone, Posture::Stand, 0.766_666_65),
-    (Posture::Prone, Posture::Crouch, 0.8),
+    (Posture::Stand, Posture::Crouch, CROUCH_CHANGE_S),
+    (Posture::Stand, Posture::Prone, 0.7),
+    (Posture::Crouch, Posture::Prone, 0.7),
+    (Posture::Prone, Posture::Stand, 0.8),
+    (Posture::Prone, Posture::Crouch, 0.833_333_3),
 ];
-/// How long after the marker of [`POSTURE_CHANGE_S`] the keys move the body again, s: one record
-/// (Observed: client log of the native extension, live 2026-12-20, 4 of 4).
-const POSTURE_HANDOVER_S: f32 = 1.0 / 30.0;
+/// How fast a crouch press slows the run, m/s², and the speed it then holds, m/s (Observed:
+/// client log of the native extension, live 2026-12-20: 4.15, 3.82, 3.48, 3.14, 2.81, 2.75 m/s
+/// record by record, then 2.75 m/s up to 0.5 s and 2.08 m/s at 0.533 s; two presses alike).
+const CROUCH_CHANGE_DECELERATION_MPS2: f32 = 10.0;
+const CROUCH_CHANGE_SPEED_MPS: f32 = 2.75;
+/// How long it holds the body, s: 15 records of 1/30 s, less a rounding slack; it slows from the
+/// record after the press.
+const CROUCH_CHANGE_S: f32 = 0.49;
 /// Frames per second of the player clips' root motion (`Xform` bone keys at 30 fps).
 const CLIP_FPS: f32 = 30.0;
 /// How fast the way of a body that walked or ran off an edge (a fall, no jump) turns to the keys'
@@ -3166,7 +3171,7 @@ impl Character {
             self.posture_change_s = POSTURE_CHANGE_S
                 .iter()
                 .find(|(from, to, _)| *from == posture && *to == self.posture)
-                .map_or(0.0, |(_, _, seconds)| *seconds + POSTURE_HANDOVER_S);
+                .map_or(0.0, |(_, _, seconds)| *seconds);
         }
         let dodge_pressed = intent.dodge && !self.dodge_held;
         self.dodge_held = intent.dodge;
@@ -3229,7 +3234,13 @@ impl Character {
         let key_hold = self
             .action_motion
             .and_then(|motion| motion.key_hold_brake_mps2)
-            .filter(|_| intent.moves() && self.vertical == Vertical::Grounded && !self.swimming);
+            .filter(|_| intent.moves() && self.vertical == Vertical::Grounded && !self.swimming)
+            // A crouch press holds its own speed first ([`CROUCH_CHANGE_SPEED_MPS`]).
+            .filter(|_| {
+                !self.turns_to_keys
+                    || self.posture != Posture::Crouch
+                    || self.posture_change_s <= 0.0
+            });
         // A clip-driven step that is not root-only moves the body by its clip
         // ([`Character::kept_way`]): on a mount an action that keeps velocity, where no attack,
         // dodge holds the body (live 2026-12-11, client trace
@@ -3711,8 +3722,19 @@ impl Character {
         let just_dodged_back = std::mem::take(&mut self.just_dodged_back);
         if self.posture_change_s > 0.0 {
             // The posture change holds the body: it slows in its own direction.
+            let pressed_now = self.posture_change_s > CROUCH_CHANGE_S - dt_s / 2.0;
             self.posture_change_s = (self.posture_change_s - dt_s).max(0.0);
-            self.speed_mps = (self.speed_mps - POSTURE_CHANGE_DECELERATION_MPS2 * dt_s).max(0.0);
+            // A crouch with the strafe camera on keeps the slope of the retail capture.
+            self.speed_mps = if self.turns_to_keys && self.posture == Posture::Crouch {
+                if pressed_now {
+                    self.speed_mps
+                } else {
+                    (self.speed_mps - CROUCH_CHANGE_DECELERATION_MPS2 * dt_s)
+                        .max(CROUCH_CHANGE_SPEED_MPS.min(self.speed_mps))
+                }
+            } else {
+                (self.speed_mps - POSTURE_CHANGE_DECELERATION_MPS2 * dt_s).max(0.0)
+            };
             self.sprint_s = 0.0;
             self.moving_back = false;
             self.post_dodge_decel = false;

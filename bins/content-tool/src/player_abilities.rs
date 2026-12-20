@@ -467,8 +467,8 @@ fn entry_tags_of(sources: &AnimationSources, name: &str, possible: &[String]) ->
 /// of every weapon stance whose tags or items name one of its weapon classes (the bow's `Bow` and
 /// `Bow,LongBow`: Observed, `WeaponItemDefinitions` of build 25810808 gives `Bow,LongBow` to the
 /// player bows `BowT1` to `BowT5` and `Bow` to the tutorial and mob bows), and the tags that an
-/// action of a grid list on for one of those classes sets ([`tags_set_in`]: the lists of a weapon
-/// run as one).
+/// action of a grid list on for one of those classes or for every weapon (no class: the crouch and
+/// the prone) sets ([`tags_set_in`]: the lists of a weapon run as one).
 pub(crate) fn possible_tags(
     sources: &AnimationSources,
     rows: &BundleRows,
@@ -489,7 +489,7 @@ pub(crate) fn possible_tags(
     for path in sources
         .grid
         .iter()
-        .filter(|grid| grid.weapon_classes.iter().any(names))
+        .filter(|grid| grid.weapon_classes.is_empty() || grid.weapon_classes.iter().any(names))
         .map(GridList::pak_path)
         .chain(std::iter::once(own_path))
     {

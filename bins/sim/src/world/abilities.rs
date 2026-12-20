@@ -11253,8 +11253,8 @@ mod tests {
             }
 
             /// One record of [`played`]: the fragments of the body, the arms and the aim layer, the
-            /// runner's tags and the body's speed, m/s.
-            type Played = ([String; 3], Vec<String>, f32);
+            /// runner's tags, the body's speed, m/s, and the sequences of the three layers.
+            type Played = ([String; 3], Vec<String>, f32, [Option<u32>; 3]);
 
             /// The records after a straight sprint by `first` with the strafe camera off, with the
             /// key changes of `script` (`+` a key goes down, `-` it comes up, else a press).
@@ -11264,11 +11264,18 @@ mod tests {
                 script: &[(usize, char, ClientKey)],
                 records: usize,
             ) -> Vec<Played> {
+                played_on(Driven::new(RETAIL, &[armed]), first, script, records)
+            }
+
+            /// [`played`] for the player of `driven`.
+            fn played_on(
+                driven: Driven,
+                first: ClientKey,
+                script: &[(usize, char, ClientKey)],
+                records: usize,
+            ) -> Vec<Played> {
                 const SPRINT_RECORDS: usize = 25;
-                let mut driven = sprints_with_the_strafe_camera_off(
-                    Driven::new(RETAIL, &[armed]),
-                    InputDevice::Keys,
-                );
+                let mut driven = sprints_with_the_strafe_camera_off(driven, InputDevice::Keys);
                 if first != ClientKey::Forward {
                     driven.let_go(ClientKey::Forward);
                     for _ in 0..=SPRINT_RECORDS {
@@ -11301,6 +11308,15 @@ mod tests {
                             .map(ToString::to_string)
                             .collect(),
                         velocity[0].hypot(velocity[1]),
+                        [0, 1, 2].map(|layer| {
+                            driven
+                                .player()
+                                .slayer
+                                .cage_plays()
+                                .iter()
+                                .find(|play| play.layer == layer)
+                                .and_then(|play| play.sequence)
+                        }),
                     ));
                 }
                 seen
@@ -11397,7 +11413,7 @@ mod tests {
             }
 
             /// A crouched and a prone aim slow to their own speeds, the crouched one with no
-            /// `Walk` tag above its walk; a prone gun comes down after its aim is up.
+            /// `Walk` tag.
             #[test]
             fn a_low_aim_slows_by_its_own_rows() {
                 let tap = |at| [(at, '+', RIGHT_BUTTON), (at + 3, '-', RIGHT_BUTTON)];
@@ -11418,8 +11434,6 @@ mod tests {
                     &[(0, '!', ClientKey::Prone), down, up],
                     46,
                 );
-                assert_eq!(seen[43].0[1], "Firearm_Aim_UpperBody");
-                assert_eq!(seen[44].0[1], "Firearm_LowerWeapon_UpperBody");
                 assert_speeds(&seen, 40, &[1.22, 1.18, 1.15]);
             }
 
@@ -11450,11 +11464,11 @@ mod tests {
                 assert_speeds(&seen, after, &[0.33, 0.67]);
             }
 
-            /// A crouch and a prone press on the run hand back one record after the marker.
+            /// A crouch and a prone press on the run play to their end, 200 ms before the clip's.
             #[test]
-            fn a_posture_change_on_the_run_ends_a_record_after_its_marker() {
+            fn a_posture_change_on_the_run_plays_to_its_end() {
                 use crate::combat::test_support::RAPIER;
-                for (key, records) in [(ClientKey::Crouch, 14), (ClientKey::Prone, 21)] {
+                for (key, records) in [(ClientKey::Crouch, 16), (ClientKey::Prone, 23)] {
                     let seen = played(
                         Armed::of(RAPIER, &[]),
                         ClientKey::Forward,
@@ -11467,10 +11481,190 @@ mod tests {
                         "{key:?}"
                     );
                     assert_eq!(seen[records].0[0], "Sprint", "{key:?}");
-                    assert!(
-                        seen[records].2 < seen[records + 1].2,
-                        "{key:?}: it speeds up"
+                }
+            }
+
+            /// A crouch on the run brakes to 2.75 m/s and holds it up to 0.5 s.
+            #[test]
+            fn a_crouch_on_the_run_holds_its_speed() {
+                use crate::combat::test_support::RAPIER;
+                let seen = played(
+                    Armed::of(RAPIER, &[]),
+                    ClientKey::Forward,
+                    &[(0, '!', ClientKey::Crouch)],
+                    16,
+                );
+                assert_speeds(&seen, 4, &[4.17, 3.83, 3.50, 3.17, 2.83, 2.75]);
+                assert_speeds(&seen, 13, &[2.75, 2.75, 2.08]);
+            }
+
+            /// A crouched aim with a key held sprints for one record in the third with the gun
+            /// up, which raises the gun again; with the back key it walks on.
+            #[test]
+            fn a_crouched_aim_sprints_for_a_record_and_raises_the_gun_again() {
+                let walked = |key| {
+                    played(
+                        Armed::of(MUSKET, &[]),
+                        key,
+                        &[
+                            (0, '!', ClientKey::Crouch),
+                            (0, '-', key),
+                            (30, '+', RIGHT_BUTTON),
+                            (46, '+', key),
+                        ],
+                        50,
+                    )
+                };
+                let seen = walked(ClientKey::Forward);
+                let bodies: Vec<&str> = seen[46..50].iter().map(|one| one.0[0].as_str()).collect();
+                assert_eq!(bodies, ["Strafe", "Sprint", "Strafe", "Strafe"]);
+                assert_eq!(seen[46].0[1], "Firearm_Aim_UpperBody");
+                assert_eq!(seen[47].0[1], "Firearm_ReadyWeapon_UpperBody");
+                assert!(seen[46..].iter().all(|one| !tagged(one, "Walk")));
+                for one in &walked(ClientKey::Back)[46..] {
+                    assert_eq!(one.0[0], "Strafe");
+                    assert_eq!(one.0[1], "Firearm_Aim_UpperBody");
+                }
+            }
+
+            /// A jump between two keys goes the body's way.
+            #[test]
+            fn a_jump_between_two_keys_goes_ahead() {
+                use crate::combat::test_support::RAPIER;
+                for (first, second) in [
+                    (ClientKey::Forward, ClientKey::Right),
+                    (ClientKey::Back, ClientKey::Left),
+                ] {
+                    let seen = played(
+                        Armed::of(RAPIER, &[]),
+                        first,
+                        &[(0, '+', second), (10, '!', ClientKey::Jump)],
+                        12,
                     );
+                    assert_eq!(seen[10].0[0], "Jump_Diagonal");
+                    assert!(tagged(&seen[10], "ForwardNav"), "{:?}", seen[10].1);
+                }
+            }
+
+            /// A musket's jump straight out of a roll is the strafe jump (2026), a rapier's not.
+            #[test]
+            fn a_jump_out_of_a_musket_s_roll_is_a_strafe_jump() {
+                use crate::combat::test_support::RAPIER;
+                const STRAFE_JUMP: Option<u32> = Some(2026);
+                for (weapon, strafes) in [(MUSKET, true), (RAPIER, false)] {
+                    let seen = played(
+                        Armed::of(weapon, &[]),
+                        ClientKey::Forward,
+                        &[(0, '!', ClientKey::Dodge), (15, '!', ClientKey::Jump)],
+                        17,
+                    );
+                    assert_eq!(seen[14].0[0], "Dodge_Roll", "{weapon:?}");
+                    assert!(
+                        seen[15].0[0].starts_with("Jump"),
+                        "{weapon:?}: {:?}",
+                        seen[15].0
+                    );
+                    assert_eq!(
+                        seen[15].3[0] == STRAFE_JUMP,
+                        strafes,
+                        "{weapon:?} {:?}",
+                        seen[15]
+                    );
+                }
+            }
+
+            /// A block out of an attack raises as one out of the run does.
+            #[test]
+            fn a_block_out_of_an_attack_raises_as_any_other() {
+                use crate::combat::test_support::RAPIER;
+                let raised = |attack: bool| {
+                    let mut script = vec![(0, '-', ClientKey::Forward), (40, '+', RIGHT_BUTTON)];
+                    if attack {
+                        script.extend([(20, '+', CLICK), (22, '-', CLICK)]);
+                    }
+                    let seen = played(Armed::of(RAPIER, &[]), ClientKey::Forward, &script, 70);
+                    let attacked = seen.iter().any(|one| tagged(one, "AttackAction"));
+                    assert_eq!(attacked, attack);
+                    seen.iter()
+                        .find(|one| one.0[1] == "Block_UpperBody_Raise")
+                        .expect("it blocks")
+                        .3[1]
+                };
+                assert_eq!(raised(true), raised(false));
+            }
+
+            /// An aim pressed again while the gun comes down keeps its layer.
+            #[test]
+            fn an_aim_pressed_again_keeps_its_layer() {
+                for again in 10..14 {
+                    let seen = played(
+                        Armed::of(MUSKET, &[]),
+                        ClientKey::Forward,
+                        &[
+                            (0, '-', ClientKey::Forward),
+                            (4, '+', RIGHT_BUTTON),
+                            (9, '-', RIGHT_BUTTON),
+                            (again, '+', RIGHT_BUTTON),
+                        ],
+                        again + 1,
+                    );
+                    if seen[again - 1].0[2] == "Aim" {
+                        assert_eq!(seen[again].0[2], "Aim", "{again}");
+                    }
+                }
+            }
+
+            /// A prone gun comes down by its own row: its aim tag and its aim layer stay on for two
+            /// records after the release's, and a tap at rest lowers it in the release's.
+            #[test]
+            fn a_prone_gun_comes_down_by_its_own_row() {
+                for let_go in [44, 60] {
+                    let seen = played(
+                        Armed::of(MUSKET, &[]),
+                        ClientKey::Forward,
+                        &[
+                            (0, '!', ClientKey::Prone),
+                            (0, '-', ClientKey::Forward),
+                            (40, '+', RIGHT_BUTTON),
+                            (let_go, '-', RIGHT_BUTTON),
+                        ],
+                        let_go + 6,
+                    );
+                    for one in &seen[let_go..let_go + 3] {
+                        assert_eq!(one.0[1], "Firearm_LowerWeapon_UpperBody", "{let_go}");
+                        assert_eq!(one.0[2], "Aim", "{let_go}");
+                        assert!(tagged(one, "Aim"), "{let_go}");
+                    }
+                    assert_eq!(seen[let_go + 4].0[2], "", "{let_go}");
+                }
+            }
+
+            /// A light roll that ends with no key held stands up from a crouch.
+            #[test]
+            fn a_light_roll_let_go_stands_up_from_a_crouch() {
+                use crate::combat::test_support::RAPIER;
+                use nw_sim_core::equip_load::EquipLoad;
+                for (load, after) in [
+                    (EquipLoad::Fast, "Idle_PostureTransition"),
+                    (EquipLoad::Normal, "Idle"),
+                ] {
+                    let mut driven = Driven::new(RETAIL, &[Armed::of(RAPIER, &[])]);
+                    driven
+                        .world
+                        .world
+                        .get_mut::<Player>(driven.entity)
+                        .expect("player")
+                        .tracked
+                        .set_equip_load(load);
+                    let seen = played_on(
+                        driven,
+                        ClientKey::Forward,
+                        &[(0, '!', ClientKey::Dodge), (5, '-', ClientKey::Forward)],
+                        60,
+                    );
+                    let rolls = |one: &Played| one.0[0].starts_with("Dodge_Roll");
+                    let last = seen.iter().rposition(rolls).expect("it rolls");
+                    assert_eq!(seen[last + 1].0[0], after, "{load:?}");
                 }
             }
 
