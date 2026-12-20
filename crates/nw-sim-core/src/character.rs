@@ -54,7 +54,9 @@ use crate::footing::WaterDepth;
 use crate::movement::{CapsuleContact, Ground, Position};
 use crate::round_bottom::RoundBottom;
 use crate::steering::turn_toward;
-use crate::traversal::{TraversalFacts, edge_between, high_cast_free, top_holds_body};
+use crate::traversal::{
+    BODY_MIDDLE_M, TraversalFacts, edge_between, high_cast_free, top_holds_body,
+};
 
 /// The forward speed by default, m/s (`playeractions_sprint.actionlist`
 /// `ServerValidatedCanSprint` `Speed` 5.5; retail newchar forward 5.498 m/s, median of 360 steady
@@ -4680,6 +4682,21 @@ impl Character {
             y: start.y + step_up.direction[1] * distance,
             z: step_up.from_m + step_up.rise_m * lift,
         };
+        // A mantle's last steps on its top stop in front of a solid that stands there: a body
+        // whose middle gets into one is held by its sides. Observed (live 2026-12-20, client log
+        // of the native extension, records 9331 to 10138): ours ended 3 cm inside the statue on
+        // the pedestal it climbed and stood in it for 27 s; the client ended at its face.
+        let middle = |at: Position| Position {
+            z: step_up.from_m + step_up.rise_m + BODY_MIDDLE_M,
+            ..at
+        };
+        if matches!(step_up.climb, Climb::Mantle { .. })
+            && ground.inside_solid(middle(next))
+            && !ground.inside_solid(middle(start))
+        {
+            next.x = start.x;
+            next.y = start.y;
+        }
         self.heading = step_up.direction;
         self.speed_mps = distance / dt_s;
         let over = end_s + dt_s / 2.0 >= length_s;
@@ -7441,6 +7458,66 @@ mod tests {
         assert!(!character.is_stepping_up());
         assert!(character.is_grounded(), "{:?}", character.position());
         assert!((character.position().z - WALL_M).abs() < CLOSE);
+    }
+
+    /// Live 2026-12-20 (client log of the native extension, records 9331 to 10138): a low mantle
+    /// onto the pedestal of a statue ended 3 cm inside the statue, whose sides held the body for
+    /// 27 s. It ends in front of the statue, and the keys move it off again.
+    #[cfg(feature = "local-data")]
+    #[test]
+    fn a_mantle_onto_a_statue_s_pedestal_ends_outside_the_statue() {
+        const START: Position = Position {
+            x: 9341.08,
+            y: 2712.78,
+            z: 82.92,
+        };
+        const WAY: [f32; 2] = [-0.944, -0.33];
+        const PRESS_MPS: f32 = 3.5;
+        const AWAY_M: f32 = 1.0;
+        const LEAVE_RECORDS: u32 = 60;
+        let (ground, sea) =
+            crate::test_support::installed_player_ground(nw_content::layout::OPEN_WORLD_LEVEL);
+        let mut character = Character::new(START);
+        character.traversal_way = WAY;
+        character.speed_mps = PRESS_MPS;
+        character.set_traversal(Some(Traversal::Mantle), TraversalClip::MantleLow);
+        let jump = keyed(0, 0, |keys| keys.jump = true);
+        character.step(jump, &ground, sea);
+        assert!(character.is_stepping_up(), "it climbs");
+        while character.is_stepping_up() {
+            character.step(jump, &ground, sea);
+        }
+        character.set_traversal(None, TraversalClip::MantleLow);
+        let top = character.position();
+        assert!(top.z > START.z + 1.0, "on the pedestal: {top:?}");
+        let in_statue = |at: Position| {
+            ground.inside_solid(Position {
+                z: at.z + BODY_MIDDLE_M,
+                ..at
+            })
+        };
+        assert!(!in_statue(top), "{top:?}");
+        for _ in 0..LEAVE_RECORDS {
+            let on = CharacterInput {
+                yaw: (-WAY[0]).atan2(WAY[1]),
+                ..input(1, 0)
+            };
+            character.step(on, &ground, sea);
+            assert!(
+                !in_statue(character.position()),
+                "{:?}",
+                character.position()
+            );
+        }
+        let back = CharacterInput {
+            yaw: WAY[0].atan2(-WAY[1]),
+            ..input(1, 0)
+        };
+        for _ in 0..LEAVE_RECORDS {
+            character.step(back, &ground, sea);
+        }
+        let left = top.horizontal_distance(character.position());
+        assert!(left > AWAY_M, "{left} m from {top:?}");
     }
 
     #[test]

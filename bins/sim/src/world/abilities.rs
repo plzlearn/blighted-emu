@@ -11137,6 +11137,32 @@ mod tests {
                 }
             }
 
+            /// A landing in a roll walks for a record before the sprint starts again. Observed
+            /// (client log of the native extension, live 2026-12-20): 3 of 3, and 1 of 1 hard
+            /// landing.
+            #[test]
+            fn a_landing_in_a_roll_walks_a_record_before_the_sprint() {
+                const DEEP_M: f32 = 5.0;
+                const MOST_RECORDS: usize = 30;
+                let mut driven = sprints_with_the_strafe_camera_off(
+                    Driven::new(
+                        RETAIL,
+                        &[Armed::of(crate::combat::test_support::RAPIER, &[])],
+                    ),
+                    InputDevice::Keys,
+                );
+                let (_, landing) = jumps_down(&mut driven, DEEP_M);
+                assert_eq!(landing, "Land_Roll");
+                let mut plays = Vec::new();
+                for _ in 0..MOST_RECORDS {
+                    plays.push(body_fragment(&driven).unwrap_or_default());
+                    driven.read(&[]);
+                }
+                plays.retain(|play| play != "Land_Roll");
+                assert_eq!(plays[0], "Strafe");
+                assert!(plays[1].starts_with("Sprint"), "{plays:?}");
+            }
+
             /// A jump key pressed in the first 5 records after a running jump's landing jumps 6
             /// records after it, the key held or not, and one pressed before the landing does
             /// not, with keyboard and controller. Observed (live 2026-12-19, client log of the
@@ -11500,6 +11526,128 @@ mod tests {
 
             fn bodies(seen: &[Played]) -> Vec<&str> {
                 seen.iter().map(|one| one.0[0].as_str()).collect()
+            }
+
+            /// A sprint let go in its first record stops with the `Run` stop, however slow it is.
+            #[test]
+            fn a_sprint_let_go_at_once_stops_from_a_run() {
+                const KEY: ClientKey = ClientKey::Forward;
+                let seen = played(
+                    Armed::of(MUSKET, &[]),
+                    KEY,
+                    &[(0, '-', KEY), (30, '+', KEY), (32, '-', KEY)],
+                    60,
+                );
+                assert_eq!(seen[31].0[0], "Sprint_Start");
+                assert_eq!(seen[32].0[0], "Nav_Stop");
+                assert!(tagged(&seen[32], "Run") && !tagged(&seen[32], "Walk"));
+                let last = seen.last().expect("records");
+                assert_eq!(last.0[0], "Idle");
+                assert!(!tagged(last, "Run") && !tagged(last, "Walk"), "{last:?}");
+            }
+
+            /// A body that stands in a held aim, upright or crouched, turns on the spot to a
+            /// camera 30° off and more. Observed (client log of the native extension, live
+            /// 2026-12-20); ours kept still, and each turn was corrected.
+            #[test]
+            fn an_aim_on_the_spot_turns_with_the_camera() {
+                const TURN: &str = "Turn_InPlace";
+                const AIM_RECORDS: usize = 25;
+                const TURN_RECORDS: usize = 15;
+                const OFF: f32 = 1.05;
+                const CLOSE: f32 = 0.1;
+                for crouches in [false, true] {
+                    let mut driven = sprints_with_the_strafe_camera_off(
+                        Driven::new(RETAIL, &[Armed::of(MUSKET, &[])]),
+                        InputDevice::Keys,
+                    );
+                    driven.let_go(ClientKey::Forward);
+                    for _ in 0..AIM_RECORDS {
+                        driven.read(&[]);
+                    }
+                    if crouches {
+                        driven.read(&[ClientKey::Crouch]);
+                    }
+                    for _ in 0..AIM_RECORDS {
+                        driven.read(&[]);
+                    }
+                    driven.hold(RIGHT_BUTTON);
+                    for _ in 0..AIM_RECORDS {
+                        driven.read(&[]);
+                    }
+                    let yaw = |driven: &Driven| driven.player().tracked.body_yaw().expect("a yaw");
+                    let before = yaw(&driven);
+                    driven.view.yaw += OFF;
+                    driven.read(&[]);
+                    assert_eq!(body_fragment(&driven).as_deref(), Some(TURN), "{crouches}");
+                    for _ in 0..TURN_RECORDS {
+                        driven.read(&[]);
+                    }
+                    let turned = (yaw(&driven) - before).rem_euclid(std::f32::consts::TAU);
+                    assert!((turned - OFF).abs() < CLOSE, "{crouches}: {turned}");
+                    assert_eq!(
+                        body_fragment(&driven).as_deref(),
+                        Some("Idle"),
+                        "{crouches}"
+                    );
+                }
+            }
+
+            /// A body out of stamina stands in its plain `Idle` while the gun comes down, and in
+            /// the winded one after it. Observed (client log of the native extension, live
+            /// 2026-12-20): 5 of 5.
+            #[test]
+            fn a_winded_body_idles_plainly_while_the_gun_comes_down() {
+                const STAND_RECORDS: usize = 25;
+                let rows = |winded: bool| {
+                    let mut driven = sprints_with_the_strafe_camera_off(
+                        Driven::new(RETAIL, &[Armed::of(MUSKET, &[])]),
+                        InputDevice::Keys,
+                    );
+                    driven.let_go(ClientKey::Forward);
+                    for _ in 0..STAND_RECORDS {
+                        driven.read(&[]);
+                    }
+                    if winded {
+                        let now_ms = driven.now_us / 1_000;
+                        let entity = driven.entity;
+                        let mut player = driven
+                            .world
+                            .world
+                            .get_mut::<Player>(entity)
+                            .expect("player");
+                        while player
+                            .stamina
+                            .dodge(crate::world::stamina::Dodge::Roll, now_ms)
+                        {
+                        }
+                    }
+                    driven.hold(RIGHT_BUTTON);
+                    for _ in 0..STAND_RECORDS {
+                        driven.read(&[]);
+                    }
+                    driven.let_go(RIGHT_BUTTON);
+                    let mut rows = Vec::new();
+                    for _ in 0..STAND_RECORDS {
+                        driven.read(&[]);
+                        let lowers = upper_fragment(&driven).as_deref()
+                            == Some("Firearm_LowerWeapon_UpperBody");
+                        let body = driven
+                            .player()
+                            .slayer
+                            .cage_plays()
+                            .iter()
+                            .find(|play| play.layer == 0)
+                            .map(|play| (play.fragment.clone(), play.sequence));
+                        rows.push((lowers, body));
+                    }
+                    rows
+                };
+                let (plain, winded) = (rows(false), rows(true));
+                assert!(winded.iter().any(|(lowers, _)| *lowers));
+                for (plain, winded) in plain.iter().zip(&winded) {
+                    assert_eq!(plain == winded, winded.0, "{winded:?}");
+                }
             }
 
             /// A crouched aim walks on with a key held, and stands when the key comes up.

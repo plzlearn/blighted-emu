@@ -53,6 +53,17 @@ const PLAIN_REGEN_SCALE: f32 = 1.0;
 /// `StaminaRegenDelayOnEmpty` (1 s).
 const WINDED_MS: u64 = 2_000;
 
+/// The records of 1/30 s from an exhausting dodge to the one the client is not exhausted in.
+/// Observed (client log of the native extension, live 2026-12-20): 135 after 7 of 7 presses, the
+/// 4.5 s of [`DODGE_RESTART_MS`], [`REGEN_DELAY_MS`] and the regen; ours took 136 or 137.
+const EXHAUSTED_RECORDS: u16 = 135;
+/// How far the ticks may be from a full stamina for [`EXHAUSTED_RECORDS`] to end the exhaustion
+/// or to hold its end back, in records: a longer one (a held block, another regen) ends by its
+/// ticks.
+const EXHAUSTED_SLACK_RECORDS: u16 = 4;
+/// Milliseconds per record.
+const RECORD_MS: f32 = 1_000.0 / 30.0;
+
 /// What a blocked hit does to the guard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Guard {
@@ -102,6 +113,8 @@ pub(super) struct Stamina {
     /// A spend took the stamina to [`EXHAUSTED_AT_STAMINA`] and it is not full again yet: the
     /// player is exhausted and does not dodge.
     exhausted: bool,
+    /// The client's records since the spend that exhausted the player.
+    exhausted_records: u16,
     /// The regen multiple the client has (`multRegen`).
     regen_scale: f32,
     /// What is left of the exhaustion's `winded` countdown.
@@ -122,6 +135,7 @@ impl Default for Stamina {
             block_held: false,
             regen_held_until_ms: None,
             exhausted: false,
+            exhausted_records: 0,
             regen_scale: PLAIN_REGEN_SCALE,
             winded_ms: 0,
             change: StaminaState::default(),
@@ -212,9 +226,29 @@ impl Stamina {
         }
     }
 
-    /// A full stamina ends the exhaustion.
+    /// One record of the client starts: an exhaustion ends in the client's record, not in the
+    /// server's tick ([`EXHAUSTED_RECORDS`]).
+    pub(super) fn start_record(&mut self) {
+        if !self.exhausted {
+            return;
+        }
+        self.exhausted_records = self.exhausted_records.saturating_add(1);
+        let slack = REGEN_PER_SECOND * self.regen_scale * RECORD_MS / MS_PER_SECOND
+            * f32::from(EXHAUSTED_SLACK_RECORDS);
+        if self.exhausted_records == EXHAUSTED_RECORDS && self.cur + slack >= MAX_STAMINA {
+            if self.cur < MAX_STAMINA {
+                self.cur = MAX_STAMINA;
+                self.change.cur = Some(self.cur);
+            }
+            self.exhausted = false;
+        }
+    }
+
+    /// A full stamina ends the exhaustion, unless the client's record for it is about to come.
     fn note_full(&mut self) {
-        if self.cur >= MAX_STAMINA {
+        let comes = (EXHAUSTED_RECORDS - EXHAUSTED_SLACK_RECORDS..EXHAUSTED_RECORDS)
+            .contains(&self.exhausted_records);
+        if self.cur >= MAX_STAMINA && !comes {
             self.exhausted = false;
         }
     }
@@ -238,6 +272,7 @@ impl Stamina {
         self.cur -= amount;
         if self.cur <= EXHAUSTED_AT_STAMINA {
             self.exhausted = true;
+            self.exhausted_records = 0;
             self.winded_ms = WINDED_MS;
             self.change.winded = Some(seconds(self.winded_ms));
         }
@@ -453,6 +488,40 @@ mod tests {
             stamina.tick(now, PLAIN_REGEN);
         }
         assert!(now - NOW <= WHOLE_MS + TICK, "{}", now - NOW);
+    }
+
+    /// The exhaustion ends in the client's 135th record after the dodge, whether the ticks fill
+    /// the stamina a little before it or after it, and at the full stamina of a longer wait.
+    #[test]
+    fn an_exhaustion_ends_in_the_client_s_record() {
+        const LATE_MS: u64 = 300;
+        for (late_ms, ends) in [(0, 135), (30, 135), (90, 135)] {
+            let mut stamina = Stamina::default();
+            stamina.tick(NOW, PLAIN_REGEN);
+            stamina.cur = 10.0;
+            assert!(stamina.dodge(Dodge::Roll, NOW));
+            let mut record = 0;
+            while stamina.exhausted {
+                record += 1;
+                stamina.start_record();
+                let now = (NOW + record * 1_000 / 30).saturating_sub(late_ms).max(NOW);
+                stamina.tick(now, PLAIN_REGEN);
+            }
+            assert_eq!(record, ends, "{late_ms} ms");
+            assert_eq!(stamina.current(), MAX_STAMINA, "{late_ms} ms");
+        }
+        let mut stamina = Stamina::default();
+        stamina.tick(NOW, PLAIN_REGEN);
+        stamina.cur = 10.0;
+        assert!(stamina.dodge(Dodge::Roll, NOW));
+        let mut record = 0;
+        while stamina.exhausted {
+            record += 1;
+            stamina.start_record();
+            let now = (NOW + record * 1_000 / 30).saturating_sub(LATE_MS).max(NOW);
+            stamina.tick(now, PLAIN_REGEN);
+        }
+        assert!(record > 140, "a longer wait ends by its ticks: {record}");
     }
 
     #[test]

@@ -117,7 +117,7 @@ const PLATFORM_SAMPLES: [[f32; 2]; 7] = [
 ];
 /// The height over its feet of the middle of a standing body, m (half the player capsule's
 /// 1.8 m).
-const BODY_MIDDLE_M: f32 = 0.9;
+pub(crate) const BODY_MIDDLE_M: f32 = 0.9;
 /// The spacing of the samples along the way that look for a face and for the far side of a
 /// top, m. Inferred: an own choice, finer than the sphere's radius.
 const PROBE_STEP_M: f32 = 0.05;

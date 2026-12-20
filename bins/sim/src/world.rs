@@ -2938,6 +2938,7 @@ impl SimWorld {
             // the client's `Dodge` does not start. Observed (live 2026-12-03 17:21:48 UTC, a flail
             // and shield, records 6214 and 6246): the client stood exhausted at the presses and
             // ours rolled, 1.4 m away from it.
+            player.stamina.start_record();
             if input.character.intent.dodge && !player.stamina.may_dodge() {
                 input.character.intent.dodge = false;
             }

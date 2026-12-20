@@ -324,6 +324,10 @@ const POSTURE_END_ROOM_MS: u64 = 201;
 const NAV_START_ACTION: &str = "Nav_Start";
 /// The fragment that raises a gun for an aim.
 const FIREARM_READY_FRAGMENT: &str = "Firearm_ReadyWeapon_UpperBody";
+/// The tag of a body that runs.
+const RUN_TAG: &str = "Run";
+/// The landings a body walks out of for a record before it sprints.
+const HEAVY_LANDINGS: [&str; 2] = ["Land_Roll", "Land_Hard"];
 /// The input of the walk toggle.
 const WALK_INPUT: &str = "walk";
 /// The tag a fall sets for its landing's rows.
@@ -1647,6 +1651,9 @@ pub struct RunnerState {
     pending: Vec<(usize, u64)>,
     /// The actions that stopped in this record (`IfActionStatus Exiting`).
     exiting: Vec<usize>,
+    /// The fragments the actions of [`Self::exiting`] played.
+    #[serde(default)]
+    exiting_fragments: Vec<String>,
     /// The actions of an upper layer whose fragment played out in this record (done, or
     /// deactivated with it: [`CageRunner::go_on`]): they stop after the record's walks
     /// ([`CageRunner::step`]).
@@ -3639,6 +3646,7 @@ impl CageRunner {
     ) -> Vec<(String, TagChange)> {
         let old = state.running.remove(index);
         state.exiting.push(old.entry);
+        state.exiting_fragments.push(old.fragment.clone());
         state.ended_us.insert(old.entry, state.clock_us);
         Self::clear_move(state, self.action(old.entry), |clear| clear.on_exit);
         let tag_changes = self.end_activities(state, frame, &old);
@@ -3880,6 +3888,7 @@ impl CageRunner {
         self.read_ability_keys(state, frame);
         state.kept = std::mem::take(&mut state.wishes);
         state.exiting.clear();
+        state.exiting_fragments.clear();
         // Only a kept wish waits on from the record before (Inferred: the queue is built again
         // each record, findings 6.2).
         let kept = state.kept.clone();
@@ -5053,6 +5062,32 @@ impl CageRunner {
         }
     }
 
+    /// Whether the sprint `entry` waits a record for the walk that starts after a landing in a
+    /// roll or a hard one. Our rule, from the client's states, not from its code. Observed
+    /// (client log of the native extension, live 2026-12-20): `Strafe` for a record after 3 of 3
+    /// `Land_Roll` and 1 of 1 `Land_Hard` with a key held; ours played `Sprint_Start` at once.
+    fn landing_walks_first(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        entry: usize,
+    ) -> bool {
+        self.runs_to_keys(frame)
+            && SPRINT_ACTIONS
+                .iter()
+                .any(|sprint| sprint.eq_ignore_ascii_case(&self.action(entry).name))
+            && state
+                .running
+                .iter()
+                .map(|running| &running.fragment)
+                .chain(&state.exiting_fragments)
+                .any(|fragment| {
+                    HEAVY_LANDINGS
+                        .iter()
+                        .any(|landing| fragment.eq_ignore_ascii_case(landing))
+                })
+    }
+
     /// Whether `entry` starts in the record a posture change on the run or a mantle ends in: the
     /// sprint itself follows it with a key held (`Some(true)` for `Sprint`, `Some(false)` for
     /// `Sprint_Start` and the walk). Our rule, from the client's states, not from its code.
@@ -5462,6 +5497,9 @@ impl CageRunner {
             if state.running.iter().any(|running| running.entry == entry)
                 || !self.inputs_held(state, entry)
             {
+                continue;
+            }
+            if self.landing_walks_first(state, frame, entry) {
                 continue;
             }
             if self.roll_waits_for_gun(state, frame, entry) {
@@ -5926,19 +5964,20 @@ impl CageRunner {
                 continue;
             }
             if change == TagChange::Set
-                && (self.aim_keeps_off(state, frame, index, &case.tag)
-                    || self.hidden_fall_keeps_off(state, frame, index, &case.tag))
+                && self.hidden_fall_keeps_off(state, frame, index, &case.tag)
             {
                 continue;
             }
-            self.change_tag(&mut tags_after, &case.tag, change);
+            let run = self.sprint_stop_runs(state, frame, (index, &case.tag, change), &tags_after);
+            let tag = if run { RUN_TAG } else { &case.tag };
+            self.change_tag(&mut tags_after, tag, change);
             state.aim_shows |= change == TagChange::Unset
                 && case.tag.eq_ignore_ascii_case(AIM_TAG)
                 && state.running[index]
                     .fragment
                     .eq_ignore_ascii_case(FIREARM_LOWER_FRAGMENT);
             if change != TagChange::Keep {
-                entered_tags.push(case.tag.clone());
+                entered_tags.push(tag.to_owned());
             }
         }
         self.exits_after_enter(state, index, &entered_tags, &mut tags_after);
@@ -6082,24 +6121,38 @@ impl CageRunner {
             })
     }
 
-    /// Whether an aim keeps `tag` off, with the strafe camera off: a gun that is all the way up
-    /// does not aim down the sights. Our rule, from the client's states, not from its code; the
-    /// exit of `Firearm_ReadyWeapon`, which comes after the enter of the action it hands to,
-    /// unsets `AimDownSights` ([`Self::exits_after_enter`]). Observed (client log of the native
-    /// extension, live 2026-12-20): the crouched aim went at 1.25 m/s, whose row needs
-    /// `AimDownSights` off.
-    fn aim_keeps_off(
+    /// Whether the `Walk` that the stop at `index` sets or takes off is a `Run`: the stop right
+    /// out of a sprint plays its `Run` row however slow the body is. Our rule, from the client's
+    /// states, not from its code. Observed (client logs of the native extension, live 2026-12-19
+    /// and 2026-12-20): 9 of 9 stops of a sprint's start, a sprint or a turn about below 2 m/s
+    /// played `Nav_Stop_Stand_Run`, ours `Nav_Stop_Stand_Walk`.
+    fn sprint_stop_runs(
         &self,
         state: &RunnerState,
         frame: &CageFrame<'_>,
-        index: usize,
-        tag: &str,
+        (index, tag, change): (usize, &str, TagChange),
+        tags: &[String],
     ) -> bool {
-        self.runs_to_keys(frame)
-            && tag.eq_ignore_ascii_case(AIM_DOWN_SIGHTS_TAG)
+        let sprinted = || {
+            state.exiting.iter().any(|entry| {
+                let name = &self.action(*entry).name;
+                name.eq_ignore_ascii_case(SPRINT_TURN_ABOUT_ACTION)
+                    || SPRINT_ACTIONS
+                        .iter()
+                        .any(|sprint| sprint.eq_ignore_ascii_case(name))
+            })
+        };
+        let on = |tag: &str| tags.iter().any(|own| own.eq_ignore_ascii_case(tag));
+        tag.eq_ignore_ascii_case(WALK_TAG)
             && state.running[index]
                 .fragment
-                .eq_ignore_ascii_case(FIREARM_AIM_FRAGMENT)
+                .eq_ignore_ascii_case(NAV_STOP_FRAGMENT)
+            && self.runs_to_keys(frame)
+            && match change {
+                TagChange::Set => on(STAND_TAG) && sprinted(),
+                TagChange::Unset => on(RUN_TAG) && !on(WALK_TAG),
+                TagChange::Keep => false,
+            }
     }
 
     /// Whether the fall that the running jump still hides ([`Self::hold_jump_through_fall`]) keeps
@@ -6794,7 +6847,22 @@ impl CageRunner {
         {
             all_tags.retain(|tag| !tag.eq_ignore_ascii_case(WALK_TAG));
         }
-        let body_tags = self.body_row_tags(&state.running, &all_tags);
+        let mut body_tags = self.body_row_tags(&state.running, &all_tags);
+        // A body that stands out of stamina plays its plain `Idle` while the gun comes down, with
+        // the strafe camera off. Observed (client log of the native extension, live 2026-12-20):
+        // 5 of 5, from the record the aim's row ended to the one the gun's layer did.
+        if self.runs_to_keys(frame)
+            && state
+                .running
+                .iter()
+                .any(|running| running.fragment.eq_ignore_ascii_case(LOWER_WEAPON_FRAGMENT))
+            && state
+                .running
+                .iter()
+                .any(|running| running.fragment.eq_ignore_ascii_case(IDLE_ACTION))
+        {
+            body_tags.retain(|tag| !tag.eq_ignore_ascii_case(EXHAUSTED_TAG));
+        }
         let mut plays: Vec<LayerPlay> = Vec::new();
         let mut body_clip = None;
         for running in &mut state.running {
