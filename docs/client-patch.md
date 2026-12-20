@@ -732,7 +732,11 @@ mods using the same shared file get one copy in the bundle and no conflict.
 Each canvas's script still loads its own copy of a module, so a shared file shares code, not
 state: two mods (or two canvases of one mod) never see each other's variables.
 
-- `hidden-channel.lua`: talking to the sim. `Send("!word ...")` sends a line through the chat
+- `hidden-channel.lua`: talking to the sim. `Send("!word ...")` sends a line on the native
+  extension's channel for mod lines when the extension is in the game and its link to the sim
+  is up (`native/README.md`; the sim answers that mod on the channel too,
+  `bins/sim/src/world/extension.rs`); `Watch` reads those answers as well. Otherwise, and
+  always with `SendChat`, it sends the line through the chat
   system as area chat, which the sim takes and never shows. Not global chat: the client
   refuses to send global chat while the account is in probation (younger than 72 hours; live
   2026-12-13 also with the game master rank), and then no mod got an answer. `Watch(element, owner, "[Word] ", onLine,

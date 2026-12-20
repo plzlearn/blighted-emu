@@ -1,7 +1,7 @@
 # The territory standing choices mod (README.md here; docs/client-patch.md, "Client mods").
 id = "territory-standing-choices"
 title = "Territory standing choices"
-version = "1.0.0"
+version = "1.0.1"
 description = "Each territory standing reward offers every bonus that is not at its most points."
 server_feature = "any territory bonus at any rank, capped at its MaxLevel, and !territorypoint (bins/sim/src/world/progression.rs, territory_choices.rs)"
 # Uses Channel.Send (off-rank picks) and Channel.Later (the game's timer) from

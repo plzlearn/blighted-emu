@@ -1,7 +1,7 @@
 # The weapon mastery presets mod (README.md here; docs/client-patch.md, "Client mods").
 id = "mastery-presets"
 title = "Weapon mastery presets"
-version = "1.0.0"
+version = "1.0.1"
 description = "Three saved builds per weapon, switched and renamed in the mastery tree window."
 server_feature = "mastery presets in the sim (bins/sim/src/world/presets.rs, migration 0057)"
 # Talks to the sim through client-patches/shared/hidden-channel.lua.

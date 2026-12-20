@@ -16,9 +16,10 @@
 -- it alone: that mod puts the alert back.
 --
 -- With ProjectNP's native extension in the game (the global table ProjectNP, native/README.md)
--- and its link to the sim up, a mod may send with Channel.SendDirect instead: the line goes on
--- the extension's channel for mod lines, never through chat, and the sim answers that mod there
--- until the mod's next line by chat (bins/sim/src/world/extension.rs). Watch reads both ways.
+-- and its link to the sim up, Send puts the line on the extension's channel for mod lines
+-- instead, never through chat, and the sim answers that mod there until the mod's next line by
+-- chat (bins/sim/src/world/extension.rs). Without them it goes as chat, as above. Watch reads
+-- both ways.
 local Channel = {}
 
 Channel.PATH = "Chat.GroupAlertMessage"
@@ -34,13 +35,14 @@ function Channel.IsHidden(value)
   return type(value) == "string" and string.match(value, "^%[%a+%] ") ~= nil
 end
 
--- Sends `line` to the sim through the chat system (the sim never shows it). It goes as area
+-- Sends `line` to the sim through the chat system (the sim never shows it), whatever the
+-- extension. It goes as area
 -- chat, not global: the client refuses to send global (and trade) chat while the account is in
 -- probation (younger than javelin.account-probation-time-hours, 72), also in its own code under
 -- this bus call, and then every line of ours was lost (live 2026-12-13: a 15-hour-old account
 -- with the game master rank still got "...older than 72 hours" for global). Area chat is never
 -- blocked by probation.
-function Channel.Send(line)
+function Channel.SendChat(line)
   pcall(function()
     ChatComponentBus.Broadcast.SendChatMessage(eChatMessageType_Area, line, "", vector_ItemDescriptor())
   end)
@@ -55,14 +57,17 @@ local function Extension()
   return native
 end
 
--- Sends `line` on the extension's channel when its link is up (the sim then answers this mod
--- there), else as Send does.
-function Channel.SendDirect(line)
+-- Sends `line` ("!word ...") to the sim: on the extension's channel when its link is up (the
+-- sim then answers this mod there), else through chat (SendChat).
+function Channel.Send(line)
   local native = Extension()
   local sent = false
   if native ~= nil then pcall(function() sent = native.Send(Channel.LINES, line) == 1 end) end
-  if not sent then Channel.Send(line) end
+  if not sent then Channel.SendChat(line) end
 end
+
+-- The live shop's name for Send (it was first to use the channel).
+Channel.SendDirect = Channel.Send
 
 -- A minor notification (the sim's answer text, a refusal), when there is text.
 function Channel.Notify(text)
