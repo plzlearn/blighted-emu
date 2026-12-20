@@ -994,6 +994,10 @@ pub(super) struct OwnTick {
     /// The facing and look direction of the client's newest input, when they changed since the
     /// last own state (retail sends them back in the own state; lock-on note).
     pub(super) view: Option<LookDir>,
+    /// The body's yaw, sent with the look in place of the camera's: the client takes the state's
+    /// `rotation` over with a correction, and its own body faces where the keys turned it
+    /// (client log of the native extension, live 2026-12-20).
+    pub(super) facing: Option<f32>,
     /// The `distGround` and `waterDepth` bytes of the ground and water under the player, each
     /// when it changed since its client got it ([`nw_sim_core::Footing::change_since`]).
     pub(super) footing: (Option<u8>, Option<u8>),
@@ -1107,6 +1111,9 @@ pub(super) fn own_group(
             .with_upper_times(tick.slayer.upper_times)?
             .with_footing(ground_distance, water_depth),
         );
+        if let (Some(facing), MemberState::Alc(state)) = (tick.facing, &mut alc.state) {
+            *state = state.with_rotation(facing);
+        }
     }
     if let Some(MemberState::Alc(alc)) = group.members.last().map(|alc| &alc.state)
         && let Some(pos10) = alc.pos10
@@ -1417,6 +1424,7 @@ mod tests {
             upper_times: nw_messages::UpperSequenceTimes([None; nw_messages::UPPER_SLOTS]),
         },
         view: None,
+        facing: None,
         footing: (None, None),
     };
     const REFUSED: OwnTick = OwnTick {

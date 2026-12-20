@@ -1043,6 +1043,11 @@ struct Player {
     aim: Option<(Position, u64)>,
     /// The view angles the newest own state carried back to its client.
     view_sent: Option<LookDir>,
+    /// The yaw its own states carry in place of the camera's: its body's, while the keys turn
+    /// it ([`nw_sim_core::Character::set_turns_to_keys`]).
+    own_facing: Option<f32>,
+    /// The last of them its client got.
+    own_facing_sent: Option<f32>,
     /// Its slayer state: the action its client started, then the server's follow-up, or its
     /// movement ([`slayer`]).
     slayer: slayer::SlayerTrack,
@@ -3046,6 +3051,13 @@ impl SimWorld {
             player
                 .tracked
                 .set_faces_camera(weapon.is_some_and(|weapon| weapon.drawn));
+            let strafe_camera = self.cage_runner.setting_on(
+                player.slayer.settings(),
+                nw_sim_core::cage_runner::STRAFE_SETTING,
+            );
+            player
+                .tracked
+                .set_turns_to_keys(!strafe_camera && input.character.intent.stick.is_none());
             // The right-click blocks while the lists' block action runs
             // ([`BLOCK_ACTIONS`]): the body drops to the block pace.
             let blocking = BLOCK_ACTIONS
@@ -3133,10 +3145,7 @@ impl SimWorld {
                 // 2026-12-20): ours sent the camera's yaw in all of 5,448 states; the client's
                 // body faced over 7 degrees off it in 3,099 of them, and after a
                 // correction it turned to the camera and went on in that direction.
-                let strafe_camera = self.cage_runner.setting_on(
-                    player.slayer.settings(),
-                    nw_sim_core::cage_runner::STRAFE_SETTING,
-                );
+                player.own_facing = None;
                 if input.character.intent.stick.is_none()
                     && !player.facing.held
                     && !strafe_camera
@@ -3144,6 +3153,7 @@ impl SimWorld {
                     && let Some(yaw) = player.tracked.body_yaw()
                 {
                     player.facing.yaw = Some(yaw);
+                    player.own_facing = Some(yaw);
                 }
                 player.camera = seen.camera;
             }
@@ -6504,6 +6514,8 @@ impl SimWorld {
                     camera: None,
                     aim: None,
                     view_sent: None,
+                    own_facing: None,
+                    own_facing_sent: None,
                     slayer: slayer::SlayerTrack::default(),
                     remote_plan: replica::RemotePlan::default(),
                     throttle: input_throttle::OwnThrottle::default(),
@@ -7699,7 +7711,11 @@ impl Neighbourhood<'_> {
                     slayer,
                     // Retail sent `rotation` and `lookDir` in most own states; the lock holds
                     // only while the client has a current look (lock-on note, section 15.2).
-                    view: player.view.filter(|view| Some(*view) != player.view_sent),
+                    view: player.view.filter(|view| {
+                        Some(*view) != player.view_sent
+                            || player.own_facing != player.own_facing_sent
+                    }),
+                    facing: player.own_facing,
                     // Retail's server moves carry no slot 1: a change waits for a plain state.
                     footing: if plain_tick {
                         player.footing.change_since(player.footing_sent)
@@ -7709,6 +7725,7 @@ impl Neighbourhood<'_> {
                 };
                 if tick.view.is_some() {
                     player.view_sent = tick.view;
+                    player.own_facing_sent = tick.facing;
                 }
                 let plain_step = own_card == OwnCard::Without && teleport.is_none();
                 if let Some(mut group) = own_group(

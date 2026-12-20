@@ -1515,6 +1515,9 @@ pub struct Character {
     combat_s: f32,
     /// Its weapon is drawn: it faces the camera and strafes ([`Character::set_faces_camera`]).
     faces_camera: bool,
+    /// The keys turn it to where they point ([`Character::set_turns_to_keys`]).
+    #[serde(default)]
+    turns_to_keys: bool,
     /// Right-click is a shield/weapon block rather than a ranged/throw aim
     /// ([`Character::set_blocks_not_aims`]).
     blocks_not_aims: bool,
@@ -2608,6 +2611,7 @@ impl Character {
             road_boost_on: false,
             combat_s: 0.0,
             faces_camera: false,
+            turns_to_keys: false,
             blocks_not_aims: false,
             block_up: false,
             base_idle: false,
@@ -2867,6 +2871,20 @@ impl Character {
     /// that does not turns to face where its keys move it ([`Character::walk`]'s step-up).
     pub const fn set_faces_camera(&mut self, faces_camera: bool) {
         self.faces_camera = faces_camera;
+    }
+
+    /// Whether the keys turn it to where they point, as a player's with the strafe camera off:
+    /// the back key then runs it toward the camera at the sprint's speed, and only a block or an
+    /// aim walks it backward. Observed (client log of the native extension, live 2026-12-20):
+    /// the client ran toward the camera at 5.5 m/s; ours went at [`BACK_SPEED_MPS`] and held the
+    /// client 0.24 m behind its own place.
+    pub const fn set_turns_to_keys(&mut self, turns_to_keys: bool) {
+        self.turns_to_keys = turns_to_keys;
+    }
+
+    /// Whether `intent` moves the body backward, its back to the way it goes.
+    const fn backs(&self, intent: Intent) -> bool {
+        intent.forward < 0 && (intent.block || !self.turns_to_keys)
     }
 
     /// Right-click on the current drawn weapon is a block rather than an aim (so pressing block
@@ -3787,7 +3805,7 @@ impl Character {
             self.sprint_180_step = None;
         }
         let travel_sprint =
-            heading.is_some() && standing_free && self.may_sprint() && intent.forward >= 0;
+            heading.is_some() && standing_free && self.may_sprint() && !self.backs(intent);
         // Back-dodge (`BackNav`) transitioning directly into a forward sprint (`W`) plays one tick
         // of `25 m/s²` deceleration (`Strafe` transition, `-7.57 m/s`) and then enters `Sprint` on
         // the next tick, resetting backward velocity to zero and accelerating forward from rest
@@ -4107,7 +4125,7 @@ impl Character {
         // pressing forward mid-stop still resets velocity via `back_to_sprint` (`live-20261205d`
         // c=1538..1541).
         self.moving_back = if heading.is_some() {
-            standing_free && intent.forward < 0
+            standing_free && self.backs(intent)
         } else {
             self.moving_back && self.speed_mps > 0.0
         };
@@ -4155,7 +4173,7 @@ impl Character {
         if let Some(keys) = self.action_motion.and_then(|motion| motion.hip_fire_keys) {
             return Pace::even(keys.speed_along(way), keys.brake_mps2);
         }
-        let back = intent.forward < 0;
+        let back = self.backs(intent);
         // A body that may not sprint ([`Self::may_sprint`]) runs.
         let running = self.walking || !self.may_sprint();
         let slow = back || running || intent.walk || intent.block;

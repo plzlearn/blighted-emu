@@ -754,6 +754,8 @@ const INPUT_HISTORY_RECORDS: usize = 64;
 const ATTACK_VIRTUAL_INPUT: &str = "attack_primary_virtual";
 const ATTACK_HOLD_INPUT: &str = "attack_primary_hold";
 const BLOCK_HOLD_INPUT: &str = "block_depressed";
+/// The tag of a block that is up, its key held or not (`BlockActive` marker).
+const BLOCK_UP_TAG: &str = "Blocking";
 
 /// The mark of an ability step in [`CageRunner::running`].
 pub const STEP_MARK: &str = "*";
@@ -847,6 +849,10 @@ fn holds_a_move(state: &RunnerState, frame: &CageFrame<'_>) -> bool {
 /// [`crate::character::Sprint180Root`] slides, the inventory's and a social action's) do not
 /// turn the body until each one is checked.
 pub const TURNING_CLIP_FRAGMENTS: [&str; 1] = ["Sprint_180_Turn"];
+/// The marker of a turning clip's row while its root moves the body.
+const TRANSLATION_MARKER: &str = "Animation_Translation";
+/// The room for the whole milliseconds of a marker's end against a record's start, ms.
+const CLIP_END_ROOM_MS: f64 = 1.0;
 /// Milliseconds in one second.
 const MS_PER_S: f64 = 1_000.0;
 /// The most passes of the queue resolve in one record (Observed: the controller update's loop
@@ -1471,6 +1477,13 @@ pub struct RunnerState {
     /// The keys' way out of the sprint stop ([`CageRunner::note_turnabout`]).
     #[serde(default)]
     turnabout: Option<Turnabout>,
+    /// A block or an aim was up in the newest record, and the keys walk the body in it
+    /// ([`CageRunner::note_block_walk`]).
+    #[serde(default)]
+    block_walked: bool,
+    /// See [`RunnerState::block_walked`].
+    #[serde(default)]
+    block_walks: bool,
     /// The body layer's clip after the record before ([`CageRunner::layers`]).
     #[serde(default)]
     body_clip: Option<BodyClip>,
@@ -2494,6 +2507,14 @@ impl CageRunner {
     #[must_use]
     pub fn body_motion(&self, state: &RunnerState, frame: &CageFrame<'_>) -> ActionMotion {
         let latest_first = || (0..state.running.len()).rev();
+        // The record a stop gives way in plays the strafe, but the body goes on as in the stop:
+        // it does not turn and slows along its way ([`Self::note_turnabout`]).
+        if matches!(state.turnabout, Some(Turnabout::GivesWay { .. })) {
+            return ActionMotion {
+                key_hold_brake_mps2: Some(NAV_STOP_HOLD_BRAKE_MPS2),
+                ..ActionMotion::default()
+            };
+        }
         ActionMotion {
             facing: latest_first().find_map(|index| self.facing_of(state, frame, index)),
             driven: latest_first().find_map(|index| self.driven_step_of(state, frame, index)),
@@ -2738,14 +2759,24 @@ impl CageRunner {
             .iter()
             .any(|name| fragment.name.eq_ignore_ascii_case(name));
         // Inferred: once a turning clip's root has turned the body round, the root no longer
-        // moves it and the stick or the keys do. Observed (retail, two traced runs of
+        // moves it and the stick or the keys do: from the end of the row's
+        // [`TRANSLATION_MARKER`], where it has one. Observed (client log of the native
+        // extension, live 2026-12-20, 40 turns): the client went 0.5, 0.1, 0.7 and 1.4 m/s in the
+        // turn's records 9 to 12, the root's 0.06 m/s in the tenth (300 to 333 ms); ours let the
+        // keys go a record early and ran 1.1 m/s ahead. Observed (retail, two traced runs of
         // 2026-12-14, five `Sprint_180_Turn` turns): the body slid on its old way for 6 records,
         // then ran the new way and reached its sprint speed 6 records later, while the root
         // (done turning at 267 ms) still went the old way to 300 ms and never passed 5.6 m/s.
         if turning
-            && root
-                .turned_ms()
-                .is_some_and(|turned_ms| from_ms >= turned_ms)
+            && fragment
+                .markers
+                .iter()
+                .find(|marker| marker.name.eq_ignore_ascii_case(TRANSLATION_MARKER))
+                .and_then(|marker| marker.end_ms)
+                // A fragment's time is a few seconds.
+                .map(|end_ms| f64::from(u32::try_from(end_ms).unwrap_or(u32::MAX)))
+                .or_else(|| root.turned_ms().map(f64::from))
+                .is_some_and(|moved_ms| f64::from(from_ms) + CLIP_END_ROOM_MS >= moved_ms)
         {
             return None;
         }
@@ -3663,6 +3694,7 @@ impl CageRunner {
         let (mut asked, mut finished) = self.go_on(state, frame, GoOn::Every);
         self.note_sprint_stop(state, frame);
         self.note_turnabout(state, frame);
+        Self::note_block_walk(state);
         for _ in 0..RECORD_WALKS {
             let queue = self.queue(state, frame, &asked, &finished);
             let started = self.start(state, frame, &queue, &asked);
@@ -4573,17 +4605,19 @@ impl CageRunner {
         }
     }
 
-    /// Notes where the move keys are in a sprint's stop with the strafe camera off: our rule,
-    /// from the client's states, not from its code. The stop gives way in the first record, with
-    /// the keys pointing somewhere, whose start is at or past the end of its row's `PreventNav`
-    /// marker: that record plays `Strafe`, and the next one `Sprint_180_Turn` when the keys point
-    /// behind the body, whatever speed the body has left. Observed (client log of the native
-    /// extension, live 2026-12-20, some 40 turns): at a key in the stop's fourth record or later
-    /// (10 of 10) the client played `Strafe` in the key's record, also for the old way's key,
-    /// and the turn after it (at 3 m/s); at a key before that it stayed in the stop. Ours
-    /// turned in the key's record inside the marker, or stayed in the stop for 8 records past
-    /// it, and took the client over at 33 turns. Unknown: which test of the client's holds the
-    /// turn off (its activation has no `PreventNav` test).
+    /// Notes where the move keys are in a stop with the strafe camera off: our rule, from the
+    /// client's states, not from its code. The stop gives way in the first record, with the keys
+    /// pointing somewhere, whose start is at or past the end of its row's `PreventNav` marker:
+    /// that record plays `Strafe` and the body goes on as in the stop, and the next one plays
+    /// `Sprint_180_Turn` after a sprint's stop when the keys point behind the body, whatever
+    /// speed it has left. Observed (client log of the native extension, live 2026-12-20, two
+    /// sessions, some 100 stops of every pace): at a key in the stop's fourth record or later the
+    /// client played `Strafe` in the key's record, also for the old way's key, with its facing
+    /// and its way unchanged (4.3 to 3.7 m/s), and the turn after it; at a key before that it
+    /// stayed in the stop. Ours turned the body by 54 degrees in that record, so that the turn
+    /// slid off its way and the next turn back found the keys no longer behind the body.
+    /// Unknown: which test of the client's holds the turn off (its activation has no
+    /// `PreventNav` test).
     fn note_turnabout(&self, state: &mut RunnerState, frame: &CageFrame<'_>) {
         let before = state.turnabout.take();
         if frame.stick.is_some() || self.setting_on(frame.settings, STRAFE_SETTING) {
@@ -4592,21 +4626,50 @@ impl CageRunner {
         let Some([right, forward]) = keys_way(state) else {
             return;
         };
-        let gives_way = self
-            .sprint_stop(state, frame)
-            .is_some_and(|(stop_us, prevent_end_ms)| {
-                span_ms(stop_us, state.record_start_us) >= prevent_end_ms
-            })
-            && RunnerWorld::of(self, state, frame).marker(RESUME_NAV_MARKER);
+        let sprint = self.sprint_stop(state, frame).is_some();
+        let gives_way =
+            self.stop_row(state, frame, |_| true)
+                .is_some_and(|(stop_us, prevent_end_ms)| {
+                    span_ms(stop_us, state.record_start_us) >= prevent_end_ms
+                })
+                && RunnerWorld::of(self, state, frame).marker(RESUME_NAV_MARKER);
         state.turnabout = if gives_way {
             let off_deg =
                 (right.atan2(forward).to_degrees() - frame.body_turn_deg - 180.0).rem_euclid(360.0);
             Some(Turnabout::GivesWay {
-                about: off_deg.min(360.0 - off_deg) <= TURNABOUT_TOLERANCE_DEG,
+                about: sprint && off_deg.min(360.0 - off_deg) <= TURNABOUT_TOLERANCE_DEG,
             })
         } else {
             (before == Some(Turnabout::GivesWay { about: true })).then_some(Turnabout::Turns)
         };
+    }
+
+    /// Notes whether a block or an aim that is up walks the body by the keys, in this record or
+    /// up to the one before it ([`Self::block_walks_on`]).
+    fn note_block_walk(state: &mut RunnerState) {
+        let blocks = state.input_in(0, BLOCK_HOLD_INPUT, false)
+            || state
+                .tags
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(BLOCK_UP_TAG));
+        let before = std::mem::replace(&mut state.block_walked, blocks);
+        state.block_walks = (blocks || before) && keys_way(state).is_some();
+    }
+
+    /// Whether `entry` is the stop that a block's or an aim's walk does not make with the strafe
+    /// camera off, whichever way its key points: our rule, from the client's states, not from its
+    /// code. Observed (client log of the native extension, live 2026-12-20, two sessions): 26 of
+    /// 26 blocks with the back key held walked on, where ours played `Nav_Stop` for 3 records
+    /// once `Block_UpperBody_Raise` and its `TurnInPlaceDisabled` marker ended: the body faces
+    /// the camera there, so the back key points behind it.
+    fn block_walks_on(&self, state: &RunnerState, frame: &CageFrame<'_>, entry: usize) -> bool {
+        state.block_walks
+            && frame.stick.is_none()
+            && !self.setting_on(frame.settings, STRAFE_SETTING)
+            && self
+                .action(entry)
+                .name
+                .eq_ignore_ascii_case(NAV_STOP_FRAGMENT)
     }
 
     /// Whether the turn out of a sprint stop starts `entry` (`Some(true)`), holds it off
@@ -4639,18 +4702,26 @@ impl CageRunner {
         }
     }
 
-    /// The running `Nav_Stop` on a `Sprint` row: the runner clock its fragment started at,
-    /// microseconds, and the end of its row's `PreventNav` marker, ms.
+    /// The running `Nav_Stop` on a `Sprint` row ([`Self::stop_row`]).
     fn sprint_stop(&self, state: &RunnerState, frame: &CageFrame<'_>) -> Option<(u64, u64)> {
+        self.stop_row(state, frame, |tags| {
+            tags.iter().any(|tag| tag.eq_ignore_ascii_case(SPRINT_TAG))
+        })
+    }
+
+    /// The running `Nav_Stop` on a row whose tags `takes` takes: the runner clock its fragment
+    /// started at, microseconds, and the end of its row's `PreventNav` marker, ms.
+    fn stop_row(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        takes: impl Fn(&[String]) -> bool,
+    ) -> Option<(u64, u64)> {
         RunnerWorld::of(self, state, frame)
             .rows()
             .find_map(|(running, row)| {
                 let row = row.filter(|row| {
-                    running.fragment.eq_ignore_ascii_case(NAV_STOP_FRAGMENT)
-                        && row
-                            .tags
-                            .iter()
-                            .any(|tag| tag.eq_ignore_ascii_case(SPRINT_TAG))
+                    running.fragment.eq_ignore_ascii_case(NAV_STOP_FRAGMENT) && takes(&row.tags)
                 })?;
                 let prevent_end_ms = row
                     .markers
@@ -4741,6 +4812,7 @@ impl CageRunner {
             let world = RunnerWorld::of_queue(self, state, frame);
             let activates = self
                 .turnabout_starts(state, frame, entry)
+                .or_else(|| self.block_walks_on(state, frame, entry).then_some(false))
                 .unwrap_or_else(|| {
                     state.kept.contains(&entry)
                         || self

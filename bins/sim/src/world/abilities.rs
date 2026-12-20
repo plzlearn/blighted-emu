@@ -10551,6 +10551,157 @@ mod tests {
                 assert!((off - std::f32::consts::PI).abs() < CLOSE, "{off}");
             }
 
+            /// A sprint turned about again and again by the keys with the strafe camera off turns
+            /// each time, also while the last turn still plays: the body keeps its facing in the
+            /// stop's strafe record, ends each turn facing the new way, and runs at the sprint's
+            /// speed both ways, toward the camera too. Observed (live 2026-12-20, client log of
+            /// the native extension): the speeds, and 12 turns back that ours sprinted through.
+            #[test]
+            fn keys_turn_a_sprint_about_again_while_the_last_turn_plays() {
+                use crate::combat::test_support::RAPIER;
+                const TURN: &str = "Sprint_180_Turn";
+                const STRAFE: &str = "Strafe";
+                const OVERLAP_RECORDS: usize = 2;
+                const TURNS: usize = 4;
+                const CLOSE: f32 = 0.06;
+                /// The client's speed in the turn's records, m/s.
+                const CLIENT_MPS: [f32; 20] = [
+                    7.2, 6.6, 5.4, 3.8, 2.4, 1.8, 1.3, 0.9, 0.5, 0.1, 0.7, 1.4, 2.1, 2.7, 3.4, 4.1,
+                    4.7, 5.4, 5.5, 5.5,
+                ];
+                for (first, second) in [
+                    (ClientKey::Forward, ClientKey::Back),
+                    (ClientKey::Left, ClientKey::Right),
+                ] {
+                    let mut driven = sprints_with_the_strafe_camera_off(
+                        Driven::new(RETAIL, &[Armed::of(RAPIER, &[])]),
+                        InputDevice::Keys,
+                    );
+                    if first != ClientKey::Forward {
+                        driven.let_go(ClientKey::Forward);
+                        driven.hold(first);
+                        for _ in 0..2 * CLIENT_MPS.len() {
+                            driven.read(&[]);
+                        }
+                    }
+                    let (mut old, mut new) = (first, second);
+                    for turn in 0..TURNS {
+                        let case = format!("{first:?} turn {turn}");
+                        let before = driven.player().tracked.body_yaw().expect("a yaw");
+                        driven.hold(new);
+                        for _ in 0..OVERLAP_RECORDS {
+                            driven.read(&[]);
+                        }
+                        driven.let_go(old);
+                        driven.read(&[]);
+                        driven.read(&[]);
+                        assert_eq!(body_fragment(&driven).as_deref(), Some(STRAFE), "{case}");
+                        let strafes = driven.player().tracked.body_yaw().expect("a yaw");
+                        assert!((strafes - before).abs() < CLOSE, "{case}: {strafes}");
+                        for (record, client_mps) in CLIENT_MPS.into_iter().enumerate() {
+                            driven.read(&[]);
+                            assert_eq!(
+                                body_fragment(&driven).as_deref(),
+                                Some(TURN),
+                                "{case} record {record}"
+                            );
+                            let [x, y] = driven.player().tracked.velocity();
+                            assert!(
+                                (x.hypot(y) - client_mps).abs() < CLOSE,
+                                "{case} record {record}: {} m/s, the client {client_mps}",
+                                x.hypot(y)
+                            );
+                        }
+                        let player = driven.player();
+                        let after = player.tracked.body_yaw().expect("a yaw");
+                        let turned = (after - before).rem_euclid(std::f32::consts::TAU);
+                        assert!(
+                            (turned - std::f32::consts::PI).abs() < CLOSE,
+                            "{case}: {turned}"
+                        );
+                        assert_eq!(player.own_facing, Some(after), "{case}");
+                        std::mem::swap(&mut old, &mut new);
+                    }
+                }
+            }
+
+            /// A block with the back key held walks the body back with no stop, tapped or held, and
+            /// the sprint comes back after it, with the strafe camera off. Observed (live
+            /// 2026-12-20, client log of the native extension, 26 of 26).
+            #[test]
+            fn a_block_on_the_run_back_walks_on_with_no_stop() {
+                use crate::combat::test_support::RAPIER;
+                const RUN_RECORDS: usize = 30;
+                const LATER_RECORDS: usize = 14;
+                for held_records in [3, 14, 31] {
+                    let mut driven = sprints_with_the_strafe_camera_off(
+                        Driven::new(RETAIL, &[Armed::of(RAPIER, &[])]),
+                        InputDevice::Keys,
+                    );
+                    driven.let_go(ClientKey::Forward);
+                    for _ in 0..RUN_RECORDS {
+                        driven.read(&[]);
+                    }
+                    driven.hold(ClientKey::Back);
+                    for _ in 0..RUN_RECORDS {
+                        driven.read(&[]);
+                    }
+                    driven.hold(RIGHT_BUTTON);
+                    let mut plays = Vec::new();
+                    for record in 0..held_records + LATER_RECORDS {
+                        if record == held_records {
+                            driven.let_go(RIGHT_BUTTON);
+                        }
+                        driven.read(&[]);
+                        plays.push(body_fragment(&driven).unwrap_or_default());
+                    }
+                    plays.dedup();
+                    assert_eq!(
+                        plays,
+                        ["Sprint_Start", "Strafe", "Sprint_Start"],
+                        "{held_records}"
+                    );
+                }
+            }
+
+            /// A key pressed in the stop of a walk or a run plays `Strafe` for a record before the
+            /// sprint starts, with the strafe camera off. Observed (live 2026-12-20, client log of
+            /// the native extension): ours started the sprint in the key's record.
+            #[test]
+            fn a_key_in_a_slow_stop_strafes_for_a_record_first() {
+                use crate::combat::test_support::RAPIER;
+                const STOP_RECORDS: usize = 4;
+                for start_records in [3, 5] {
+                    let mut driven = sprints_with_the_strafe_camera_off(
+                        Driven::new(RETAIL, &[Armed::of(RAPIER, &[])]),
+                        InputDevice::Keys,
+                    );
+                    driven.let_go(ClientKey::Forward);
+                    for _ in 0..60 {
+                        driven.read(&[]);
+                    }
+                    driven.hold(ClientKey::Forward);
+                    for _ in 0..start_records {
+                        driven.read(&[]);
+                    }
+                    driven.let_go(ClientKey::Forward);
+                    for _ in 0..STOP_RECORDS {
+                        driven.read(&[]);
+                    }
+                    assert_eq!(
+                        body_fragment(&driven).as_deref(),
+                        Some("Nav_Stop"),
+                        "{start_records}"
+                    );
+                    driven.hold(ClientKey::Back);
+                    let plays = [(); 2].map(|()| {
+                        driven.read(&[]);
+                        body_fragment(&driven).unwrap_or_default()
+                    });
+                    assert_eq!(plays, ["Strafe", "Sprint_Start"], "{start_records}");
+                }
+            }
+
             /// A running jump on flat ground lands 25 records after its key, in the record that
             /// brings the feet nearly onto the floor, with keyboard and controller. Observed (live
             /// 2026-12-19, client log of the native extension, 11 such jumps at 85 frames a

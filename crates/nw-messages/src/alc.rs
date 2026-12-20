@@ -1863,6 +1863,18 @@ impl AlcState {
         }
     }
 
+    /// The same body facing `yaw`, when it has a `rotation`.
+    #[must_use]
+    pub fn with_rotation(&self, yaw: f32) -> Self {
+        let Ok(walked) = walk(&mut Reader::new(&self.bytes)) else {
+            return self.clone();
+        };
+        Self {
+            bytes: self.with_children(walked, &[(ROTATION_CHILD, rotation_bytes(yaw))]),
+            pos10: self.pos10,
+        }
+    }
+
     /// A state of the client's own player on its clock `stamp`: the client takes an own state
     /// only with its number and time, and shows the network icon and clears its input history
     /// when none came for 2 s (network note: `FUN_14485b680`, `alc-server-timeout-for-input`).
@@ -4461,6 +4473,25 @@ mod tests {
         };
         assert_eq!(child(ROTATION_CHILD), Some(rotation_bytes(view.yaw)));
         assert_eq!(child(LOOK_DIR_CHILD), Some(view.bytes()));
+        // A body that faces away from the camera sends its own yaw and the camera's look.
+        let body_yaw = view.yaw + 1.0;
+        assert_eq!(
+            with_view
+                .with_rotation(body_yaw)
+                .slot0_children()
+                .expect("walk"),
+            children
+                .iter()
+                .map(|(index, bytes)| {
+                    let bytes = if *index == ROTATION_CHILD {
+                        rotation_bytes(body_yaw)
+                    } else {
+                        bytes.clone()
+                    };
+                    (*index, bytes)
+                })
+                .collect::<Vec<_>>()
+        );
         let without = AlcState::own_step(stamp, None, None, false, None, None, None).expect("step");
         assert!(
             without

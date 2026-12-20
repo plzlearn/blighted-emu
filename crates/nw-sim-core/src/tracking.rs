@@ -678,6 +678,11 @@ impl TrackedBody {
         self.character.action_facing()
     }
 
+    /// Whether the keys turn it to where they point ([`Character::set_turns_to_keys`]).
+    pub const fn set_turns_to_keys(&mut self, turns_to_keys: bool) {
+        self.character.set_turns_to_keys(turns_to_keys);
+    }
+
     /// Whether it faces the camera and strafes ([`Character::set_faces_camera`]).
     pub const fn set_faces_camera(&mut self, faces_camera: bool) {
         self.character.set_faces_camera(faces_camera);
