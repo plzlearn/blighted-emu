@@ -291,6 +291,30 @@ fn is_jump(input: &str) -> bool {
 /// taps on the run): the client played `Strafe` in the block's last record and `Sprint_Start`
 /// from the next; ours started the sprint a record early and took the client over.
 const SPRINT_ACTIONS: [&str; 2] = ["Sprint", "Sprint_Start"];
+/// The tag of a prone body.
+const PRONE_TAG: &str = "Prone";
+/// The action that raises the block.
+const BLOCK_ACTION: &str = "Block_UpperBody";
+/// The action of a roll.
+const DODGE_ACTION: &str = "Dodge";
+/// The directions of a roll that crouches a prone body.
+const ROLL_FROM_PRONE_TAGS: [&str; 2] = ["ForwardNav", "BackNav"];
+/// The fragment a sprint starts with.
+const SPRINT_START_FRAGMENT: &str = "Sprint_Start";
+/// The marker that keeps `Nav_Stop` off.
+const PREVENT_STOP_MARKER: &str = "PreventStop";
+/// The records in which a block's or an aim's walk counts as one: its last with the block up and
+/// the two after it ([`CageRunner::note_block_walk`]).
+const BLOCK_WALK_RECORDS: u8 = 3;
+/// The fragment that brings a gun down after an aim.
+const LOWER_WEAPON_FRAGMENT: &str = "Firearm_LowerWeapon_UpperBody";
+/// The fragment of a crouch or a prone press on the run, the marker that hands the body back to
+/// the sprint, and how long after it that happens ([`RunnerWorld::marker`]).
+const SPRINT_POSTURE_FRAGMENT: &str = "Sprint_PostureTransition";
+const RESUME_SPRINT_MARKER: &str = "ResumeSprint";
+const RESUME_SPRINT_LATE_MS: u64 = 33;
+/// The fragment of a walk that faces the camera (a block's, an aim's).
+const STRAFE_FRAGMENT: &str = "Strafe";
 /// How many records after the first record of its instant clip a step with a buffered clip to a
 /// new action ([`TransitionTo::Action`]) starts, when its input and condition hold in that
 /// record: a held key, or a press kept from the buffer window. Inferred: the key fired the
@@ -1522,7 +1546,7 @@ pub struct RunnerState {
     /// A block or an aim was up in the newest record, and the keys walk the body in it
     /// ([`CageRunner::note_block_walk`]).
     #[serde(default)]
-    block_walked: bool,
+    block_walked: u8,
     /// See [`RunnerState::block_walked`].
     #[serde(default)]
     block_walks: bool,
@@ -2652,6 +2676,34 @@ impl CageRunner {
             .find_map(|(at, activity)| Some((at, pick(activity.case_in(world)?)?)))
     }
 
+    /// `state` with the block still up, where the block lowered in this record while its walk
+    /// plays on with the strafe camera off: the body faces the camera to that walk's end. Our
+    /// rule, from the client's states, not from its code. Observed (client log of the native
+    /// extension, live 2026-12-20): in 10 of 10 block walks that ended the client's body held its
+    /// facing in `Strafe`'s last record and turned from the sprint's first on; ours turned 45
+    /// degrees in that record.
+    fn block_lowered(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        index: usize,
+    ) -> Option<RunnerState> {
+        let blocks = |tag: &String| tag.eq_ignore_ascii_case(BLOCK_UP_TAG);
+        if frame.stick.is_some()
+            || self.setting_on(frame.settings, STRAFE_SETTING)
+            || state.block_walked != BLOCK_WALK_RECORDS - 1
+            || state.tags.iter().any(blocks)
+            || !state.running[index]
+                .fragment
+                .eq_ignore_ascii_case(STRAFE_FRAGMENT)
+        {
+            return None;
+        }
+        let mut up = state.clone();
+        up.tags.push(BLOCK_UP_TAG.to_owned());
+        Some(up)
+    }
+
     /// The facing of running action `index` after the record `frame` ([`BodyFacing`]): its
     /// `InputRelativeFacing` or `CameraRelativeFacing` entry. An `InputRelativeFacing` reads
     /// its inputs now: each named input is 1 when it is on (a virtual input when its condition
@@ -2674,7 +2726,8 @@ impl CageRunner {
         frame: &CageFrame<'_>,
         index: usize,
     ) -> Option<BodyFacing> {
-        let world = RunnerWorld::of(self, state, frame).of_running(index);
+        let up = self.block_lowered(state, frame, index);
+        let world = RunnerWorld::of(self, up.as_ref().unwrap_or(state), frame).of_running(index);
         let on = |input: &str| {
             let held = !input.is_empty()
                 && self.virtual_input(input).map_or_else(
@@ -4291,7 +4344,10 @@ impl CageRunner {
             }
         }
         for index in 0..state.running.len() {
-            let ends_at_install = self.aimed_stop_ends_at_install(state, index);
+            let ends_at_install = self.aimed_stop_ends_at_install(state, index)
+                || (which == GoOn::InstalledNow
+                    && (self.aim_ends_with_roll(state, frame, index)
+                        || self.roll_ends_with_block(state, frame, index)));
             if finished.contains(&index)
                 || (which == GoOn::InstalledNow
                     && !Self::handed_now(state, index)
@@ -4317,6 +4373,10 @@ impl CageRunner {
             let running = state.running[index].clone();
             let action = self.action(running.entry);
             let world = RunnerWorld::of(self, state, frame).of_running(index);
+            let unpressed = self.before_press(state, frame, running.entry);
+            let world = unpressed.as_ref().map_or(world, |unpressed| {
+                RunnerWorld::of(self, unpressed, frame).of_running(index)
+            });
             let deactivated = ends_at_install
                 || action
                     .deactivation
@@ -4464,8 +4524,13 @@ impl CageRunner {
             // A tap on the aim key lowers the firearm in the release's record. Observed (client
             // logs of the native extension, live 2026-12-20, some 30 taps): the client played
             // `Firearm_LowerWeapon_UpperBody` from that record on; ours played
-            // `Firearm_Aim_UpperBody` in it.
-            let lowers_at_once = running.fragment.eq_ignore_ascii_case(FIREARM_AIM_FRAGMENT)
+            // `Firearm_Aim_UpperBody` in it. A prone one lowers in the record after (the same
+            // log, 4 of 4).
+            let lowers_at_once = !state
+                .tags
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(PRONE_TAG))
+                && running.fragment.eq_ignore_ascii_case(FIREARM_AIM_FRAGMENT)
                 && matches!(
                     switch,
                     Some(TransitionTo::Fragment(next))
@@ -4664,6 +4729,9 @@ impl CageRunner {
             .filter(|running| !running.scopes.is_empty() && !self.ignored_by_grid(running.entry))
             .all(|running| {
                 let rule = self.cell(running.entry, entry);
+                if self.roll_meets_block(frame, running.entry, entry) {
+                    return cell_lets(rule, &world.clone().with_clips_now());
+                }
                 cell_lets(rule, &world) || cell_buffers(rule, &world)
             })
     }
@@ -4738,15 +4806,27 @@ impl CageRunner {
     }
 
     /// Notes whether a block or an aim that is up walks the body by the keys, in this record or
-    /// up to the one before it ([`Self::block_walks_on`]).
+    /// up to the two before it ([`Self::block_walks_on`]): the sprint's first record after a
+    /// walk backward still starts with the body's back to its key. An aim is up until the gun has
+    /// come down: Observed (the same log): 5 of 5 aims tapped with the back key held walked on
+    /// while `Firearm_LowerWeapon_UpperBody` played, where ours played `Nav_Stop` in its third
+    /// record.
     fn note_block_walk(state: &mut RunnerState) {
         let blocks = state.input_in(0, BLOCK_HOLD_INPUT, false)
             || state
                 .tags
                 .iter()
-                .any(|tag| tag.eq_ignore_ascii_case(BLOCK_UP_TAG));
-        let before = std::mem::replace(&mut state.block_walked, blocks);
-        state.block_walks = (blocks || before) && keys_way(state).is_some();
+                .any(|tag| tag.eq_ignore_ascii_case(BLOCK_UP_TAG))
+            || state
+                .running
+                .iter()
+                .any(|running| running.fragment.eq_ignore_ascii_case(LOWER_WEAPON_FRAGMENT));
+        state.block_walked = if blocks {
+            BLOCK_WALK_RECORDS
+        } else {
+            state.block_walked.saturating_sub(1)
+        };
+        state.block_walks = state.block_walked > 0 && keys_way(state).is_some();
     }
 
     /// Whether `entry` is the stop that a block's or an aim's walk does not make with the strafe
@@ -4790,6 +4870,58 @@ impl CageRunner {
             return Some(false);
         }
         name.eq_ignore_ascii_case(IDLE_ACTION).then_some(true)
+    }
+
+    /// Whether the sprint `entry` starts in this record although a block or an aim is pressed in
+    /// it, with the strafe camera off: the press is read after the sprint's start, as it is on
+    /// the run, where the sprint plays on in the press record. Our rule, from the client's
+    /// states, not from its code. Observed (client log of the native extension, live
+    /// 2026-12-20): 19 of 19 presses in the record that the sprint after a block or an aim
+    /// starts in played `Sprint_Start` or `Sprint` in that record; ours walked on in `Strafe`.
+    fn sprints_before_press(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        entry: usize,
+    ) -> bool {
+        self.before_press(state, frame, entry)
+            .is_some_and(|unpressed| {
+                self.action(entry)
+                    .activation
+                    .as_ref()
+                    .is_some_and(|condition| {
+                        condition.holds_in(&RunnerWorld::of_queue(self, &unpressed, frame))
+                    })
+            })
+    }
+
+    /// `state` without the block or aim pressed in this record, for the sprint `entry` with the
+    /// strafe camera off ([`Self::sprints_before_press`]); `None` for another action or with no
+    /// press.
+    fn before_press(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        entry: usize,
+    ) -> Option<RunnerState> {
+        if frame.stick.is_some()
+            || self.setting_on(frame.settings, STRAFE_SETTING)
+            || !state.input_in(0, BLOCK_HOLD_INPUT, false)
+            || state.input_in(1, BLOCK_HOLD_INPUT, false)
+            || !SPRINT_ACTIONS
+                .iter()
+                .any(|sprint| sprint.eq_ignore_ascii_case(&self.action(entry).name))
+        {
+            return None;
+        }
+        let mut unpressed = state.clone();
+        if let Some(inputs) = unpressed.history.front_mut() {
+            inputs.retain(|input| {
+                let input = input.to_ascii_lowercase();
+                !input.starts_with("block") && !input.starts_with("aim_draw")
+            });
+        }
+        Some(unpressed)
     }
 
     /// Whether the turn out of a sprint stop starts `entry` (`Some(true)`), holds it off
@@ -4963,6 +5095,65 @@ impl CageRunner {
             })
     }
 
+    /// Whether `from` is a roll and `to` a block, with the strafe camera off: the roll gives way
+    /// to it in the record that reaches the roll's marker, not in the one after. Our rule, from the client's states, not from its code. Observed (client log of the native
+    /// extension, live 2026-12-20): with the block key held in a roll the block rose in the
+    /// roll's fifteenth record, which ends at `CanTransition` (500 ms), 4 of 4; ours rose in the
+    /// sixteenth, out of `FromCrouch`.
+    fn roll_meets_block(&self, frame: &CageFrame<'_>, from: usize, to: usize) -> bool {
+        frame.stick.is_none()
+            && !self.setting_on(frame.settings, STRAFE_SETTING)
+            && self.action(from).name.eq_ignore_ascii_case(DODGE_ACTION)
+            && self.action(to).name.eq_ignore_ascii_case(BLOCK_ACTION)
+    }
+
+    /// Whether the running action at `index` is a roll that a block started in this record ends
+    /// ([`Self::roll_meets_block`]): its deactivation holds at the record's end.
+    fn roll_ends_with_block(
+        &self,
+        state: &RunnerState,
+        frame: &CageFrame<'_>,
+        index: usize,
+    ) -> bool {
+        let roll = state.running[index].entry;
+        let block = state.running.iter().any(|running| {
+            running.installed_us == state.clock_us
+                && self.roll_meets_block(frame, roll, running.entry)
+        });
+        block
+            && self
+                .action(roll)
+                .deactivation
+                .as_ref()
+                .is_some_and(|condition| {
+                    condition.holds_in(
+                        &RunnerWorld::of(self, state, frame)
+                            .of_running(index)
+                            .with_clips_now(),
+                    )
+                })
+    }
+
+    /// Whether the running action at `index` is the aim layer and a roll was installed in this
+    /// record, with the strafe camera off: the aim ends in the roll's first record. Our rule,
+    /// from the client's states, not from its code. Observed (client log of the native extension,
+    /// live 2026-12-20): 7 of 7 rolls out of a musket's aim showed no aim layer in that record;
+    /// ours kept it for one more.
+    fn aim_ends_with_roll(&self, state: &RunnerState, frame: &CageFrame<'_>, index: usize) -> bool {
+        frame.stick.is_none()
+            && !self.setting_on(frame.settings, STRAFE_SETTING)
+            && self
+                .slayer_state(&state.running[index])
+                .is_some_and(|(layer, _)| layer == AIM_LAYER)
+            && state.running.iter().any(|running| {
+                running.installed_us == state.clock_us
+                    && self
+                        .action(running.entry)
+                        .name
+                        .eq_ignore_ascii_case(DODGE_ACTION)
+            })
+    }
+
     /// Whether `entry`, a side sprint 180, waits on the running sprint stop: it has not given way
     /// in a record before this one ([`Self::note_sprint_stop`]).
     fn sprint_stop_holds(&self, state: &RunnerState, frame: &CageFrame<'_>, entry: usize) -> bool {
@@ -5022,6 +5213,10 @@ impl CageRunner {
                 .or_else(|| self.block_walks_on(state, frame, entry).then_some(false))
                 .or_else(|| self.block_stops_turn(state, frame, entry))
                 .or_else(|| {
+                    self.sprints_before_press(state, frame, entry)
+                        .then_some(true)
+                })
+                .or_else(|| {
                     self.standing_jump_stays(state, frame, entry)
                         .then_some(false)
                 })
@@ -5046,6 +5241,8 @@ impl CageRunner {
                 .map_or(0, |engine| engine.priority)
         };
         queue.sort_by_key(|entry| std::cmp::Reverse(priority(entry)));
+        // The sprint of the press's record starts before the block or the aim does.
+        queue.sort_by_key(|entry| !self.sprints_before_press(state, frame, *entry));
         queue
     }
 
@@ -5149,7 +5346,9 @@ impl CageRunner {
                     && !self.ignored_by_grid(running.entry)
                 {
                     let rule = self.cell(running.entry, entry);
-                    if !cell_lets(rule, &world) {
+                    let ends_roll = self.roll_meets_block(frame, running.entry, entry)
+                        && cell_lets(rule, &world.clone().with_clips_now());
+                    if !ends_roll && !cell_lets(rule, &world) {
                         if cell_buffers(rule, &world) && !state.wishes.contains(&entry) {
                             state.wishes.push(entry);
                         }
@@ -5380,11 +5579,11 @@ impl CageRunner {
                 }
             }
         }
-        let mut tags_now = {
+        let tags_next = |state: &RunnerState| {
             let world = RunnerWorld::of(self, state, frame)
                 .of_running(index)
                 .with_sheathing(&sheathing)
-                .with_hand(hand)
+                .with_hand(hand.clone())
                 .with_clips_now();
             On::next(
                 &action.tag_activities,
@@ -5403,6 +5602,31 @@ impl CageRunner {
                 },
             )
         };
+        let mut tags_now = tags_next(state);
+        // A roll from prone reads the direction that the pass sets: its `Crouch` and
+        // `Crouch_Desired` need `ForwardNav` or `BackNav`, which the sprint's exit took off.
+        // Observed (client log of the native extension, live 2026-12-20): the client crouched at
+        // the start of its rolls from prone with the forward key held; ours lay on, and the
+        // client was pulled back 172 times in a row.
+        let rolls_way = tags_now
+            .iter()
+            .flatten()
+            .filter_map(|on| on.case.as_ref())
+            .filter(|case| case.on_enter == TagChange::Set)
+            .map(|case| case.tag.clone())
+            .find(|tag| ROLL_FROM_PRONE_TAGS.contains(&tag.as_str()));
+        if let Some(way) = rolls_way
+            && action.name.eq_ignore_ascii_case(DODGE_ACTION)
+            && !state.tags.contains(&way)
+            && state
+                .tags
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(PRONE_TAG))
+        {
+            let mut rolling = state.clone();
+            rolling.tags.push(way);
+            tags_now = tags_next(&rolling);
+        }
         let clears_before =
             std::mem::replace(&mut state.running[index].clears_on, clears_now.clone());
         for ((clear, was), now) in action
@@ -6693,12 +6917,39 @@ impl CageWorld for RunnerWorld<'_> {
 
     /// A clip of a running fragment sets the marker by the clock [`RunnerWorld::clips_us`].
     fn marker(&self, marker: &str) -> bool {
+        // With the strafe camera off the sprint's start does not keep the stop off. Our rule,
+        // from the client's states, not from its code. Observed (client log of the native
+        // extension, live 2026-12-19 and 2026-12-20): in 15 of 15 sprint starts of 2 to 7
+        // records whose keys came up, or whose opposite key went down, the client played
+        // `Nav_Stop` in that record; ours waited for the end of `Sprint_Start`'s `PreventStop`
+        // (267 ms), and with the old key up by then turned about instead.
+        let stops_start = marker.eq_ignore_ascii_case(PREVENT_STOP_MARKER)
+            && self.frame.stick.is_none()
+            && !self.runner.setting_on(self.frame.settings, STRAFE_SETTING);
+        let resumes = marker.eq_ignore_ascii_case(RESUME_SPRINT_MARKER);
         self.rows().any(|(running, row)| {
+            if stops_start && running.fragment.eq_ignore_ascii_case(SPRINT_START_FRAGMENT) {
+                return false;
+            }
             let elapsed = running.fragment_elapsed_ms(self.clips_us);
+            // A crouch or a prone press on the run hands the body back one record after its
+            // `ResumeSprint`. Our rule, from the client's states, not from its code. Observed
+            // (the same log): 3 of 3 crouches still played the transition in their fourteenth
+            // record (the marker is at 433 ms) and 1 of 1 prone presses in its twenty-first
+            // (667 ms); ours ran on there. Retail's prone press moved again after 0.70 s.
+            let late_ms = if resumes
+                && running
+                    .fragment
+                    .eq_ignore_ascii_case(SPRINT_POSTURE_FRAGMENT)
+            {
+                RESUME_SPRINT_LATE_MS
+            } else {
+                0
+            };
             row.is_some_and(|row| {
                 row.markers.iter().any(|own| {
                     own.name.eq_ignore_ascii_case(marker)
-                        && own.start_ms <= elapsed
+                        && own.start_ms + late_ms <= elapsed
                         && own.end_ms.is_none_or(|end_ms| elapsed < end_ms)
                 })
             })

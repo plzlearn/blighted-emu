@@ -92,6 +92,8 @@ pub(super) struct Stamina {
     last_tick_ms: Option<u64>,
     /// The delay ended and regen has not sent its first step yet.
     regen_starting: bool,
+    /// What the tick that ended the delay held past its end, for the first regen step, ms.
+    regen_carry_ms: u64,
     /// The block key is held: no regen.
     block_held: bool,
     /// A hit reaction that started while the player blocked holds the regen until then
@@ -116,6 +118,7 @@ impl Default for Stamina {
             restart_at_ms: None,
             last_tick_ms: None,
             regen_starting: false,
+            regen_carry_ms: 0,
             block_held: false,
             regen_held_until_ms: None,
             exhausted: false,
@@ -227,6 +230,7 @@ impl Stamina {
     pub(super) fn block_released(&mut self) {
         self.delay_ms = REGEN_DELAY_MS;
         self.regen_starting = false;
+        self.regen_carry_ms = 0;
         self.change.regen = Some(seconds(self.delay_ms));
     }
 
@@ -239,6 +243,7 @@ impl Stamina {
         }
         self.delay_ms = delay_ms;
         self.regen_starting = false;
+        self.regen_carry_ms = 0;
         self.change.cur = Some(self.cur);
         self.change.regen = Some(seconds(self.delay_ms));
     }
@@ -261,12 +266,19 @@ impl Stamina {
             self.winded_ms = self.winded_ms.saturating_sub(elapsed_ms);
             self.change.winded = Some(seconds(self.winded_ms));
         }
-        if self.restart_at_ms.is_some_and(|at| now_ms >= at) {
+        // What a tick holds past the end of one step counts for the next one, so the whole wait
+        // is as long as its parts and not up to a tick longer with each. Observed (client log of
+        // the native extension, live 2026-12-20): 3 blocks after an exhausting roll were up in
+        // the client 134 and 135 records after the roll (500, 1000 and 3000 ms are 135), ours
+        // 139. This takes off up to 2 of those records; where the others come from is Unknown.
+        if let Some(at) = self.restart_at_ms.filter(|at| now_ms >= *at) {
             self.restart_at_ms = None;
             self.block_released();
+            self.delay_ms = self.delay_ms.saturating_sub(now_ms - at).max(1);
             return;
         }
         if self.delay_ms > 0 {
+            self.regen_carry_ms = elapsed_ms.saturating_sub(self.delay_ms);
             self.delay_ms = self.delay_ms.saturating_sub(elapsed_ms);
             self.regen_starting = self.delay_ms == 0;
             self.change.regen = Some(seconds(self.delay_ms));
@@ -281,7 +293,10 @@ impl Stamina {
         self.regen_held_until_ms = None;
         if self.cur < MAX_STAMINA && !self.block_held {
             #[allow(clippy::cast_precision_loss, reason = "a tick is a few ms")]
-            let step = REGEN_PER_SECOND * regen_scale * elapsed_ms as f32 / MS_PER_SECOND;
+            let step = REGEN_PER_SECOND
+                * regen_scale
+                * (elapsed_ms + std::mem::take(&mut self.regen_carry_ms)) as f32
+                / MS_PER_SECOND;
             self.cur = (self.cur + step).min(MAX_STAMINA);
             self.change.cur = Some(self.cur);
             self.note_full();
@@ -399,7 +414,9 @@ mod tests {
             change(None, Some(1.0)),
             "the second start"
         );
-        let now = run(&mut stamina, now + TICK, now + REGEN_DELAY_MS);
+        // The delay counts from the restart's own time, not from the tick that read it.
+        let ends = NOW + DODGE_RESTART_MS + REGEN_DELAY_MS;
+        let now = run(&mut stamina, now + TICK, ends);
         assert_eq!(stamina.current(), 55.0, "no regen during the delay");
         stamina.tick(now, PLAIN_REGEN);
         assert_eq!(
@@ -410,13 +427,32 @@ mod tests {
         stamina.tick(now + TICK, PLAIN_REGEN);
         let first = stamina.take_change().expect("first step");
         assert_eq!(first.regen, Some(0.0), "retail 01 09 cur 0");
-        assert!((first.cur.expect("cur") - 56.1).abs() < CLOSE);
+        let grown = REGEN_PER_SECOND * (now + TICK - ends) as f32 / MS_PER_SECOND;
+        assert!((first.cur.expect("cur") - 55.0 - grown).abs() < CLOSE);
         stamina.tick(now + 2 * TICK, PLAIN_REGEN);
         assert_eq!(stamina.take_change().and_then(|state| state.regen), None);
         run(&mut stamina, now + 3 * TICK, now + 3 * MS_PER_SECOND as u64);
         assert_eq!(stamina.current(), MAX_STAMINA, "full and no higher");
         stamina.tick(now + 4 * MS_PER_SECOND as u64, PLAIN_REGEN);
         assert_eq!(stamina.take_change(), None, "nothing to send when full");
+    }
+
+    #[test]
+    fn an_exhausting_roll_is_over_after_its_waits_and_its_regen() {
+        // 500 ms, 1000 ms and 100 stamina at 33.3 a second: 4.5 s, 135 records of 1/30 s
+        // (Observed: client log of the native extension, live 2026-12-20, 134 and 135 records).
+        const WHOLE_MS: u64 = 4_500;
+        let mut stamina = Stamina::default();
+        stamina.tick(NOW, PLAIN_REGEN);
+        stamina.cur = 45.0;
+        assert!(stamina.dodge(Dodge::Roll, NOW));
+        assert_eq!(stamina.current(), 0.0);
+        let mut now = NOW;
+        while stamina.current() < MAX_STAMINA {
+            now += TICK;
+            stamina.tick(now, PLAIN_REGEN);
+        }
+        assert!(now - NOW <= WHOLE_MS + TICK, "{}", now - NOW);
     }
 
     #[test]

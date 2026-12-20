@@ -699,6 +699,11 @@ impl TrackedBody {
         self.character.set_aim_up(aim_up);
     }
 
+    /// The runner's roll runs ([`Character::set_rolls`]).
+    pub const fn set_rolls(&mut self, rolls: bool) {
+        self.character.set_rolls(rolls);
+    }
+
     /// The runner's block is still up ([`Character::set_block_up`]).
     pub const fn set_block_up(&mut self, block_up: bool) {
         self.character.set_block_up(block_up);

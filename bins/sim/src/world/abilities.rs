@@ -11252,6 +11252,228 @@ mod tests {
                 }
             }
 
+            /// One record of [`played`]: the fragments of the body, the arms and the aim layer, the
+            /// runner's tags and the body's speed, m/s.
+            type Played = ([String; 3], Vec<String>, f32);
+
+            /// The records after a straight sprint by `first` with the strafe camera off, with the
+            /// key changes of `script` (`+` a key goes down, `-` it comes up, else a press).
+            fn played(
+                armed: Armed,
+                first: ClientKey,
+                script: &[(usize, char, ClientKey)],
+                records: usize,
+            ) -> Vec<Played> {
+                const SPRINT_RECORDS: usize = 25;
+                let mut driven = sprints_with_the_strafe_camera_off(
+                    Driven::new(RETAIL, &[armed]),
+                    InputDevice::Keys,
+                );
+                if first != ClientKey::Forward {
+                    driven.let_go(ClientKey::Forward);
+                    for _ in 0..=SPRINT_RECORDS {
+                        driven.read(&[]);
+                    }
+                    driven.hold(first);
+                }
+                for _ in 0..SPRINT_RECORDS {
+                    driven.read(&[]);
+                }
+                let mut seen = Vec::new();
+                for record in 0..records {
+                    let mut presses = Vec::new();
+                    for &(_, change, key) in script.iter().filter(|(at, ..)| *at == record) {
+                        match change {
+                            '+' => driven.hold(key),
+                            '-' => driven.let_go(key),
+                            _ => presses.push(key),
+                        }
+                    }
+                    driven.read(&presses);
+                    let velocity = driven.player().tracked.velocity();
+                    seen.push((
+                        [0, 1, 2].map(|layer| layer_fragment(&driven, layer).unwrap_or_default()),
+                        driven
+                            .player()
+                            .slayer
+                            .cage_tags()
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect(),
+                        velocity[0].hypot(velocity[1]),
+                    ));
+                }
+                seen
+            }
+
+            fn assert_speeds(seen: &[Played], from: usize, speeds: &[f32]) {
+                const SLACK_MPS: f32 = 0.02;
+                for (record, expected) in (from..).zip(speeds) {
+                    assert!(
+                        (seen[record].2 - expected).abs() < SLACK_MPS,
+                        "record {record}: {expected} m/s, not {}",
+                        seen[record].2
+                    );
+                }
+            }
+
+            fn tagged(played: &Played, tag: &str) -> bool {
+                played.1.iter().any(|own| own == tag)
+            }
+
+            /// Observed (client log of the native extension, live 2026-12-20), here and in the
+            /// tests below: a block pressed in the record the sprint starts in plays the sprint's
+            /// start in that record and walks from the next, from rest.
+            #[test]
+            fn a_block_pressed_as_the_sprint_starts_lets_it_start() {
+                use crate::combat::test_support::RAPIER;
+                let seen = played(
+                    Armed::of(RAPIER, &[]),
+                    ClientKey::Right,
+                    &[
+                        (0, '+', RIGHT_BUTTON),
+                        (2, '-', RIGHT_BUTTON),
+                        (11, '+', RIGHT_BUTTON),
+                    ],
+                    15,
+                );
+                assert_eq!(seen[11].0[0], "Sprint_Start");
+                assert_eq!(seen[11].0[1], "Block_UpperBody_Raise");
+                assert_eq!(seen[12].0[0], "Strafe");
+                assert_speeds(&seen, 11, &[0.0, 0.83, 1.67, 2.0]);
+            }
+
+            /// A sprint out of a side walk turns its speed with the body, and the opposite key
+            /// stops it at once.
+            #[test]
+            fn a_sprint_out_of_a_side_walk_turns_its_speed_and_stops_at_once() {
+                use crate::combat::test_support::RAPIER;
+                let script = [
+                    (0, '+', RIGHT_BUTTON),
+                    (2, '-', RIGHT_BUTTON),
+                    (15, '+', ClientKey::Left),
+                ];
+                let seen = played(Armed::of(RAPIER, &[]), ClientKey::Right, &script[..2], 20);
+                assert_speeds(
+                    &seen,
+                    11,
+                    &[1.88, 1.99, 2.30, 2.73, 3.25, 3.81, 4.41, 5.02, 5.50],
+                );
+                let seen = played(Armed::of(RAPIER, &[]), ClientKey::Right, &script, 16);
+                assert_eq!(seen[14].0[0], "Sprint_Start");
+                assert_eq!(seen[15].0[0], "Nav_Stop");
+            }
+
+            /// A block held in a roll is up in the roll's fifteenth record, with the body standing.
+            #[test]
+            fn a_block_held_in_a_roll_ends_it_at_its_marker() {
+                use crate::combat::test_support::RAPIER;
+                let seen = played(
+                    Armed::of(RAPIER, &[]),
+                    ClientKey::Forward,
+                    &[(0, '!', ClientKey::Dodge), (8, '+', RIGHT_BUTTON)],
+                    18,
+                );
+                assert_eq!(seen[13].0[0], "Dodge_Roll");
+                assert_eq!(seen[14].0[0], "Strafe");
+                assert_eq!(seen[14].0[1], "Block_UpperBody_Raise");
+                assert!(!tagged(&seen[14], "FromCrouch"));
+                assert_speeds(&seen, 14, &[0.0, 0.83, 1.67, 2.0]);
+            }
+
+            /// A musket's aim tapped with the back key held walks on until the gun is down.
+            #[test]
+            fn an_aim_tapped_while_backing_walks_until_the_gun_is_down() {
+                let seen = played(
+                    Armed::of(MUSKET, &[]),
+                    ClientKey::Back,
+                    &[(0, '+', RIGHT_BUTTON), (2, '-', RIGHT_BUTTON)],
+                    6,
+                );
+                for played in &seen[1..5] {
+                    assert_eq!(played.0[0], "Strafe");
+                }
+                assert_eq!(seen[5].0[0], "Sprint_Start");
+            }
+
+            /// A crouched and a prone aim slow to their own speeds, the crouched one with no
+            /// `Walk` tag above its walk; a prone gun comes down after its aim is up.
+            #[test]
+            fn a_low_aim_slows_by_its_own_rows() {
+                let tap = |at| [(at, '+', RIGHT_BUTTON), (at + 3, '-', RIGHT_BUTTON)];
+                let [down, up] = tap(30);
+                let seen = played(
+                    Armed::of(MUSKET, &[]),
+                    ClientKey::Forward,
+                    &[(0, '!', ClientKey::Crouch), down, up],
+                    40,
+                );
+                assert_speeds(&seen, 30, &[2.42, 2.33, 2.25]);
+                assert!(!tagged(&seen[32], "Walk"));
+                assert_speeds(&seen, 36, &[0.67, 1.33, 2.0]);
+                let [down, up] = tap(40);
+                let seen = played(
+                    Armed::of(MUSKET, &[]),
+                    ClientKey::Forward,
+                    &[(0, '!', ClientKey::Prone), down, up],
+                    46,
+                );
+                assert_eq!(seen[43].0[1], "Firearm_Aim_UpperBody");
+                assert_eq!(seen[44].0[1], "Firearm_LowerWeapon_UpperBody");
+                assert_speeds(&seen, 40, &[1.22, 1.18, 1.15]);
+            }
+
+            /// A roll out of a prone aim crouches, ends the aim layer in its first record and
+            /// hands back to a crouched aim that speeds up from rest.
+            #[test]
+            fn a_roll_out_of_a_prone_aim_crouches() {
+                let seen = played(
+                    Armed::of(MUSKET, &[]),
+                    ClientKey::Forward,
+                    &[
+                        (0, '!', ClientKey::Prone),
+                        (30, '+', RIGHT_BUTTON),
+                        (44, '!', ClientKey::Dodge),
+                    ],
+                    60,
+                );
+                let roll = seen
+                    .iter()
+                    .position(|played| played.0[0] == "Dodge_Roll")
+                    .expect("it rolls");
+                assert_eq!(seen[roll - 1].0[2], "Aim");
+                assert_eq!(seen[roll].0[2], "");
+                assert!(tagged(&seen[roll], "Crouch") && !tagged(&seen[roll], "Prone"));
+                let after = roll + 7;
+                assert_eq!(seen[after].0[0], "Strafe");
+                assert!(tagged(&seen[after], "Aim") && tagged(&seen[after], "Crouch"));
+                assert_speeds(&seen, after, &[0.33, 0.67]);
+            }
+
+            /// A crouch and a prone press on the run hand back one record after the marker.
+            #[test]
+            fn a_posture_change_on_the_run_ends_a_record_after_its_marker() {
+                use crate::combat::test_support::RAPIER;
+                for (key, records) in [(ClientKey::Crouch, 14), (ClientKey::Prone, 21)] {
+                    let seen = played(
+                        Armed::of(RAPIER, &[]),
+                        ClientKey::Forward,
+                        &[(0, '!', key)],
+                        records + 2,
+                    );
+                    assert_eq!(
+                        seen[records - 1].0[0],
+                        "Sprint_PostureTransition",
+                        "{key:?}"
+                    );
+                    assert_eq!(seen[records].0[0], "Sprint", "{key:?}");
+                    assert!(
+                        seen[records].2 < seen[records + 1].2,
+                        "{key:?}: it speeds up"
+                    );
+                }
+            }
+
             /// A block let go while moving with the strafe camera off goes back to the sprint as
             /// the block lowers. Observed (live 2026-12-19 18:27 UTC, client state log, records
             /// 2698 to 2705): the client walked on at the block pace until its block lowered and

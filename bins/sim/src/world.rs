@@ -387,6 +387,8 @@ const MAX_INPUT_FRAME_S: f32 = 0.05;
 /// holds it on. While one runs, the right-click is a block and the body takes the block pace
 /// ([`nw_sim_core::Character::set_blocks_not_aims`]).
 const BLOCK_ACTIONS: [&str; 2] = ["Block_UpperBody", "Block_Continue_UpperBody"];
+/// The action of a roll.
+const ROLL_ACTION: &str = "Dodge";
 /// The tag those actions hold while the block is up (their `BlockActive` marker).
 const BLOCKING_TAG: &str = "Blocking";
 /// The tag a right-click aim holds until the weapon comes down.
@@ -3078,6 +3080,10 @@ impl SimWorld {
             player.tracked.set_blocks_not_aims(blocking || block_was_up);
             player.tracked.set_block_up(block_was_up);
             player.tracked.set_aim_up(aim_was_up);
+            let rolls = self
+                .cage_runner
+                .runs(player.slayer.cage_state(), ROLL_ACTION);
+            player.tracked.set_rolls(rolls);
             // The base layer's `Idle` stands a body with no movement key.
             let base_idle = self
                 .cage_runner

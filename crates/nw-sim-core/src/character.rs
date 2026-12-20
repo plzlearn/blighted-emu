@@ -273,6 +273,9 @@ pub const CROUCH_RUN_ACCELERATION_MPS2: f32 = 10.0;
 pub const CROUCH_WALK_SPEED_MPS: f32 = 0.825;
 /// How fast a crouching walk's speed rises and falls, m/s².
 pub const CROUCH_WALK_ACCELERATION_MPS2: f32 = 2.5;
+/// How fast a crouched aim speeds up, m/s² (Observed: client log of the native extension, live
+/// 2026-12-20, 0.00, 0.33 and 0.66 m/s out of a roll and 0.92 to 1.24 m/s as the weapon was up).
+pub const CROUCH_AIM_ACCELERATION_MPS2: f32 = 10.0;
 /// The speed of a prone body without the walk toggle, forward and to the side, m/s
 /// (`playeractions_sprint.actionlist` `Prone` `Speed` 1.25, `Accel` and `Decel` 20; retail
 /// `walk_running_crouch_prone` captures: 1.23 to 1.26 m/s, medians of 129 to 322 steady
@@ -376,6 +379,9 @@ const POSTURE_CHANGE_S: [(Posture, Posture, f32); 5] = [
     (Posture::Prone, Posture::Stand, 0.766_666_65),
     (Posture::Prone, Posture::Crouch, 0.8),
 ];
+/// How long after the marker of [`POSTURE_CHANGE_S`] the keys move the body again, s: one record
+/// (Observed: client log of the native extension, live 2026-12-20, 4 of 4).
+const POSTURE_HANDOVER_S: f32 = 1.0 / 30.0;
 /// Frames per second of the player clips' root motion (`Xform` bone keys at 30 fps).
 const CLIP_FPS: f32 = 30.0;
 /// How fast the way of a body that walked or ran off an edge (a fall, no jump) turns to the keys'
@@ -570,6 +576,9 @@ const STEP_UP_KEPT_DECEL_MPS2: f32 = 20.0;
 /// The rounding of a speed taken back from a step's length, m/s (a sprint's 5.5 m/s step on flat
 /// ground measures 5.4999995).
 const SPEED_ROUNDING_MPS: f32 = 1e-3;
+/// The least speed to the side at which a sprint start turns the walk's velocity with the body
+/// ([`Character::turning_start`]); below it the body walks straight ahead.
+const TURNING_START_MIN_SIDE_MPS: f32 = 0.1;
 /// The stick's tilt below which a stick move goes at its row's `MinSpeed`, and above which at
 /// the row's full speed; between, the speed goes from one to the other
 /// (`playeractions_nav.actionlist`, `playeractions_sprint.actionlist`: the move rows'
@@ -1521,6 +1530,12 @@ pub struct Character {
     combat_s: f32,
     /// Its weapon is drawn: it faces the camera and strafes ([`Character::set_faces_camera`]).
     faces_camera: bool,
+    /// The body's yaw before the record's turn, and whether the keys moved it along its own
+    /// facing in the record before ([`Character::moves_along_body`]).
+    turned_from: (f32, bool),
+    /// The velocity of a sprint start out of a side walk in the body's own frame, right and
+    /// forward, m/s, until it points straight ahead ([`Character::turning_start`]).
+    turning_velocity: Option<[f32; 2]>,
     /// The keys turn it to where they point ([`Character::set_turns_to_keys`]).
     #[serde(default)]
     turns_to_keys: bool,
@@ -1535,6 +1550,10 @@ pub struct Character {
     aim_was_up: bool,
     /// The runner's block is still up ([`Character::set_block_up`]).
     block_up: bool,
+    /// The block key was held in the record before.
+    was_block_key: bool,
+    /// The runner's roll runs, and it ran in the record before ([`Character::set_rolls`]).
+    rolls: (bool, bool),
     /// The player's runner plays `Idle` on its base layer ([`Character::set_base_idle`]).
     base_idle: bool,
     /// The block key was held on the previous `key_step` record.
@@ -2623,11 +2642,15 @@ impl Character {
             road_boost_on: false,
             combat_s: 0.0,
             faces_camera: false,
+            turned_from: (0.0, false),
+            turning_velocity: None,
             turns_to_keys: false,
             blocks_not_aims: false,
             aim_up: false,
             aim_was_up: false,
             block_up: false,
+            was_block_key: false,
+            rolls: (false, false),
             base_idle: false,
             was_blocking: false,
             keys_moved: false,
@@ -2920,6 +2943,12 @@ impl Character {
         self.aim_up = aim_up;
     }
 
+    /// The runner's roll (`Dodge`) runs: the body rolls from its first record, also where the key
+    /// came earlier and the roll waited for the weapon.
+    pub const fn set_rolls(&mut self, rolls: bool) {
+        self.rolls = (rolls, self.rolls.0);
+    }
+
     /// The runner's block is up (its `Blocking` tag, set by the `BlockActive` marker): the body
     /// keeps the block pace until the block lowers, the key held or not, as the client's
     /// `Block_Nav_Speed` row reads the tag. Observed (live 2026-12-19 18:27 UTC, client state log,
@@ -3096,6 +3125,7 @@ impl Character {
         } else {
             intent
         };
+        self.turned_from.0 = self.body_yaw.unwrap_or(yaw);
         self.turn_body((yaw, yaw + intent.stick_turn_rad), intent.walk, dt_s);
         if let Some((traversal, clip)) = self.traversal_start.take() {
             self.start_traversal(traversal, clip, intent, ground);
@@ -3132,11 +3162,11 @@ impl Character {
         self.update_mount_pace(ground, surface, dt_s);
         let posture = self.posture;
         self.change_posture(intent, wading);
-        if self.posture != posture {
+        if self.posture != posture && self.dodge.is_none() {
             self.posture_change_s = POSTURE_CHANGE_S
                 .iter()
                 .find(|(from, to, _)| *from == posture && *to == self.posture)
-                .map_or(0.0, |(_, _, seconds)| *seconds);
+                .map_or(0.0, |(_, _, seconds)| *seconds + POSTURE_HANDOVER_S);
         }
         let dodge_pressed = intent.dodge && !self.dodge_held;
         self.dodge_held = intent.dodge;
@@ -3150,7 +3180,8 @@ impl Character {
             && self.is_grounded()
             && !self.swimming
             && !wading;
-        if driven.is_none() && dodge_pressed && self.dodge.is_none() && can_dodge {
+        let roll_starts = self.rolls == (true, false);
+        if driven.is_none() && (dodge_pressed || roll_starts) && self.dodge.is_none() && can_dodge {
             self.dodge = Some(Dodge {
                 is_back: false,
                 moved: false,
@@ -3184,6 +3215,7 @@ impl Character {
             self.attack_fragment_open = false;
         }
         let blocked_jump = self.swimming || wading || self.dodge.is_some();
+        let turning_velocity = self.turning_velocity;
         let root_step = dodge_step.filter(|step| {
             step.root_only
                 && self.dodge.is_none()
@@ -3232,6 +3264,11 @@ impl Character {
             },
         };
         self.keys_moved = by_keys;
+        self.turned_from.1 = self.moves_along_body();
+        if self.turning_velocity == turning_velocity {
+            // No sprint start went on with it in this record.
+            self.turning_velocity = None;
+        }
         if !by_keys {
             self.key_turn_mps2 = None;
             self.moving_back = false;
@@ -3406,7 +3443,9 @@ impl Character {
     fn change_posture(&mut self, intent: Intent, wading: bool) {
         // No toggle while blocking, nor before the posture change's marker (`ToggleCrouch` and
         // `ToggleProne`: `CanTransition`, or no `Idle_PostureTransition` playing).
-        if !intent.block && self.posture_change_s <= 0.0 {
+        // A roll changes the posture by its own tags, the block or aim key held or not: one from
+        // prone crouches, one from a crouch stands at its end.
+        if (!intent.block || self.dodge.is_some()) && self.posture_change_s <= 0.0 {
             if intent.crouch_toggle {
                 self.posture = self.posture.crouch_toggled();
             }
@@ -3572,6 +3611,60 @@ impl Character {
         0.0
     }
 
+    /// The speed after one record of a sprint start out of a walk that faced the camera and went
+    /// to the side (a block's or an aim's, with the strafe camera off), which it also gives its
+    /// heading; `None` when none runs. The velocity is the body's own: it steps from the walk's
+    /// toward `target` straight ahead in the body's frame, and the body's turn carries it round.
+    /// Observed (client log of the native extension, live 2026-12-20, 40 starts to the side at
+    /// 2.0 m/s): the client went at 1.88, 1.99, 2.29, 2.73, 3.25, 3.81, 4.41, 5.01 and 5.50 m/s in
+    /// the start's records, which is (2, 0) stepped to (0, 5.5) at 20 m/s², whatever keys
+    /// followed; ours went at 3.3, 4.5 and 5.5 m/s, 0.3 m ahead of the client. A walk
+    /// backward, straight or to a side, starts from rest: 0.66, 1.33 and 2.00 m/s (4 of 4),
+    /// and so does a crouched aim's walk, whichever way it went (10 of 10).
+    fn turning_start(&mut self, yaw: f32, target: f32, pace: Pace, dt_s: f32) -> Option<f32> {
+        let axes = |yaw: f32| {
+            let (forward, right) = yaw_axes(yaw);
+            [right, forward]
+        };
+        let [side, ahead] = self.turning_velocity.or_else(|| {
+            let (yaw, along_body) = self.turned_from;
+            let velocity = axes(yaw).map(|axis| {
+                (axis[0] * self.heading[0] + axis[1] * self.heading[1]) * self.speed_mps
+            });
+            let crouches = self.posture == Posture::Crouch;
+            (!along_body
+                && self.moves_along_body()
+                && self.keys_moved
+                && (crouches
+                    || velocity[0].abs() > TURNING_START_MIN_SIDE_MPS
+                    || velocity[1] < -TURNING_START_MIN_SIDE_MPS))
+                .then(|| {
+                    if crouches || velocity[1] < -TURNING_START_MIN_SIDE_MPS {
+                        [0.0; 2]
+                    } else {
+                        velocity
+                    }
+                })
+        })?;
+        let away = [-side, target - ahead];
+        let off = away[0].hypot(away[1]);
+        let step = pace.acceleration_mps2 * dt_s;
+        let velocity = if off <= step {
+            [0.0, target]
+        } else {
+            [side + away[0] * step / off, ahead + away[1] * step / off]
+        };
+        self.turning_velocity = (off > step).then_some(velocity);
+        let [right, forward] = axes(yaw);
+        let way = [0, 1].map(|at| right[at] * velocity[0] + forward[at] * velocity[1]);
+        let speed = way[0].hypot(way[1]);
+        if speed > f32::EPSILON {
+            self.heading = way.map(|part| part / speed);
+        }
+        self.speed_mps = speed;
+        Some(speed)
+    }
+
     /// One record of the keys' motion: the new speed and heading; gives the distance, at the
     /// speed the body had before the record's change along the new heading (the speed rises and
     /// falls from the next record on; a swim dash takes its speed at once). Move physics study
@@ -3587,6 +3680,9 @@ impl Character {
         dashing: bool,
         wading: bool,
     ) -> f32 {
+        // The key comes down in this record with no block up: a new block.
+        let new_block = intent.block && !self.was_block_key && !self.block_up;
+        self.was_block_key = intent.block;
         // A block that is still up paces the body as its held key does.
         let intent = Intent {
             block: intent.block
@@ -3716,7 +3812,7 @@ impl Character {
         if self.base_idle && !dashing && !self.swimming && self.mount.is_none() {
             return self.stand_still();
         }
-        let just_blocked = intent.block && !self.was_blocking;
+        let just_blocked = intent.block && (!self.was_blocking || new_block);
         self.was_blocking = intent.block;
         let standing_free = self.posture == Posture::Stand
             && !(dashing || self.swimming || wading || intent.block || intent.walk)
@@ -3751,7 +3847,6 @@ impl Character {
         };
         let aiming = intent.block && !self.blocks_not_aims;
         let aims_on_foot = aiming
-            && self.posture == Posture::Stand
             && self.is_grounded()
             && !dashing
             && !self.swimming
@@ -3763,7 +3858,8 @@ impl Character {
             // d): 16 of 16 rolls into the aim moved 0.00 m in the first strafe record, then
             // 0.36 to 0.47, 0.8 and 1.2 m/s, from roll speeds of 6.7 to 8.9 m/s. Live
             // 2026-12-17 20:19:26 UTC (records 3505 to 3513): ours slid on from 7.3 m/s, the
-            // client was pulled ahead and sprinted out of its aim.
+            // client was pulled ahead and sprinted out of its aim. A crouched or prone aim too
+            // (client log of the native extension, live 2026-12-20, 3 of 3).
             self.stand_still();
             self.heading = heading.unwrap_or(self.heading);
             self.speed_mps = (pace.acceleration_mps2 * dt_s).min(target);
@@ -3777,11 +3873,15 @@ impl Character {
             && !self.swimming
             && !wading
             && self.mount.is_none()
-            && self.speed_mps > pace.speed_mps
+            && (self.speed_mps > pace.speed_mps || self.turns_to_keys)
         {
             // Pressing shield/weapon block while sprinting drops client velocity to `0.00 m/s` on
             // the press tick, then accelerates at `BLOCK_ACCELERATION_MPS2` (`0.00 -> 0.81..0.83 ->
             // 1.63..1.68 -> 2.00 m/s`; live 2026-12-05 `live-20261205i` c=586, c=640, c=696, c=780).
+            // With the strafe camera off a sprint's start below the block's pace stops too.
+            // Observed (client log of the native extension, live 2026-12-20): 19 of 19 presses at
+            // 1.3 to 5.5 m/s, the sprint's first record among them, went to 0.00 and then 0.83,
+            // 1.67 and 2.00 m/s.
             self.speed_mps = 0.0;
             self.sprint_s = 0.0;
             self.moving_back = false;
@@ -3837,6 +3937,34 @@ impl Character {
         }
         let travel_sprint =
             heading.is_some() && standing_free && self.may_sprint() && !self.backs(intent);
+        let crouched_sprint = heading.is_some()
+            && self.posture == Posture::Crouch
+            && self.is_grounded()
+            && !(dashing || self.swimming || wading || intent.block || intent.walk)
+            && !self.walking
+            && self.may_sprint()
+            && !self.backs(intent);
+        if (travel_sprint || crouched_sprint)
+            && !just_dodged
+            && !self.wall_slid
+            && intent.stick.is_none()
+            && self.mount.is_none()
+            && let Some(speed) = self.turning_start(move_yaw, target, pace, dt_s)
+        {
+            self.sprint_s += dt_s;
+            self.moving_back = false;
+            self.post_dodge_decel = false;
+            self.dodge_braking = false;
+            self.sprint_180_braking = false;
+            self.sprint_180_exit = 0;
+            self.stop_180_pending = false;
+            self.stop_ticks = 0;
+            self.resuming_from_stop = false;
+            self.stopped_from_short = false;
+            self.was_accelerating = false;
+            self.last_moved_mps = speed;
+            return speed * dt_s;
+        }
         // Back-dodge (`BackNav`) transitioning directly into a forward sprint (`W`) plays one tick
         // of `25 m/s²` deceleration (`Strafe` transition, `-7.57 m/s`) and then enters `Sprint` on
         // the next tick, resetting backward velocity to zero and accelerating forward from rest
@@ -4141,7 +4269,7 @@ impl Character {
                 self.speed_mps = (self.speed_mps - decel * dt_s).max(0.0);
                 self.stop_ticks = self.stop_ticks.saturating_add(1);
                 moved_mps = Some(self.speed_mps);
-            } else if aims_on_foot {
+            } else if aims_on_foot && self.posture == Posture::Stand {
                 // An aim walk stops at once: it moves at its speed in the release's record and
                 // not at all after it. Observed (retail client traces 2026-12-16 a, b and d): 39
                 // of 41 aimed walk stops went from 1.6 m/s to 0.00 m/s in one record.
@@ -4228,10 +4356,32 @@ impl Character {
             };
         }
         if intent.block && !self.blocks_not_aims {
-            return Pace {
-                speed_mps: AIM_SPEED_MPS,
-                acceleration_mps2: AIM_ACCELERATION_MPS2,
-                deceleration_mps2: AIM_DECELERATION_MPS2,
+            // A crouched or prone aim has its own rows in `Nav_Start` and `Nav`: `Crouch` 0.825
+            // m/s at 2.5 m/s² under the `ForceWalk` marker of `Firearm_ReadyWeapon_UpperBody`
+            // and 1.25 m/s without it, `Prone` 0.375 m/s. Observed (client log of the native
+            // extension, live 2026-12-20, records 10659 to 10678 and 11206 to 11231): a crouched
+            // aim slowed by 0.083 m/s a record, a prone one by 0.033; ours went on at the
+            // standing 1.65 m/s, up to 1 m ahead.
+            return match self.posture {
+                Posture::Stand => Pace {
+                    speed_mps: AIM_SPEED_MPS,
+                    acceleration_mps2: AIM_ACCELERATION_MPS2,
+                    deceleration_mps2: AIM_DECELERATION_MPS2,
+                },
+                Posture::Crouch => Pace {
+                    speed_mps: if self.force_walk {
+                        CROUCH_WALK_SPEED_MPS
+                    } else {
+                        CROUCH_BACK_SPEED_MPS
+                    },
+                    acceleration_mps2: CROUCH_AIM_ACCELERATION_MPS2,
+                    deceleration_mps2: if self.force_walk {
+                        CROUCH_WALK_ACCELERATION_MPS2
+                    } else {
+                        CROUCH_BACK_ACCELERATION_MPS2
+                    },
+                },
+                Posture::Prone => Pace::even(PRONE_RUN_SPEED_MPS, PRONE_SLOW_ACCELERATION_MPS2),
             };
         }
         if intent.block {
@@ -7485,8 +7635,9 @@ mod tests {
         const DIVE_TOLERANCE_M: f32 = 0.25;
         /// Retail's speed at the marker, record 1875: 0.6 m/s.
         const RETAIL_RESUME_MPS: f32 = 0.6;
-        /// Records of 1/30 s to the `ResumeSprint` marker of `Prone+FromStand` (0.667 s).
-        const PRONE_CHANGE_RECORDS: usize = 20;
+        /// Records of 1/30 s to the one after the `ResumeSprint` marker of `Prone+FromStand`
+        /// (0.667 s).
+        const PRONE_CHANGE_RECORDS: usize = 21;
         let mut character = Character::new(origin());
         run(&mut character, 30, 1, 0);
         let pressed_at = character.position().y;
