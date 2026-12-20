@@ -221,8 +221,10 @@ impl SimWorld {
     /// ([`super::extension`]).
     pub(super) fn answer_hidden(&mut self, connection: &ConnectionRef, line: String) {
         if self.answer_direct(connection, &line) {
+            super::extension::count_mod_answer(&line, super::extension::PATH_CHANNEL);
             return;
         }
+        super::extension::count_mod_answer(&line, super::extension::PATH_CHAT);
         self.send_chat_lines(
             connection,
             ChatPush::Batch(vec![ChatMessage::system(ChatChannel::GroupAlert, line)]),

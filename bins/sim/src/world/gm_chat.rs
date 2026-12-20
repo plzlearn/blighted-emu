@@ -1085,6 +1085,7 @@ impl SimWorld {
         if let Some(answer) = self.mod_line(sender, connection, &line) {
             // The mod went by chat: its answers go back the same way.
             self.lines_by_chat(sender, &line);
+            super::extension::count_mod_line(&line, super::extension::PATH_CHAT);
             return Some(answer);
         }
         if !game_master {

@@ -39,6 +39,14 @@ const MAX_WORD_LEN: usize = 32;
 pub const METRIC_PACKETS: &str = "sim_extension_packets_total";
 /// Metric: extension packets dropped by the rate limit.
 pub const METRIC_DROPPED: &str = "sim_extension_packets_dropped_total";
+/// Metric: mod lines taken, by mod (`word`) and by the way they came (`path`: `channel` or
+/// `chat`).
+pub const METRIC_MOD_LINES: &str = "sim_mod_lines_total";
+/// Metric: answer lines of the mods sent, by mod (`word`) and way (`path`).
+pub const METRIC_MOD_ANSWERS: &str = "sim_mod_answers_total";
+/// The `path` label of [`METRIC_MOD_LINES`] and [`METRIC_MOD_ANSWERS`].
+pub(super) const PATH_CHANNEL: &str = "channel";
+pub(super) const PATH_CHAT: &str = "chat";
 
 /// A player's extension.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -72,6 +80,21 @@ fn command_word(line: &str) -> Option<String> {
     let word = rest.split_whitespace().next()?;
     (word.len() <= MAX_WORD_LEN && word.chars().all(|c| c.is_ascii_alphanumeric()))
         .then(|| word.to_ascii_lowercase())
+}
+
+/// Counts mod line `line`, taken from `path`. Only lines that [`SimWorld::mod_line`] took are
+/// counted, so the words are the mods' own few.
+pub(super) fn count_mod_line(line: &str, path: &'static str) {
+    if let Some(word) = command_word(line) {
+        metrics::counter!(METRIC_MOD_LINES, "word" => word, "path" => path).increment(1);
+    }
+}
+
+/// Counts answer line `line` (`[Word] ...`, of the sim's own words), sent on `path`.
+pub(super) fn count_mod_answer(line: &str, path: &'static str) {
+    if let Some(word) = answer_word(line) {
+        metrics::counter!(METRIC_MOD_ANSWERS, "word" => word, "path" => path).increment(1);
+    }
 }
 
 /// The word of answer line `line` (`[Word] ...`), in lower case.
@@ -166,7 +189,9 @@ impl SimWorld {
         };
         // Set first: the answer may go at once.
         let fresh = self.set_direct(entity, &word, true);
-        if self.mod_line(entity, connection, line).is_none() {
+        if self.mod_line(entity, connection, line).is_some() {
+            count_mod_line(line, PATH_CHANNEL);
+        } else {
             if fresh {
                 self.set_direct(entity, &word, false);
             }
