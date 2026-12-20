@@ -1546,6 +1546,8 @@ pub struct SimWorld {
     /// ProjectNP: the slot keys of the live shop vendors a game master placed here
     /// ([`live_shop`], `!liveshop vendor here`); `None` once taken away, so ids are not reused.
     live_vendors: Vec<Option<u64>>,
+    /// ProjectNP: the live state topics pushed to the client extensions ([`extension`]).
+    topics: extension::Topics,
     /// The settlements' crafting and refining stations it shows ([`town_stations`]).
     town_stations: town_stations::TownStationsShown,
     /// The world clock anchor reads and sets ([`day_night`]).
@@ -1963,6 +1965,7 @@ impl SimWorld {
             trade_runs: trade_plan::TradeRuns::default(),
             claim_entities,
             live_vendors: Vec::new(),
+            topics: extension::Topics::default(),
             town_stations: town_stations::TownStationsShown::default(),
             bags: loot_bag::LootBags::default(),
             performances: music::Performances::default(),
@@ -3895,6 +3898,7 @@ impl SimWorld {
         self.tick_war_fight();
         self.tick_control_points();
         self.tick_town_stations();
+        self.tick_topics();
         self.tick_seasonal_spawns(now_ms);
         self.tick_invasion();
         player_attacks.extend(self.tick_turrets(now_ms));

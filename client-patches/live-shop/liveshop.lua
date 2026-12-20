@@ -452,6 +452,46 @@ function LiveShop.OnLine(line)
   end
 end
 
+-- Whether the shop screen the module last saw is open: a faction shop's element is enabled
+-- while it shows (CloseGuildShop disables it); the general shop screen closes through its
+-- OnTransitionOut (ShopClosing).
+local function ShopOpen()
+  local screen = LiveShop.screen
+  if screen == nil then return false end
+  if LiveShop.kind == "guild" then
+    local enabled = false
+    pcall(function() enabled = UiElementBus.Event.IsEnabled(screen.entityId) end)
+    return enabled == true
+  end
+  return LiveShop.shopOpen == true
+end
+
+-- The sim pushed the live shop's state topic (bins/sim/src/world/extension.rs): a stock turned
+-- over at a reset, or a game master's !liveshop push. An open shop asks for its stock again; its
+-- answer shows the new one (OnList). A closed shop asks when it next opens anyway.
+function LiveShop.OnState(value)
+  local open = ShopOpen()
+  Log("state pushed " .. tostring(value) .. (open and ", asking again" or ", shop not open"))
+  if not open or LiveShop.buying or LiveShop.key == nil then return end
+  Channel.SendDirect("!liveshop list " .. LiveShop.key)
+end
+
+-- Starts reading the sim's answers and state pushes, once.
+local function StartWatching(screen)
+  if LiveShop.watching then return end
+  local ok, problem = pcall(Channel.Watch, screen, LiveShop, PREFIX, LiveShop.OnLine)
+  LiveShop.watching = ok
+  if not ok then Log("watch: " .. tostring(problem)) return end
+  ok, problem = pcall(Channel.WatchState, "liveshop", LiveShop.OnState)
+  if not ok then Log("watch state: " .. tostring(problem)) end
+end
+
+-- The general shop screen is closing.
+function LiveShop.ShopClosing(screen, ...)
+  LiveShop.shopOpen = false
+  return LiveShop.closingShipped(screen, ...)
+end
+
 -- The purchase line of `count` of slot `slot` of period `week`, naming the open shop, so the
 -- sim buys from that shop's stock (each shop of the design files has its own).
 local function BuyLine(week, slot, count)
@@ -500,11 +540,7 @@ function LiveShop.UpdatingPrices(screen)
   LiveShop.key = tostring(guild)
   if not LiveShop.reopening then
     Log("opening " .. type(guild) .. " " .. tostring(guild))
-    if not LiveShop.watching then
-      local ok, problem = pcall(Channel.Watch, screen, LiveShop, PREFIX, LiveShop.OnLine)
-      LiveShop.watching = ok
-      if not ok then Log("watch: " .. tostring(problem)) end
-    end
+    StartWatching(screen)
     if screen.OnPurchaseConfirmed ~= LiveShop.Purchase then
       LiveShop.shipped = screen.OnPurchaseConfirmed
       screen.OnPurchaseConfirmed = LiveShop.Purchase
@@ -814,7 +850,12 @@ function LiveShop.OpeningShop(screen, shopId)
     icon = string.lower(tostring(ShopDataManagerRequestBus.Broadcast.GetShopData(shopId).shopIconSmall or ""))
   end)
   LiveShop.own = string.find(string.gsub(icon, "\\", "/"), OWN_ICON, 1, true) ~= nil
+  LiveShop.shopOpen = true
   if LiveShop.reopening then return end
+  if type(screen.OnTransitionOut) == "function" and screen.OnTransitionOut ~= LiveShop.ShopClosing then
+    LiveShop.closingShipped = screen.OnTransitionOut
+    screen.OnTransitionOut = LiveShop.ShopClosing
+  end
   pcall(function()
     local panel = screen.ShopItemDetailPanel
     if panel.UpdateConfirmButton ~= LiveShop.ConfirmButton then
@@ -840,11 +881,7 @@ function LiveShop.OpeningShop(screen, shopId)
     LiveShop.shopVisualsShipped = screen.UpdateShopScreenVisuals
     screen.UpdateShopScreenVisuals = LiveShop.ShopVisuals
   end
-  if not LiveShop.watching then
-    ok, problem = pcall(Channel.Watch, screen, LiveShop, PREFIX, LiveShop.OnLine)
-    LiveShop.watching = ok
-    if not ok then Log("watch: " .. tostring(problem)) end
-  end
+  StartWatching(screen)
   if screen.OnPurchaseConfirmed ~= LiveShop.ShopPurchase then
     LiveShop.shopShipped = screen.OnPurchaseConfirmed
     screen.OnPurchaseConfirmed = LiveShop.ShopPurchase

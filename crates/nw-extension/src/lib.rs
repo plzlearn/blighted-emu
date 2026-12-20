@@ -32,6 +32,21 @@ pub const CHANNEL_ECHO: u8 = 1;
 /// The lines of ProjectNP's client mods that went as hidden chat before: a request carries one
 /// `!<word> ...` line, and the sim's `[Word] ...` lines come back as events.
 pub const CHANNEL_LINES: u8 = 2;
+/// The sim's live state: [`Kind::State`] packets whose payload is `<topic>\n<value>`
+/// ([`state_payload`]), sent when a topic's value changes and to an extension that has just
+/// said hello. The client keeps them for the mods.
+pub const CHANNEL_STATE: u8 = 3;
+
+/// The payload of a [`CHANNEL_STATE`] packet: `topic` (no line break in it), a line break, then
+/// `value`.
+#[must_use]
+pub fn state_payload(topic: &str, value: &str) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(topic.len() + 1 + value.len());
+    payload.extend_from_slice(topic.as_bytes());
+    payload.push(b'\n');
+    payload.extend_from_slice(value.as_bytes());
+    payload
+}
 
 /// What a packet is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -66,6 +66,11 @@ channel (`client-patches/shared/hidden-channel.lua`):
   notification and keeps the screen. Every other listing goes through the game's
   own purchase.
 
+**Restocks** (from 0.9.0): with the native extension, the sim pushes the live state topic
+`liveshop` (`bins/sim/src/world/extension.rs`) when a stock turns over at a reset. An open shop
+then asks for its stock again and shows the new one; a closed shop does so when it next opens,
+as always. A game master's `!liveshop push` sends the topic again, to test it.
+
 An item name becomes the client's item id as the CRC-32 of the name, exact or lower case,
 whichever the static item data knows.
 

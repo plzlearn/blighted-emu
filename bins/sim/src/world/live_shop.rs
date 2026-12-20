@@ -78,7 +78,7 @@ use super::{Body, Player, SimWorld};
 /// The command word.
 const LIVE_SHOP_WORD: &str = "liveshop";
 /// The usage line.
-const LIVE_SHOP_USAGE: &str = "Usage: !liveshop list <shop id> | buy <week> <slot> <count> | vendor here [variant] | vendor clear";
+const LIVE_SHOP_USAGE: &str = "Usage: !liveshop list <shop id> | buy <week> <slot> <count> | vendor here [variant] | vendor clear | push";
 /// Names the ids this server makes for live shop vendors.
 const VENDOR_NAMESPACE: u64 = 0x6c69_7665_7368_6f70;
 /// The generic NPC slice, `slices/characters/mission/npc_variantmaster.dynamicslice` (asset
@@ -438,6 +438,9 @@ pub(super) enum LiveShopAsk {
     VendorHere { variant: Option<String> },
     /// Takes the vendors game masters placed on this sim away.
     VendorClear,
+    /// Sends the asking game master's extension the live shop's state topic again
+    /// ([`super::extension`]), as a restock would.
+    Push,
 }
 
 /// The [`LiveShopAsk`] of chat line `line`; `None` when it is no `!liveshop` line, the usage when
@@ -487,6 +490,7 @@ pub(super) fn read_live_shop(line: &str) -> Option<Result<LiveShopAsk, String>> 
         {
             Some(LiveShopAsk::VendorClear)
         }
+        [verb] if verb.eq_ignore_ascii_case("push") => Some(LiveShopAsk::Push),
         _ => None,
     };
     Some(ask.ok_or_else(|| LIVE_SHOP_USAGE.to_owned()))
@@ -811,6 +815,11 @@ impl SimWorld {
                 self.answer_gm_chat(connection, lines);
                 return GmChat::Answered;
             }
+            Ok(LiveShopAsk::Push) => {
+                let lines = self.push_live_shop(sender);
+                self.answer_gm_chat(connection, lines);
+                return GmChat::Answered;
+            }
             Ok(ask) => ask,
         };
         self.preset_serial = self.preset_serial.wrapping_add(1);
@@ -875,7 +884,9 @@ impl SimWorld {
                 }
             }
             // Answered above.
-            LiveShopAsk::VendorHere { .. } | LiveShopAsk::VendorClear => return GmChat::Answered,
+            LiveShopAsk::VendorHere { .. } | LiveShopAsk::VendorClear | LiveShopAsk::Push => {
+                return GmChat::Answered;
+            }
         };
         self.answer_hidden(connection, line);
         GmChat::Answered
@@ -950,6 +961,44 @@ impl SimWorld {
                 at.x, at.y, at.z
             ),
         ]
+    }
+
+    /// The live shop's state topic ([`super::extension::TOPIC_LIVE_SHOP`]): the period of each
+    /// stock, in the stocks' order, joined by commas. It changes when a stock's items do, at a
+    /// daily or weekly reset (or its test clock's). `None` with no stock or no reset clock.
+    pub(super) fn live_shop_periods(&self) -> Option<String> {
+        let clock = self.content.loot_limits.as_ref()?.clock;
+        if self.content.live_stocks.is_empty() {
+            return None;
+        }
+        let now_s = i64::try_from(self.unix_s()).unwrap_or(i64::MAX);
+        let periods: Vec<String> = self
+            .content
+            .live_stocks
+            .iter()
+            .map(|stock| period_of(stock, clock, now_s).to_string())
+            .collect();
+        Some(periods.join(","))
+    }
+
+    /// `!liveshop push` of player `entity`: its extension gets the live shop's state topic again.
+    fn push_live_shop(&mut self, entity: Entity) -> Vec<String> {
+        if !self
+            .world
+            .get::<Player>(entity)
+            .is_some_and(|player| player.game_master)
+        {
+            return vec!["Only a game master pushes the live shop's state.".to_owned()];
+        }
+        if let Some(value) = self.live_shop_periods() {
+            self.publish(super::extension::TOPIC_LIVE_SHOP, value);
+        }
+        let line = if self.resend_topic(entity, super::extension::TOPIC_LIVE_SHOP) {
+            "Live shop state sent to your client extension."
+        } else {
+            "Not sent: your client has no linked extension, or there is no live shop stock."
+        };
+        vec![line.to_owned()]
     }
 
     /// `!liveshop vendor clear` of player `entity`: takes the placed vendors of this sim away.

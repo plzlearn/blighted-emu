@@ -19,12 +19,15 @@
 -- and its link to the sim up, Send puts the line on the extension's channel for mod lines
 -- instead, never through chat, and the sim answers that mod there until the mod's next line by
 -- chat (bins/sim/src/world/extension.rs). Without them it goes as chat, as above. Watch reads
--- both ways.
+-- both ways. The sim also pushes live state topics there (WatchState, State).
 local Channel = {}
 
 Channel.PATH = "Chat.GroupAlertMessage"
 -- The extension's channel for mod lines (nw_extension::CHANNEL_LINES).
 Channel.LINES = 2
+-- The extension's channel for the sim's live state (nw_extension::CHANNEL_STATE): each message
+-- is "<topic>\n<value>".
+Channel.STATE = 3
 -- Seconds between reads of the extension's channel.
 local POLL = 0.1
 
@@ -136,17 +139,25 @@ end
 -- extension keeps the lines a while for all of them. Nothing runs without the extension or the
 -- game's timer.
 function Channel.WatchDirect(prefix, onLine)
+  local size = string.len(prefix)
+  Channel.Follow(Channel.LINES, function(line)
+    if string.sub(line, 1, size) == prefix then pcall(onLine, line) end
+  end)
+end
+
+-- Gives each message of extension channel `channel` that comes from now on to `onMessage(text)`,
+-- read every POLL seconds through the game's timer. Messages kept from before are skipped.
+-- Nothing runs without the extension or the timer.
+function Channel.Follow(channel, onMessage)
   if type(ProjectNP) ~= "table" then return end
   if timing == nil then
     pcall(function() timing = RequireScript("LyShineUI._Common.TimingUtils") end)
   end
   if timing == nil then return end
-  local size = string.len(prefix)
   local after = 0
-  -- Lines kept from before are old answers: skip them.
   pcall(function()
     while true do
-      local number = ProjectNP.Receive(Channel.LINES, after)
+      local number = ProjectNP.Receive(channel, after)
       if number == nil then break end
       after = number
     end
@@ -155,15 +166,48 @@ function Channel.WatchDirect(prefix, onLine)
   local function poll()
     pcall(function()
       while true do
-        local number, line = ProjectNP.Receive(Channel.LINES, after)
+        local number, text = ProjectNP.Receive(channel, after)
         if number == nil then break end
         after = number
-        if string.sub(line, 1, size) == prefix then pcall(onLine, line) end
+        pcall(onMessage, text)
       end
     end)
     pcall(function() timing:Delay(POLL, owner, poll) end)
   end
   pcall(function() timing:Delay(POLL, owner, poll) end)
+end
+
+-- The topic and the value of state message `text`.
+local function TopicOf(text)
+  local at = string.find(text, "\n", 1, true)
+  if at == nil then return nil, nil end
+  return string.sub(text, 1, at - 1), string.sub(text, at + 1)
+end
+
+-- The latest value of live state topic `topic` that the extension still keeps, else nil.
+function Channel.State(topic)
+  if type(ProjectNP) ~= "table" then return nil end
+  local value = nil
+  pcall(function()
+    local after = 0
+    while true do
+      local number, text = ProjectNP.Receive(Channel.STATE, after)
+      if number == nil then break end
+      after = number
+      local name, current = TopicOf(text)
+      if name == topic then value = current end
+    end
+  end)
+  return value
+end
+
+-- Gives each new value of live state topic `topic` that the sim pushes from now on to
+-- `onValue(value)`: a value that changed, or every topic again after a move to another sim.
+function Channel.WatchState(topic, onValue)
+  Channel.Follow(Channel.STATE, function(text)
+    local name, value = TopicOf(text)
+    if name == topic then pcall(onValue, value) end
+  end)
 end
 
 -- Puts `line` (a "[Word] ..." line of ours) on the channel for another canvas's copy of a mod

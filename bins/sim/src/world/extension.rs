@@ -14,12 +14,22 @@
 //! master's command), and from then on the sim's `[Word] ...` lines of that mod go back to the
 //! player as events on the channel instead of group alerts; a line of the same mod by chat turns
 //! that back. A sim that takes the player over sends by chat until the mod's next line here.
+//!
+//! **Live state** ([`CHANNEL_STATE`]): named topics whose value the sim pushes to every linked
+//! extension when it changes, and all of them to an extension at its first hello here (also after
+//! a move to this sim). The client keeps them; a mod reads or watches a topic. Topics:
+//!
+//! - [`TOPIC_LIVE_SHOP`]: the live shop's stock periods ([`SimWorld::live_shop_periods`]); a
+//!   new value means a stock turned over, and the live shop mod asks for an open shop's stock
+//!   again.
 
 use bevy_ecs::entity::Entity;
 use nw_bus::ConnectionRef;
+use std::collections::BTreeMap;
+
 use nw_extension::{
-    CHANNEL_CONTROL, CHANNEL_ECHO, CHANNEL_LINES, Kind, MAX_CLIENT_PAYLOAD, MAX_SERVER_PAYLOAD,
-    PROTOCOL, Packet,
+    CHANNEL_CONTROL, CHANNEL_ECHO, CHANNEL_LINES, CHANNEL_STATE, Kind, MAX_CLIENT_PAYLOAD,
+    MAX_SERVER_PAYLOAD, PROTOCOL, Packet,
 };
 
 use super::gm_chat::GM_COMMAND_PREFIX;
@@ -47,6 +57,16 @@ pub const METRIC_MOD_ANSWERS: &str = "sim_mod_answers_total";
 /// The `path` label of [`METRIC_MOD_LINES`] and [`METRIC_MOD_ANSWERS`].
 pub(super) const PATH_CHANNEL: &str = "channel";
 pub(super) const PATH_CHAT: &str = "chat";
+
+/// The live shop's state topic.
+pub(super) const TOPIC_LIVE_SHOP: &str = "liveshop";
+
+/// The live state topics of this sim: the last value of each, and when they are next looked at.
+#[derive(Debug, Default)]
+pub(super) struct Topics {
+    values: BTreeMap<String, String>,
+    next_check_s: u64,
+}
 
 /// A player's extension.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -129,6 +149,8 @@ impl SimWorld {
             }
         };
         metrics::counter!(METRIC_PACKETS).increment(1);
+        // Set when this hello links the extension here: it gets every topic.
+        let mut linked = false;
         let answer: &[u8] = match (packet.channel, packet.kind) {
             (CHANNEL_CONTROL, Kind::Request) => {
                 let version = std::str::from_utf8(packet.payload)
@@ -141,6 +163,7 @@ impl SimWorld {
                 };
                 if player.extension.version.as_deref() != Some(version) {
                     tracing::info!(player = player.number, version, "client extension");
+                    linked = player.extension.version.is_none();
                     player.extension.version = Some(version.to_owned());
                 }
                 &[PROTOCOL]
@@ -170,6 +193,91 @@ impl SimWorld {
         .envelope();
         self.combat_messages
             .push(message(connection.clone(), envelope));
+        if linked {
+            let topics: Vec<String> = self.topics.values.keys().cloned().collect();
+            for topic in topics {
+                self.resend_topic(entity, &topic);
+            }
+        }
+    }
+
+    /// Looks at the topics once a second and pushes the ones that changed.
+    pub(super) fn tick_topics(&mut self) {
+        if !self.settings.extension {
+            return;
+        }
+        let now_s = self.unix_s();
+        if now_s < self.topics.next_check_s {
+            return;
+        }
+        self.topics.next_check_s = now_s.saturating_add(1);
+        if let Some(value) = self.live_shop_periods() {
+            self.publish(TOPIC_LIVE_SHOP, value);
+        }
+    }
+
+    /// Sets `topic` to `value`; a new value goes to every linked extension.
+    pub(super) fn publish(&mut self, topic: &str, value: String) {
+        if self.topics.values.get(topic) == Some(&value) {
+            return;
+        }
+        let payload = nw_extension::state_payload(topic, &value);
+        self.topics.values.insert(topic.to_owned(), value);
+        let linked: Vec<Entity> = self
+            .by_connection
+            .values()
+            .copied()
+            .filter(|entity| {
+                self.world
+                    .get::<Player>(*entity)
+                    .is_some_and(|player| player.extension.version.is_some())
+            })
+            .collect();
+        for entity in linked {
+            self.push_packet(entity, CHANNEL_STATE, Kind::State, &payload, true);
+        }
+    }
+
+    /// Sends `topic`'s value to the extension of player `entity`; `false` when it has none
+    /// linked here or the topic has no value.
+    pub(super) fn resend_topic(&mut self, entity: Entity, topic: &str) -> bool {
+        let Some(value) = self.topics.values.get(topic) else {
+            return false;
+        };
+        let payload = nw_extension::state_payload(topic, value);
+        self.push_packet(entity, CHANNEL_STATE, Kind::State, &payload, true)
+    }
+
+    /// Sends the extension of player `entity` a packet of the sim's own accord (after its hello
+    /// when `needs_hello`); `false` when it is not sent.
+    fn push_packet(
+        &mut self,
+        entity: Entity,
+        channel: u8,
+        kind: Kind,
+        payload: &[u8],
+        needs_hello: bool,
+    ) -> bool {
+        if !self.settings.extension || payload.len() > MAX_SERVER_PAYLOAD {
+            return false;
+        }
+        let Some(mut player) = self.world.get_mut::<Player>(entity) else {
+            return false;
+        };
+        if needs_hello && player.extension.version.is_none() {
+            return false;
+        }
+        player.extension.sent = player.extension.sent.wrapping_add(1);
+        let envelope = Packet {
+            channel,
+            kind,
+            sequence: player.extension.sent,
+            payload,
+        }
+        .envelope();
+        let connection = player.connection.clone();
+        self.combat_messages.push(message(connection, envelope));
+        true
     }
 
     /// Mod line `payload` of player `entity` on [`CHANNEL_LINES`].
@@ -239,23 +347,12 @@ impl SimWorld {
         let Some(&entity) = self.by_connection.get(connection) else {
             return false;
         };
-        let Some(mut player) = self.world.get_mut::<Player>(entity) else {
-            return false;
-        };
-        if !player.extension.direct.contains(&word) {
-            return false;
-        }
-        player.extension.sent = player.extension.sent.wrapping_add(1);
-        let envelope = Packet {
-            channel: CHANNEL_LINES,
-            kind: Kind::Event,
-            sequence: player.extension.sent,
-            payload: line.as_bytes(),
-        }
-        .envelope();
-        self.combat_messages
-            .push(message(connection.clone(), envelope));
-        true
+        let direct = self
+            .world
+            .get::<Player>(entity)
+            .is_some_and(|player| player.extension.direct.contains(&word));
+        // A line on the channel proved the extension: no hello needed.
+        direct && self.push_packet(entity, CHANNEL_LINES, Kind::Event, line.as_bytes(), false)
     }
 
     /// Sends the extension of player `number` a packet of the sim's own accord. `false` when the
@@ -273,24 +370,7 @@ impl SimWorld {
         let Some(entity) = self.player_by_number(number) else {
             return false;
         };
-        let Some(mut player) = self.world.get_mut::<Player>(entity) else {
-            return false;
-        };
-        if player.extension.version.is_none() {
-            return false;
-        }
-        player.extension.sent = player.extension.sent.wrapping_add(1);
-        let sequence = player.extension.sent;
-        let connection = player.connection.clone();
-        let envelope = Packet {
-            channel,
-            kind,
-            sequence,
-            payload,
-        }
-        .envelope();
-        self.combat_messages.push(message(connection, envelope));
-        true
+        self.push_packet(entity, channel, kind, payload, true)
     }
 }
 
@@ -445,6 +525,37 @@ mod tests {
             Some("liveshop".to_owned())
         );
         assert_eq!(answer_word("LiveShop] 4"), None);
+    }
+
+    #[test]
+    fn topics_go_to_linked_extensions_when_they_change_and_at_a_first_hello() {
+        let mut world = world();
+        world.publish("test", "1".to_owned());
+        assert_eq!(sent(&mut world), [], "no extension linked yet");
+        let state = |value: &str| nw_extension::state_payload("test", value);
+        let answers = exchange(&mut world, &request(CHANNEL_CONTROL, 1, b"0.2.1"), NOW);
+        assert_eq!(answers.len(), 2, "{answers:?}");
+        assert_eq!(answers[0].0, CHANNEL_CONTROL);
+        assert_eq!((answers[1].0, answers[1].1), (CHANNEL_STATE, Kind::State));
+        assert_eq!(answers[1].3, state("1"), "every topic at the first hello");
+        assert_eq!(
+            exchange(&mut world, &request(CHANNEL_CONTROL, 2, b"0.2.1"), NOW).len(),
+            1,
+            "only the first"
+        );
+        world.publish("test", "1".to_owned());
+        assert_eq!(sent(&mut world), [], "no change, nothing sent");
+        world.publish("test", "2".to_owned());
+        let pushed = sent(&mut world);
+        assert_eq!(pushed.len(), 1);
+        assert_eq!(pushed[0].3, state("2"));
+        let entity = world.player_by_number(PLAYER).expect("player");
+        assert!(world.resend_topic(entity, "test"));
+        assert!(!world.resend_topic(entity, "none"));
+        assert_eq!(
+            crate::world::live_shop::read_live_shop("!liveshop push"),
+            Some(Ok(crate::world::live_shop::LiveShopAsk::Push))
+        );
     }
 
     #[test]

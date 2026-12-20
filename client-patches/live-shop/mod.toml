@@ -1,7 +1,7 @@
 # The live shop mod (README.md here; docs/client-patch.md, "Client mods").
 id = "live-shop"
 title = "Live shop"
-version = "0.8.0"
+version = "0.9.0"
 description = "A faction or NPC shop shows a stock the server chooses and changes each week, bought through the server."
 server_feature = "the live shop in the sim (bins/sim/src/world/live_shop.rs, [shop.live] of edge.toml)"
 # Talks to the sim through client-patches/shared/hidden-channel.lua (the native extension's

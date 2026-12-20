@@ -735,7 +735,9 @@ state: two mods (or two canvases of one mod) never see each other's variables.
 - `hidden-channel.lua`: talking to the sim. `Send("!word ...")` sends a line on the native
   extension's channel for mod lines when the extension is in the game and its link to the sim
   is up (`native/README.md`; the sim answers that mod on the channel too,
-  `bins/sim/src/world/extension.rs`); `Watch` reads those answers as well. Otherwise, and
+  `bins/sim/src/world/extension.rs`); `Watch` reads those answers as well. `WatchState(topic,
+  onValue)` gets each new value of a live state topic the sim pushes there (`liveshop`, the
+  live shop's stock periods), and `State(topic)` the latest one the extension still keeps. Otherwise, and
   always with `SendChat`, it sends the line through the chat
   system as area chat, which the sim takes and never shows. Not global chat: the client
   refuses to send global chat while the account is in probation (younger than 72 hours; live
