@@ -115,6 +115,9 @@ const PLATFORM_SAMPLES: [[f32; 2]; 7] = [
         -std::f32::consts::FRAC_1_SQRT_2,
     ],
 ];
+/// The height over its feet of the middle of a standing body, m (half the player capsule's
+/// 1.8 m).
+const BODY_MIDDLE_M: f32 = 0.9;
 /// The spacing of the samples along the way that look for a face and for the far side of a
 /// top, m. Inferred: an own choice, finer than the sphere's radius.
 const PROBE_STEP_M: f32 = 0.05;
@@ -169,7 +172,8 @@ impl TraversalFacts {
     ///   ([`mantle_top`]), its edge at that top ([`mantle_edge`]), and that top holds a body
     ///   that moves into the face from that edge
     ///   (`m_checkMantleStandingSpace`; Observed: `FUN_14415f540` gives the standing space
-    ///   `FUN_144168a60` the face's normal, negated, as its way, and the top's height).
+    ///   `FUN_144168a60` the face's normal, negated, as its way, and the top's height), and a
+    ///   body there stands in no solid ([`top_is_open`]).
     #[must_use]
     pub fn ahead(ground: &(impl Ground + ?Sized), feet: Position, way: [f32; 2]) -> Self {
         let Some((edge, rise_m, into_face)) = face_ahead(ground, feet, way) else {
@@ -196,7 +200,9 @@ impl TraversalFacts {
             });
         let mantle = mantle_top(ground, feet, way).and_then(|top_m| {
             let edge = mantle_edge(ground, feet, way, top_m)?;
-            top_holds_body(ground, edge, into_face, top_m).then(|| Ledge {
+            (top_holds_body(ground, edge, into_face, top_m)
+                && top_is_open(ground, edge, into_face, top_m))
+            .then(|| Ledge {
                 face_m: (edge.x - feet.x).hypot(edge.y - feet.y),
                 rise_m: top_m - feet.z,
                 length_m: None,
@@ -431,6 +437,21 @@ pub(crate) fn top_holds_body(
     })
 }
 
+/// Whether the middle of a body that stands past the edge `edge` on the top at `top_m` is in no
+/// solid. Observed (live 2026-12-19 23:20 UTC, the tier 2 weaving station
+/// `craftingstation_t2_weaving_completes.dynamicslice`): one of its blocks ends at 84.39 m and
+/// another stands on it to 86.20 m. The mantle's cast down starts at 86.18 m, in the upper
+/// block, and finds the lower one's top: ours climbed into the upper block and its sides held
+/// the body there for a minute, while the client jumped on and was taken back each time.
+/// Unknown: how the client refuses it (its blocks are `Static_NotTraversable`, "Same as static
+/// but not traversable", which the level's collision file does not keep).
+fn top_is_open(ground: &(impl Ground + ?Sized), edge: Position, way: [f32; 2], top_m: f32) -> bool {
+    !ground.inside_solid(Position {
+        z: top_m + BODY_MIDDLE_M,
+        ..along(edge, way, PLATFORM_CENTER_M)
+    })
+}
+
 /// The length of the vault's top from the edge `edge` along `way`: the first place within
 /// [`VAULT_MAX_LENGTH_M`] where the floor drops more than [`PLATFORM_HEIGHT_M`] below the top at
 /// `top_m`, when it is at least [`VAULT_MIN_LENGTH_M`] and the landing a capsule radius past it
@@ -610,6 +631,43 @@ mod tests {
             TraversalFacts::default(),
             "over the mantle's highest top"
         );
+    }
+
+    /// A block with a second one on it to `upper_top_m`, whose top the mantle's cast starts
+    /// under.
+    struct BlockOnBlock {
+        lower: BlockAhead,
+        upper_top_m: f32,
+    }
+
+    impl Ground for BlockOnBlock {
+        fn height_at(&self, x: f32, y: f32) -> Option<f32> {
+            self.lower.height_at(x, y)
+        }
+
+        fn wall(&self, from: Position, to: Position) -> Option<[f32; 2]> {
+            self.lower.wall(from, to)
+        }
+
+        fn inside_solid(&self, at: Position) -> bool {
+            at.x > BlockAhead::FACE_X && at.z < self.upper_top_m
+        }
+    }
+
+    #[test]
+    fn a_top_inside_another_block_is_no_mantle() {
+        // The tier 2 weaving station's blocks over feet at 82.95 m (live 2026-12-19).
+        const LOWER_M: f32 = 1.44;
+        const UPPER_M: f32 = 3.25;
+        let mantle = |upper_top_m: f32| {
+            let ground = BlockOnBlock {
+                lower: BlockAhead::endless(LOWER_M),
+                upper_top_m,
+            };
+            TraversalFacts::ahead(&ground, feet_at(0.5), EAST).mantle
+        };
+        assert!(mantle(LOWER_M).is_some(), "a free top is a mantle");
+        assert_eq!(mantle(UPPER_M), None);
     }
 
     #[test]

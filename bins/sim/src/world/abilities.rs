@@ -10334,17 +10334,14 @@ mod tests {
                             driven.tick_after_ms = tick_after_ms;
                             driven.hold(RIGHT_BUTTON);
                             let mut seen = Vec::new();
-                            let mut sprints = Vec::new();
+                            let mut plays = Vec::new();
                             for record in 0..HELD_RECORDS + LATER_RECORDS {
                                 if record == tap_records {
                                     driven.let_go(RIGHT_BUTTON);
                                 }
                                 driven.read(&[]);
                                 seen.push(upper_fragment(&driven));
-                                sprints.push(
-                                    body_fragment(&driven)
-                                        .is_some_and(|play| play.starts_with("Sprint")),
-                                );
+                                plays.push(body_fragment(&driven).unwrap_or_default());
                             }
                             let start = seen
                                 .iter()
@@ -10364,9 +10361,9 @@ mod tests {
                                 "{case}: {seen:?}"
                             );
                             assert_eq!(
-                                sprints[start + HELD_RECORDS..][..3],
-                                [false, false, true],
-                                "{case}: it sprints from the record after the block: {sprints:?}"
+                                plays[start + HELD_RECORDS..][..3],
+                                ["Strafe", "Strafe", "Sprint_Start"],
+                                "{case}: its sprint starts in the record after the block: {plays:?}"
                             );
                         }
                     }

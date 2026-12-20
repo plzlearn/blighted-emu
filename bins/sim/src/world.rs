@@ -3051,8 +3051,12 @@ impl SimWorld {
             let blocking = BLOCK_ACTIONS
                 .iter()
                 .any(|action| self.cage_runner.runs(player.slayer.cage_state(), action));
-            player.tracked.set_blocks_not_aims(blocking);
-            // The body keeps the block pace through the record the block lowers in.
+            // The body keeps the block pace through the record the block lowers in, where the
+            // block action runs no more. Observed (client log of the native extension, live
+            // 2026-12-19, 18 of 18 taps on the run): the client went at 2.0 m/s in that record
+            // and played `Sprint_Start` (`MoveSpeed` below 2.5 m/s) in the next; ours sped up to
+            // 2.65 m/s in it and played `Sprint`.
+            player.tracked.set_blocks_not_aims(blocking || block_was_up);
             player.tracked.set_block_up(block_was_up);
             // The base layer's `Idle` stands a body with no movement key.
             let base_idle = self
