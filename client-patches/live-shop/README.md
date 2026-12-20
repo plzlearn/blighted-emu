@@ -40,7 +40,11 @@ If the module does not load, the hook saves the error to `ProjectNPLiveShopHook_
 next to the game's settings (`%APPDATA%/AGS/New World/savedata`). The module keeps its own trace
 there too (`ProjectNPLiveShopLog_<account>.json`), since the game's log drops `Debug.Log`.
 
-The sim answers on the hidden channel (`client-patches/shared/hidden-channel.lua`):
+The module sends its lines with `Channel.SendDirect` (from 0.8.0): with ProjectNP's native
+extension in the game and its link up, they go on the extension's channel for mod lines and the
+sim answers there (`bins/sim/src/world/extension.rs`); without it, they go as hidden chat, as
+before. The lines are the same either way. With hidden chat, the sim answers on the hidden
+channel (`client-patches/shared/hidden-channel.lua`):
 
 - `[LiveShop] <serial> list <live> <shop> <week>|<slot>,<item>,<quantity>,<coins>,<limit>,<wait>,<cooldown>|...`.
   `limit` is `r` (repeatable), `t` (timed), `d` (daily), `w` (weekly) or `o` (once); `wait` is

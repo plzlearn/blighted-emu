@@ -217,7 +217,12 @@ impl SimWorld {
     }
 
     /// Sends `line` to `connection` on the group alert channel: the chat window never shows it.
+    /// It goes on the extension's channel instead when that mod's last line came there
+    /// ([`super::extension`]).
     pub(super) fn answer_hidden(&mut self, connection: &ConnectionRef, line: String) {
+        if self.answer_direct(connection, &line) {
+            return;
+        }
         self.send_chat_lines(
             connection,
             ChatPush::Batch(vec![ChatMessage::system(ChatChannel::GroupAlert, line)]),

@@ -1082,29 +1082,10 @@ impl SimWorld {
             );
         }
         let (number, game_master) = (player.number, player.game_master);
-        // ProjectNP: `!preset` for every player (the mastery window's preset tabs send it).
-        if let Some(ask) = super::presets::read_preset(&line) {
-            return Some(self.preset_line(sender, connection, ask));
-        }
-        // ProjectNP: `!marker` for every player (the map markers client mod sends it).
-        if let Some(ask) = super::map_markers::read_marker(&line) {
-            return Some(self.marker_line(sender, connection, ask));
-        }
-        // ProjectNP: `!liveshop` for every player (the live shop client mod sends it).
-        if let Some(ask) = super::live_shop::read_live_shop(&line) {
-            return Some(self.live_shop_line(sender, connection, ask));
-        }
-        // ProjectNP: `!route` for every player (the map routes client mod sends it).
-        if let Some(ask) = super::map_routes::read_route(&line) {
-            return Some(self.route_line(sender, connection, ask));
-        }
-        // ProjectNP: `!territorypoint` for every player (the territory standing choices mod).
-        if let Some(ask) = super::territory_choices::read_territory_point(&line) {
-            return Some(self.territory_point_line(sender, connection, ask));
-        }
-        // ProjectNP: `!claimterritory` for every player (a free territory's buy as chat).
-        if let Some(ask) = super::territory_purchase::read_claim_territory(&line) {
-            return Some(self.claim_territory_line(sender, connection, ask));
+        if let Some(answer) = self.mod_line(sender, connection, &line) {
+            // The mod went by chat: its answers go back the same way.
+            self.lines_by_chat(sender, &line);
+            return Some(answer);
         }
         if !game_master {
             // The line stays chat; a command that reads is flagged.
@@ -1192,6 +1173,42 @@ impl SimWorld {
             return;
         };
         self.queue_chat(vec![character], chat);
+    }
+
+    /// A line of one of ProjectNP's client mods (`!preset`, `!marker`, `!liveshop`, `!route`,
+    /// `!territorypoint`, `!claimterritory`), which every player may send, by chat or on the
+    /// extension's channel ([`super::extension`]); `None` for any other line.
+    pub(super) fn mod_line(
+        &mut self,
+        sender: Entity,
+        connection: &ConnectionRef,
+        line: &str,
+    ) -> Option<GmChat> {
+        // ProjectNP: `!preset` for every player (the mastery window's preset tabs send it).
+        if let Some(ask) = super::presets::read_preset(line) {
+            return Some(self.preset_line(sender, connection, ask));
+        }
+        // ProjectNP: `!marker` for every player (the map markers client mod sends it).
+        if let Some(ask) = super::map_markers::read_marker(line) {
+            return Some(self.marker_line(sender, connection, ask));
+        }
+        // ProjectNP: `!liveshop` for every player (the live shop client mod sends it).
+        if let Some(ask) = super::live_shop::read_live_shop(line) {
+            return Some(self.live_shop_line(sender, connection, ask));
+        }
+        // ProjectNP: `!route` for every player (the map routes client mod sends it).
+        if let Some(ask) = super::map_routes::read_route(line) {
+            return Some(self.route_line(sender, connection, ask));
+        }
+        // ProjectNP: `!territorypoint` for every player (the territory standing choices mod).
+        if let Some(ask) = super::territory_choices::read_territory_point(line) {
+            return Some(self.territory_point_line(sender, connection, ask));
+        }
+        // ProjectNP: `!claimterritory` for every player (a free territory's buy as chat).
+        if let Some(ask) = super::territory_purchase::read_claim_territory(line) {
+            return Some(self.claim_territory_line(sender, connection, ask));
+        }
+        None
     }
 
     /// Queues `lines` for every player of this sim as system chat lines.

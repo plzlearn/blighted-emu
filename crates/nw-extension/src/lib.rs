@@ -29,6 +29,9 @@ pub const MAX_SERVER_PAYLOAD: usize = 32 * 1024;
 pub const CHANNEL_CONTROL: u8 = 0;
 /// The sim answers a request on this channel with the same payload.
 pub const CHANNEL_ECHO: u8 = 1;
+/// The lines of ProjectNP's client mods that went as hidden chat before: a request carries one
+/// `!<word> ...` line, and the sim's `[Word] ...` lines come back as events.
+pub const CHANNEL_LINES: u8 = 2;
 
 /// What a packet is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

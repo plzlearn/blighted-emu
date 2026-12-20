@@ -7,12 +7,22 @@
 //! proves the extension; messages of the sim's own accord wait for a hello, so a game without the
 //! extension never gets one. What a client sends is never trusted: sizes and rates are
 //! limited here, and each channel checks its own payload.
+//!
+//! **Mod lines** ([`CHANNEL_LINES`]): a client mod's `!<word> ...` line, which went as hidden chat
+//! before (`client-patches/shared/hidden-channel.lua`), may come as a request instead. It is taken
+//! as that chat line would be ([`SimWorld::mod_line`]: the mods' words only, never a game
+//! master's command), and from then on the sim's `[Word] ...` lines of that mod go back to the
+//! player as events on the channel instead of group alerts; a line of the same mod by chat turns
+//! that back. A sim that takes the player over sends by chat until the mod's next line here.
 
+use bevy_ecs::entity::Entity;
 use nw_bus::ConnectionRef;
 use nw_extension::{
-    CHANNEL_CONTROL, CHANNEL_ECHO, Kind, MAX_CLIENT_PAYLOAD, MAX_SERVER_PAYLOAD, PROTOCOL, Packet,
+    CHANNEL_CONTROL, CHANNEL_ECHO, CHANNEL_LINES, Kind, MAX_CLIENT_PAYLOAD, MAX_SERVER_PAYLOAD,
+    PROTOCOL, Packet,
 };
 
+use super::gm_chat::GM_COMMAND_PREFIX;
 use super::{MESSAGE_CHANNEL, Outgoing, Player, SimWorld};
 use crate::server::METRIC_BAD_MESSAGES;
 
@@ -21,6 +31,9 @@ const PACKETS_PER_WINDOW: u32 = 40;
 const WINDOW_MS: u64 = 1_000;
 /// The longest extension version a hello may carry, bytes.
 const MAX_VERSION_LEN: usize = 32;
+/// The most mods whose answers go on the channel, and the longest word of one.
+const MAX_DIRECT: usize = 16;
+const MAX_WORD_LEN: usize = 32;
 
 /// Metric: extension packets read.
 pub const METRIC_PACKETS: &str = "sim_extension_packets_total";
@@ -36,6 +49,9 @@ pub(super) struct Link {
     in_window: u32,
     /// Packets the sim sent of its own accord.
     sent: u32,
+    /// The words (lower case) of the mods whose last line came on [`CHANNEL_LINES`]: their
+    /// answers go there.
+    direct: Vec<String>,
 }
 
 impl Link {
@@ -48,6 +64,21 @@ impl Link {
         self.in_window = self.in_window.saturating_add(1);
         self.in_window <= PACKETS_PER_WINDOW
     }
+}
+
+/// The word of mod line `line` (`!word ...`), in lower case; `None` for no such line.
+fn command_word(line: &str) -> Option<String> {
+    let rest = line.trim_start().strip_prefix(GM_COMMAND_PREFIX)?;
+    let word = rest.split_whitespace().next()?;
+    (word.len() <= MAX_WORD_LEN && word.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| word.to_ascii_lowercase())
+}
+
+/// The word of answer line `line` (`[Word] ...`), in lower case.
+fn answer_word(line: &str) -> Option<String> {
+    let (word, _) = line.strip_prefix('[')?.split_once(']')?;
+    (word.len() <= MAX_WORD_LEN && word.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| word.to_ascii_lowercase())
 }
 
 impl SimWorld {
@@ -93,6 +124,11 @@ impl SimWorld {
             }
             // No hello needed: after a move to this sim, the next hello may be ten seconds away.
             (CHANNEL_ECHO, Kind::Request) => packet.payload,
+            (CHANNEL_LINES, Kind::Request) => {
+                let number = player.number;
+                self.extension_line(entity, connection, number, packet.payload);
+                return;
+            }
             (channel, kind) => {
                 tracing::debug!(
                     player = player.number,
@@ -111,6 +147,90 @@ impl SimWorld {
         .envelope();
         self.combat_messages
             .push(message(connection.clone(), envelope));
+    }
+
+    /// Mod line `payload` of player `entity` on [`CHANNEL_LINES`].
+    fn extension_line(
+        &mut self,
+        entity: Entity,
+        connection: &ConnectionRef,
+        number: u64,
+        payload: &[u8],
+    ) {
+        let Some((line, word)) = std::str::from_utf8(payload)
+            .ok()
+            .and_then(|line| Some((line, command_word(line)?)))
+        else {
+            metrics::counter!(METRIC_BAD_MESSAGES).increment(1);
+            return;
+        };
+        // Set first: the answer may go at once.
+        let fresh = self.set_direct(entity, &word, true);
+        if self.mod_line(entity, connection, line).is_none() {
+            if fresh {
+                self.set_direct(entity, &word, false);
+            }
+            tracing::debug!(player = number, word, "extension line is no mod line");
+        }
+    }
+
+    /// Whether the answers of mod `word` of player `entity` go on the channel; `true` when
+    /// this added it.
+    fn set_direct(&mut self, entity: Entity, word: &str, on: bool) -> bool {
+        let Some(mut player) = self.world.get_mut::<Player>(entity) else {
+            return false;
+        };
+        let direct = &mut player.extension.direct;
+        let at = direct.iter().position(|known| known == word);
+        match (on, at) {
+            (true, None) if direct.len() < MAX_DIRECT => {
+                direct.push(word.to_owned());
+                true
+            }
+            (false, Some(at)) => {
+                direct.swap_remove(at);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Mod line `line` of player `entity` came by chat: that mod's answers go back by chat.
+    pub(super) fn lines_by_chat(&mut self, entity: Entity, line: &str) {
+        if let Some(word) = command_word(line) {
+            self.set_direct(entity, &word, false);
+        }
+    }
+
+    /// Sends answer line `line` (`[Word] ...`) to the client of `connection` on the channel,
+    /// when that mod's last line came there; `false` when it goes by chat.
+    pub(super) fn answer_direct(&mut self, connection: &ConnectionRef, line: &str) -> bool {
+        if !self.settings.extension || line.len() > MAX_SERVER_PAYLOAD {
+            return false;
+        }
+        let Some(word) = answer_word(line) else {
+            return false;
+        };
+        let Some(&entity) = self.by_connection.get(connection) else {
+            return false;
+        };
+        let Some(mut player) = self.world.get_mut::<Player>(entity) else {
+            return false;
+        };
+        if !player.extension.direct.contains(&word) {
+            return false;
+        }
+        player.extension.sent = player.extension.sent.wrapping_add(1);
+        let envelope = Packet {
+            channel: CHANNEL_LINES,
+            kind: Kind::Event,
+            sequence: player.extension.sent,
+            payload: line.as_bytes(),
+        }
+        .envelope();
+        self.combat_messages
+            .push(message(connection.clone(), envelope));
+        true
     }
 
     /// Sends the extension of player `number` a packet of the sim's own accord. `false` when the
@@ -207,8 +327,9 @@ mod tests {
                 assert!(out.reliable);
                 &out.envelopes
             })
-            .map(|envelope| {
-                let body = body_of(envelope).expect("one of ours");
+            // Chat answers go out here too: only ours count.
+            .filter_map(|envelope| body_of(envelope))
+            .map(|body| {
                 let packet = Packet::decode(body, MAX_SERVER_PAYLOAD).expect("packet");
                 (
                     packet.channel,
@@ -249,6 +370,56 @@ mod tests {
             Kind::State,
             &vec![0; MAX_SERVER_PAYLOAD + 1]
         ));
+    }
+
+    #[test]
+    fn mod_lines_on_the_channel_are_answered_there_until_the_mod_uses_chat() {
+        let mut world = world();
+        let sent_line = |world: &mut SimWorld, line: &str| {
+            exchange(world, &request(CHANNEL_LINES, 1, line.as_bytes()), NOW)
+        };
+        let answers = sent_line(&mut world, "!marker");
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        let (channel, kind, _, line) = &answers[0];
+        assert_eq!((*channel, *kind), (CHANNEL_LINES, Kind::Event));
+        assert!(
+            line.starts_with(b"[Marker] "),
+            "{}",
+            String::from_utf8_lossy(line)
+        );
+        // Another mod's answers still go by chat.
+        world.answer_hidden(&connection(PLAYER), "[Preset] 1 x".to_owned());
+        assert_eq!(sent(&mut world), []);
+        world.answer_hidden(&connection(PLAYER), "[Marker] 2 x".to_owned());
+        assert_eq!(sent(&mut world).len(), 1);
+        let entity = world.player_by_number(PLAYER).expect("player");
+        world.lines_by_chat(entity, "!Marker 2");
+        world.answer_hidden(&connection(PLAYER), "[Marker] 3 x".to_owned());
+        assert_eq!(sent(&mut world), [], "by chat again");
+    }
+
+    #[test]
+    fn the_channel_takes_only_mod_lines() {
+        let mut world = world();
+        for line in ["hello", "!", "!god", "!kick someone", "! marker"] {
+            assert_eq!(
+                exchange(&mut world, &request(CHANNEL_LINES, 1, line.as_bytes()), NOW),
+                [],
+                "{line}"
+            );
+        }
+        let entity = world.player_by_number(PLAYER).expect("player");
+        let player = world.world.get::<Player>(entity).expect("player");
+        assert!(player.extension.direct.is_empty());
+        assert_eq!(
+            command_word("  !LiveShop list 5"),
+            Some("liveshop".to_owned())
+        );
+        assert_eq!(
+            answer_word("[LiveShop] 4 list"),
+            Some("liveshop".to_owned())
+        );
+        assert_eq!(answer_word("LiveShop] 4"), None);
     }
 
     #[test]

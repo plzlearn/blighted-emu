@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- Project NP: the live shop (client-patches/live-shop, README.md there). A faction shop's screen
 -- (the old world guild shop, lyshineui/oldworldguilds/owguildshop.luac) shows a stock the sim
--- chooses (bins/sim/src/world/live_shop.rs) in place of its own list, and buys through hidden
--- chat lines instead of the game's purchase call.
+-- chooses (bins/sim/src/world/live_shop.rs) in place of its own list, and buys through lines to
+-- the sim (the native extension's channel, else hidden chat) instead of the game's purchase call.
 --
 -- One hook calls this module (make_liveshop_toml.py): OwGuildShop:UpdatePrices() ->
 -- LiveShop.UpdatingPrices(screen) first. The screen keeps each faction's list in
@@ -473,7 +473,7 @@ local function StartBuying(id, line)
     Channel.Notify("The shop did not answer. Check your inventory before you try again.")
     LiveShop.PurchaseOver(pending, false)
   end)
-  Channel.Send(line)
+  Channel.SendDirect(line)
 end
 
 -- The screen's purchase: ours through the sim, the game's for every other listing.
@@ -509,7 +509,7 @@ function LiveShop.UpdatingPrices(screen)
       LiveShop.shipped = screen.OnPurchaseConfirmed
       screen.OnPurchaseConfirmed = LiveShop.Purchase
     end
-    Channel.Send("!liveshop list " .. tostring(guild))
+    Channel.SendDirect("!liveshop list " .. tostring(guild))
   end
   local ok, problem = pcall(Apply, screen, guild)
   if not ok then Log("apply: " .. tostring(problem)) end
@@ -849,7 +849,7 @@ function LiveShop.OpeningShop(screen, shopId)
     LiveShop.shopShipped = screen.OnPurchaseConfirmed
     screen.OnPurchaseConfirmed = LiveShop.ShopPurchase
   end
-  Channel.Send("!liveshop list " .. LiveShop.key)
+  Channel.SendDirect("!liveshop list " .. LiveShop.key)
 end
 
 return LiveShop

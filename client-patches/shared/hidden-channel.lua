@@ -14,9 +14,18 @@
 -- of a mod: the map markers run one for the map and one for the compass) has its own copy of
 -- this module and its own idea of the group alert. A copy that sees another mod's line leaves
 -- it alone: that mod puts the alert back.
+--
+-- With ProjectNP's native extension in the game (the global table ProjectNP, native/README.md)
+-- and its link to the sim up, a mod may send with Channel.SendDirect instead: the line goes on
+-- the extension's channel for mod lines, never through chat, and the sim answers that mod there
+-- until the mod's next line by chat (bins/sim/src/world/extension.rs). Watch reads both ways.
 local Channel = {}
 
 Channel.PATH = "Chat.GroupAlertMessage"
+-- The extension's channel for mod lines (nw_extension::CHANNEL_LINES).
+Channel.LINES = 2
+-- Seconds between reads of the extension's channel.
+local POLL = 0.1
 
 local timing = nil
 
@@ -35,6 +44,24 @@ function Channel.Send(line)
   pcall(function()
     ChatComponentBus.Broadcast.SendChatMessage(eChatMessageType_Area, line, "", vector_ItemDescriptor())
   end)
+end
+
+-- The extension's table while its link to the sim is up, else nil.
+local function Extension()
+  local native = nil
+  pcall(function()
+    if type(ProjectNP) == "table" and ProjectNP.Connected() == 1 then native = ProjectNP end
+  end)
+  return native
+end
+
+-- Sends `line` on the extension's channel when its link is up (the sim then answers this mod
+-- there), else as Send does.
+function Channel.SendDirect(line)
+  local native = Extension()
+  local sent = false
+  if native ~= nil then pcall(function() sent = native.Send(Channel.LINES, line) == 1 end) end
+  if not sent then Channel.Send(line) end
 end
 
 -- A minor notification (the sim's answer text, a refusal), when there is text.
@@ -64,6 +91,7 @@ end
 -- shares the channel with another copy of the same mod waits, so the other still sees the line.
 -- A delayed put-back is skipped when a newer value came meanwhile.
 function Channel.Watch(element, owner, prefix, onLine, restoreDelay)
+  Channel.WatchDirect(prefix, onLine)
   local lastAlert = ""
   pcall(function()
     local current = element.dataLayer:GetDataFromNode(Channel.PATH)
@@ -96,6 +124,41 @@ function Channel.Watch(element, owner, prefix, onLine, restoreDelay)
       end)
     end
   end)
+end
+
+-- Reads the lines starting with `prefix` that come on the extension's channel, from now on, and
+-- gives each to `onLine(line)`. Each canvas has its own Lua, so each copy keeps its own place; the
+-- extension keeps the lines a while for all of them. Nothing runs without the extension or the
+-- game's timer.
+function Channel.WatchDirect(prefix, onLine)
+  if type(ProjectNP) ~= "table" then return end
+  if timing == nil then
+    pcall(function() timing = RequireScript("LyShineUI._Common.TimingUtils") end)
+  end
+  if timing == nil then return end
+  local size = string.len(prefix)
+  local after = 0
+  -- Lines kept from before are old answers: skip them.
+  pcall(function()
+    while true do
+      local number = ProjectNP.Receive(Channel.LINES, after)
+      if number == nil then break end
+      after = number
+    end
+  end)
+  local owner = {}
+  local function poll()
+    pcall(function()
+      while true do
+        local number, line = ProjectNP.Receive(Channel.LINES, after)
+        if number == nil then break end
+        after = number
+        if string.sub(line, 1, size) == prefix then pcall(onLine, line) end
+      end
+    end)
+    pcall(function() timing:Delay(POLL, owner, poll) end)
+  end
+  pcall(function() timing:Delay(POLL, owner, poll) end)
 end
 
 -- Puts `line` (a "[Word] ..." line of ours) on the channel for another canvas's copy of a mod
