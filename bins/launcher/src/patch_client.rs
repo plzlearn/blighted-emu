@@ -913,6 +913,22 @@ fn plan_patches(data: &[u8], aws_proxy: bool) -> Result<Vec<Edit>, PatchError> {
     Ok(edits)
 }
 
+/// [`plan_patches`], with the native extension's loader edits ([`nw_native_release::loader_edits`])
+/// when `native`.
+fn plan_with_native(data: &[u8], aws_proxy: bool, native: bool) -> Result<Vec<Edit>, PatchError> {
+    let mut edits = plan_patches(data, aws_proxy)?;
+    if native {
+        let loader = nw_native_release::loader_edits(data)
+            .map_err(|error| PatchError::NativeLoader(error.to_string()))?;
+        edits.extend(loader.into_iter().map(|(offset, bytes)| Edit {
+            name: "native extension loader".to_owned(),
+            offset,
+            bytes,
+        }));
+    }
+    Ok(edits)
+}
+
 /// Apply `edits` to a copy of `data`.
 fn apply_edits(data: &[u8], edits: &[Edit]) -> Vec<u8> {
     let mut buffer = data.to_vec();
@@ -923,11 +939,16 @@ fn apply_edits(data: &[u8], edits: &[Edit]) -> Vec<u8> {
 }
 
 /// Whether `patched` is `original` with every planned edit.
-fn is_patched(original: &[u8], patched: &[u8], aws_proxy: bool) -> Result<bool, PatchError> {
+fn is_patched(
+    original: &[u8],
+    patched: &[u8],
+    aws_proxy: bool,
+    native: bool,
+) -> Result<bool, PatchError> {
     if patched.len() != original.len() {
         return Ok(false);
     }
-    for edit in plan_patches(original, aws_proxy)? {
+    for edit in plan_with_native(original, aws_proxy, native)? {
         let end = edit.offset + edit.bytes.len();
         if patched.get(edit.offset..end) != Some(edit.bytes.as_slice()) {
             return Ok(false);
@@ -961,8 +982,9 @@ pub enum PatchOutcome {
 /// `NewWorld.exe`. Builds or rebuilds it when missing or stale; skips the work
 /// when a marker shows both files are unchanged since the last build. On
 /// Windows the AWS loopback-proxy edits are included; on Linux they are not
-/// (the launcher's private hosts file carries those names there).
-pub fn ensure_patched(patched: &Path) -> Result<PatchOutcome, PatchError> {
+/// (the launcher's private hosts file carries those names there). With `native`, the copy loads
+/// the native extension ([`crate::native`]); a change of `native` builds the copy again.
+pub fn ensure_patched(patched: &Path, native: bool) -> Result<PatchOutcome, PatchError> {
     let official = patched.with_file_name(OFFICIAL_EXE_NAME);
     if !official.is_file() {
         return Err(PatchError::MissingOfficial(official));
@@ -973,7 +995,7 @@ pub fn ensure_patched(patched: &Path) -> Result<PatchOutcome, PatchError> {
     let patched_now = patched.is_file().then(|| FileFacts::of(patched)).flatten();
     if let (Some(official_now), Some(patched_now), Some(recorded)) =
         (official_now, patched_now, MarkerFacts::read_from(&marker))
-        && recorded.matches(official_now, patched_now)
+        && recorded.matches_set(official_now, patched_now, exe_edit_set(native))
     {
         eprintln!(
             "patch: {} is already built for {} (marker {})",
@@ -983,13 +1005,13 @@ pub fn ensure_patched(patched: &Path) -> Result<PatchOutcome, PatchError> {
         );
         return Ok(PatchOutcome::SkippedByMarker);
     }
-    build_patched(&official, patched, aws_proxy)?;
+    build_patched(&official, patched, aws_proxy, native)?;
     if let (Some(official_now), Some(patched_now)) =
         (FileFacts::of(&official), FileFacts::of(patched))
         && let Err(error) = (MarkerFacts {
             official: official_now,
             patched: patched_now,
-            edits: PATCH_SET,
+            edits: exe_edit_set(native),
         })
         .write_to(&marker)
     {
@@ -1003,10 +1025,15 @@ pub fn ensure_patched(patched: &Path) -> Result<PatchOutcome, PatchError> {
 
 /// Read the official exe, check its build, and write the patched copy via a
 /// temporary file, keeping a one-time backup of the official exe.
-fn build_patched(official: &Path, patched: &Path, aws_proxy: bool) -> Result<(), PatchError> {
+fn build_patched(
+    official: &Path,
+    patched: &Path,
+    aws_proxy: bool,
+    native: bool,
+) -> Result<(), PatchError> {
     let original = read_all(official)?;
     verify_build(&original, EXPECTED_SHA256)?;
-    let edits = plan_patches(&original, aws_proxy)?;
+    let edits = plan_with_native(&original, aws_proxy, native)?;
     for edit in &edits {
         eprintln!(
             "patch: {} at file offset 0x{:X} ({} bytes)",
@@ -1025,7 +1052,7 @@ fn build_patched(official: &Path, patched: &Path, aws_proxy: bool) -> Result<(),
     }
     let buffer = apply_edits(&original, &edits);
     write_atomic(patched, &buffer)?;
-    if !is_patched(&original, &read_all(patched)?, aws_proxy)? {
+    if !is_patched(&original, &read_all(patched)?, aws_proxy, native)? {
         return Err(PatchError::VerifyFailed(patched.to_path_buf()));
     }
     eprintln!(
@@ -1066,6 +1093,19 @@ impl FileFacts {
 /// 2: the paste filter. The Lua patch ([`crate::patch_lua`]) shares the number.
 pub(crate) const PATCH_SET: u32 = 2;
 
+/// Added to [`PATCH_SET`] in the patched copy's marker when the copy has the native extension's
+/// loader edits: a copy built with them does not match a start without, and the other way round.
+const NATIVE_SET: u32 = 1000;
+
+/// The set of edits of the patched copy, with or without the native loader.
+const fn exe_edit_set(native: bool) -> u32 {
+    if native {
+        PATCH_SET + NATIVE_SET
+    } else {
+        PATCH_SET
+    }
+}
+
 /// The marker's record of the official and patched files at the last build, and the set of
 /// edits that build made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1082,7 +1122,13 @@ impl MarkerFacts {
     /// Whether both files are unchanged since the marker was written, by a build of this set of
     /// edits.
     pub(crate) fn matches(&self, official: FileFacts, patched: FileFacts) -> bool {
-        self.official == official && self.patched == patched && self.edits == PATCH_SET
+        self.matches_set(official, patched, PATCH_SET)
+    }
+
+    /// Whether both files are unchanged since the marker was written, by a build of edit set
+    /// `set`.
+    pub(crate) fn matches_set(&self, official: FileFacts, patched: FileFacts, set: u32) -> bool {
+        self.official == official && self.patched == patched && self.edits == set
     }
 
     /// Write the marker to `path`.
@@ -1222,6 +1268,9 @@ pub enum PatchError {
     /// The written copy did not pass verification.
     #[error("verification of the patched copy {} failed", .0.display())]
     VerifyFailed(PathBuf),
+    /// The native extension's loader edit does not fit this client.
+    #[error("the native extension's loader does not fit this client: {0}")]
+    NativeLoader(String),
 }
 
 #[cfg(test)]
@@ -1651,7 +1700,7 @@ mod tests {
             patched[S3_VERIFY_OFFSET + S3_VERIFY_SSL_IMMEDIATE],
             DEFAULT_OFF
         );
-        assert!(is_patched(&image, &patched, true).expect("verify"));
+        assert!(is_patched(&image, &patched, true, false).expect("verify"));
     }
 
     #[test]
@@ -1684,10 +1733,39 @@ mod tests {
         // The fixture is not build 25810808, so the build check refuses it and
         // writes no copy.
         assert!(matches!(
-            build_patched(&official, &patched, false),
+            build_patched(&official, &patched, false, false),
             Err(PatchError::WrongBuild { .. })
         ));
         assert!(!patched.exists());
+    }
+
+    /// On the real client (`NW_GAME_EXE`, the official `NewWorld.exe`; skipped without it): the
+    /// native loader's edits touch no byte of the launcher's own.
+    #[test]
+    fn the_native_loader_fits_beside_the_launchers_edits() {
+        let Ok(path) = std::env::var("NW_GAME_EXE") else {
+            return;
+        };
+        let image = fs::read(path).expect("the client");
+        let own = plan_patches(&image, true).expect("plan");
+        let all = plan_with_native(&image, true, true).expect("plan with the loader");
+        assert_eq!(all.len(), own.len() + 2);
+        let taken: Vec<(usize, usize)> = own
+            .iter()
+            .map(|edit| (edit.offset, edit.offset + edit.bytes.len()))
+            .collect();
+        for edit in &all[own.len()..] {
+            let (start, end) = (edit.offset, edit.offset + edit.bytes.len());
+            assert!(
+                taken.iter().all(|(from, to)| end <= *from || start >= *to),
+                "{} at 0x{start:X} overlaps",
+                edit.name
+            );
+        }
+        let patched = apply_edits(&image, &all);
+        assert!(is_patched(&image, &patched, true, true).expect("verify"));
+        assert!(is_patched(&image, &patched, true, false).expect("verify"));
+        assert!(!is_patched(&image, &apply_edits(&image, &own), true, true).expect("verify"));
     }
 
     #[test]
@@ -1695,7 +1773,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let patched = dir.path().join(PATCHED_EXE_NAME);
         assert!(matches!(
-            ensure_patched(&patched),
+            ensure_patched(&patched, false),
             Err(PatchError::MissingOfficial(_))
         ));
     }

@@ -8,11 +8,11 @@ use std::time::Duration;
 use nw_protocol::launcher_api::{
     CLIENT_PATCH_PATH, DISCORD_AUTHORIZE_URL, DISCORD_CODE_PATH, DISCORD_POLL_PATH,
     DISCORD_START_PATH, DiscordCode, DiscordPoll, DiscordPollReply, DiscordStart, ErrorBody,
-    INFO_PATH, LOGIN_PATH, LOGOUT_PATH, LauncherInfo, LauncherSession, MAX_CLIENT_PATCH_BYTES,
-    MAX_SEASONAL_RECIPE_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH, PasswordCredentials,
-    PlayReply, REGISTER_PATH, RecoveryCodes, SEASONAL_PATH, SEASONAL_RECIPE_PATH,
-    SEASONAL_STEAM_PATH, SeasonalState, TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH, TOTP_OFF_PATH,
-    TOTP_PATH, TotpCode, TotpSetup, TotpStatus,
+    INFO_PATH, LAUNCHER_UPDATE_PATH, LOGIN_PATH, LOGOUT_PATH, LauncherInfo, LauncherSession,
+    MAX_CLIENT_PATCH_BYTES, MAX_SEASONAL_RECIPE_BYTES, NEWS_SOURCE_PATH, NewsSource, PLAY_PATH,
+    PasswordCredentials, PlayReply, REGISTER_PATH, RecoveryCodes, SEASONAL_PATH,
+    SEASONAL_RECIPE_PATH, SEASONAL_STEAM_PATH, SeasonalState, TOTP_BEGIN_PATH, TOTP_CONFIRM_PATH,
+    TOTP_OFF_PATH, TOTP_PATH, TotpCode, TotpSetup, TotpStatus,
 };
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::{StatusCode, Url};
@@ -151,6 +151,35 @@ impl LauncherApi {
             .map_err(|_| ApiError::TooLarge)?;
         if bytes.len() > MAX_CLIENT_PATCH_BYTES {
             return Err(ApiError::TooLarge);
+        }
+        Ok(Some(bytes))
+    }
+
+    /// File `name` of the server's launcher update folder, at most `most` bytes, asked within
+    /// `time_limit`. `None` when the server has none (`404`). The error is a short text.
+    pub fn update_file(
+        &self,
+        name: &str,
+        most: usize,
+        time_limit: Duration,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let response = self
+            .client
+            .get(self.url(&format!("{LAUNCHER_UPDATE_PATH}/{name}")))
+            .timeout(time_limit)
+            .send()
+            .map_err(|_| "the server cannot be reached".to_owned())?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        check_status(response)
+            .map_err(|error| error.to_string())?
+            .take(most as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "the download broke off".to_owned())?;
+        if bytes.len() > most {
+            return Err("the file is too large".to_owned());
         }
         Ok(Some(bytes))
     }

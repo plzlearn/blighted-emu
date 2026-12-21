@@ -1,6 +1,6 @@
 [package]
 name = "launcher"
-version = "0.2.5"
+version = "0.2.6"
 description = "Project NP launcher: logs in to a community server, applies the signed client interface update and starts BlightedNewWorld.exe directly."
 edition.workspace = true
 rust-version.workspace = true
@@ -23,6 +23,7 @@ nw-formats.workspace = true
 nw-oodle.workspace = true
 # The client interface update: bundle check and the override pak (src/client_patch.rs).
 nw-client-patch = { path = "../../crates/nw-client-patch" }
+nw-native-release = { path = "../../crates/nw-native-release" }
 nw-protocol.workspace = true
 open.workspace = true
 # The QR code of the Steam login (src/steam_pieces.rs).

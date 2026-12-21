@@ -2,8 +2,9 @@
 
 A library (`projectnp_native.dll`) that the patched game copy loads at its start, so that client
 mods can call native code. It is a separate Cargo workspace: it builds only for Windows x64 and
-needs `unsafe`, which the main workspace forbids. Players do not get it yet; the launcher does not
-know it.
+needs `unsafe`, which the main workspace forbids. Players get it from the launcher when the
+server offers a signed release (`docs/launcher.md`, "Native extension"); the installer below is
+for a test on one PC.
 
 What this first proof does, for game build 25810808:
 

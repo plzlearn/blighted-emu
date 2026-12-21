@@ -16,6 +16,7 @@ pub mod commands;
 pub mod credential_vault;
 pub mod game;
 pub mod mirror;
+pub mod native;
 pub mod news;
 pub mod news_html;
 pub mod options;

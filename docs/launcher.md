@@ -57,6 +57,39 @@ needs no restart. With no `client_patch`, or a missing file or one over 8 MiB
 (`MAX_CLIENT_PATCH_BYTES`), the answer is `404` and the launcher applies nothing. How mods are
 made, merged and sealed is in [client-patch.md](client-patch.md#client-mods).
 
+## Native extension
+
+The native client extension (`native/README.md`) gives the client mods a direct channel to the
+sim. Before each start the launcher asks the server's launcher update folder for the signed
+release `native.json` (`GET /launcher/update/native.json`, `bins/launcher/src/native.rs`). When
+it is signed by the key in `NATIVE_PUBLIC_KEY_HEX` and made for this game build, the launcher
+puts the library it names next to the game as `projectnp_native.dll` (downloaded once, checked by
+length and SHA-256), and builds the patched copy with the loader edit
+(`crates/nw-native-release`): at its start the game loads the library from its own folder.
+When the server offers no release (`404`), the launcher takes the library away and builds the
+copy without the edit, so another server never gets it. Any other failure starts the game
+without the extension, with one line in the status ("Native extension not loaded: ..."); the
+mods then talk to the sim through hidden chat as before.
+
+The release signing key is not the interface update key: the library runs as native code in
+every player's game, so the internet-facing server must never be able to sign one. It lives
+only on the owner's Windows PC (`local-data/native-signing/native.key`, never in git; keep a
+copy somewhere safe, as for the update key). A new key needs a new launcher release.
+
+On Windows, from `native/`:
+
+```powershell
+# Once: the key, and its public key for NATIVE_PUBLIC_KEY_HEX.
+.\target\x86_64-pc-windows-msvc\release\projectnp-native-installer.exe keygen ..\..\Project-Undying\local-data\native-signing\native.key
+# Each release: build, then seal it for the game build.
+cargo build --release --workspace
+.\target\x86_64-pc-windows-msvc\release\projectnp-native-installer.exe seal <key> .\target\x86_64-pc-windows-msvc\release\projectnp_native.dll <version> "<Bin64>\NewWorld.exe" <out folder>
+```
+
+`seal` writes `projectnp_native-<version>.dll` and `native.json` into the out folder. Copy both
+to the server's `local-data/launcher-update`, the library first and `native.json` last (as for a
+launcher release). To withdraw the extension from every player, remove `native.json`.
+
 ## Seasonal content (Winter Convergence)
 
 A seasonal event such as Winter Convergence needs a client pak of its own: files of the last

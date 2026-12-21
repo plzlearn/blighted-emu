@@ -7,3 +7,5 @@ publish = false
 description = "Puts the native extension into the patched game copy for a test, and takes it out again."
 
 [dependencies]
+base64 = { version = "0.22.1", default-features = false, features = ["std"] }
+nw-native-release = { path = "../../crates/nw-native-release" }

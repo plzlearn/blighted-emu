@@ -1,0 +1,18 @@
+[package]
+name = "nw-native-release"
+version = "0.1.0"
+description = "The signed release of ProjectNP's native client extension, and the loader edit that makes the game load it."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+# The same version nw-client-patch and rustls use.
+ring = { version = "0.17.14", default-features = false, features = ["alloc"] }
+serde.workspace = true
+serde_json.workspace = true

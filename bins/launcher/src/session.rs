@@ -26,6 +26,7 @@ use crate::game::{checked_direct_launch, start_game};
 use crate::game::{checked_windows_launch, start_game_windows};
 #[cfg(not(windows))]
 use crate::mirror::{NETWORK_DIR, write_network_files};
+use crate::native;
 use crate::options::{DEFAULT_PREFIX_DIR, LaunchOptions, ProtonSwitch};
 use crate::patch_client::ensure_patched;
 use crate::patch_lua::ensure_lua_patched;
@@ -182,10 +183,11 @@ fn failure(error: &ApiError) -> Event {
     }
 }
 
-/// Make the patched client copy and the Lua-patched pak copy current for the game of
-/// `patched_exe` (each is skipped while its files are unchanged).
-fn patch_client_files(patched_exe: &Path) -> Result<(), String> {
-    ensure_patched(patched_exe).map_err(|error| error.to_string())?;
+/// Make the patched client copy (loading the native extension when `native`) and the
+/// Lua-patched pak copy current for the game of `patched_exe` (each is skipped while its files
+/// are unchanged).
+fn patch_client_files(patched_exe: &Path, native: bool) -> Result<(), String> {
+    ensure_patched(patched_exe, native).map_err(|error| error.to_string())?;
     ensure_lua_patched(patched_exe).map_err(|error| error.to_string())?;
     Ok(())
 }
@@ -206,7 +208,9 @@ fn windows_play_job(
             Ok(launch) => launch,
             Err(error) => return Event::Failed(error.to_string()),
         };
-        if let Err(error) = patch_client_files(&launch.exe) {
+        // The native extension first: the patched copy loads it only when it is in place.
+        let native = native::before_start(&api, &launch.exe);
+        if let Err(error) = patch_client_files(&launch.exe, native.loads()) {
             return Event::Failed(error);
         }
         // The interface update must be in place before the game opens its paks; its failure
@@ -217,7 +221,7 @@ fn windows_play_job(
         if let Some(refusal) = seasonal.refusal() {
             return Event::Failed(refusal);
         }
-        let patch_line = joined_lines(patch_line, seasonal.line());
+        let patch_line = joined_lines(joined_lines(patch_line, seasonal.line()), native.line());
         let environment = match options.environment(false) {
             Ok(environment) => environment,
             Err(error) => return Event::Failed(error.to_string()),
@@ -256,7 +260,9 @@ fn linux_play_job(
             Ok(launch) => launch,
             Err(error) => return Event::Failed(error.to_string()),
         };
-        if let Err(error) = patch_client_files(&launch.exe) {
+        // The native extension first: the patched copy loads it only when it is in place.
+        let native = native::before_start(&api, &launch.exe);
+        if let Err(error) = patch_client_files(&launch.exe, native.loads()) {
             return Event::Failed(error);
         }
         // The interface update must be in place before the game opens its paks; its failure
@@ -267,7 +273,7 @@ fn linux_play_job(
         if let Some(refusal) = seasonal.refusal() {
             return Event::Failed(refusal);
         }
-        let patch_line = joined_lines(patch_line, seasonal.line());
+        let patch_line = joined_lines(joined_lines(patch_line, seasonal.line()), native.line());
         let environment = match options.environment(true) {
             Ok(environment) => environment,
             Err(error) => return Event::Failed(error.to_string()),
